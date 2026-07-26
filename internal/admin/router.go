@@ -18,8 +18,10 @@ package admin
 
 import (
 	"github.com/labstack/echo/v5"
+	apphandler "github.com/mikhail5545/wasmforge/internal/admin/handlers/app"
 	authcfghandler "github.com/mikhail5545/wasmforge/internal/admin/handlers/auth/config"
 	keyhandler "github.com/mikhail5545/wasmforge/internal/admin/handlers/auth/key"
+	deploymenthandler "github.com/mikhail5545/wasmforge/internal/admin/handlers/deployment"
 	pluginhandler "github.com/mikhail5545/wasmforge/internal/admin/handlers/plugin"
 	certhandler "github.com/mikhail5545/wasmforge/internal/admin/handlers/proxy/cert"
 	cfghandler "github.com/mikhail5545/wasmforge/internal/admin/handlers/proxy/config"
@@ -29,8 +31,10 @@ import (
 	routemethodhandler "github.com/mikhail5545/wasmforge/internal/admin/handlers/route/method"
 	routepluginhandler "github.com/mikhail5545/wasmforge/internal/admin/handlers/route/plugin"
 	"github.com/mikhail5545/wasmforge/internal/proxy/server"
+	appservice "github.com/mikhail5545/wasmforge/internal/services/app"
 	configsvc "github.com/mikhail5545/wasmforge/internal/services/auth/config"
 	keyservice "github.com/mikhail5545/wasmforge/internal/services/auth/key"
+	deploymentservice "github.com/mikhail5545/wasmforge/internal/services/deployment"
 	pluginservice "github.com/mikhail5545/wasmforge/internal/services/plugin"
 	certservice "github.com/mikhail5545/wasmforge/internal/services/proxy/cert"
 	cfgservice "github.com/mikhail5545/wasmforge/internal/services/proxy/config"
@@ -54,6 +58,8 @@ type (
 		ServerSvc      *serverservice.Service
 		ProxyStatsSvc  *statsservice.Service
 		RouteMethodSvc *routemethodsvc.Service
+		AppSvc         *appservice.Service
+		DeploymentSvc  *deploymentservice.Service
 	}
 
 	router struct {
@@ -76,7 +82,28 @@ func (r *router) register(e *echo.Group) {
 	r.registerRouteRoutes(e)
 	r.registerRoutePluginRoutes(e)
 	r.registerPluginRoutes(e)
+	r.registerAppRoutes(e)
 	r.registerAuthRoutes(e)
+}
+
+func (r *router) registerAppRoutes(e *echo.Group) {
+	appsHandler := apphandler.New(r.deps.AppSvc)
+	apps := e.Group("/apps")
+	apps.GET("", appsHandler.List)
+	apps.GET("/:id", appsHandler.Get)
+	apps.POST("", appsHandler.Create)
+	apps.POST("/:id/versions", appsHandler.UploadVersion)
+
+	deploymentsHandler := deploymenthandler.New(r.deps.DeploymentSvc)
+	deployments := e.Group("/deployments")
+	deployments.GET("", deploymentsHandler.List)
+	deployments.POST("", deploymentsHandler.Create)
+	deployments.PUT("/:id", deploymentsHandler.Update)
+	deployments.POST("/:id/enable", deploymentsHandler.Enable)
+	deployments.POST("/:id/disable", deploymentsHandler.Disable)
+	deployments.GET("/:id/revisions", deploymentsHandler.Revisions)
+	deployments.POST("/:id/rollback", deploymentsHandler.Rollback)
+	deployments.DELETE("/:id", deploymentsHandler.Delete)
 }
 
 func (r *router) registerProxy(e *echo.Group) {
@@ -130,6 +157,7 @@ func (r *router) registerRouteRoutes(e *echo.Group) {
 func (r *router) registerRoutePluginRoutes(e *echo.Group) {
 	routePluginHandler := routepluginhandler.New(r.deps.RoutePluginSvc)
 	routePlugins := e.Group("/route-plugins")
+	routePlugins.Use(legacyResourceDeprecation("/api/deployments"))
 
 	routePlugins.GET("/:id", routePluginHandler.Get)
 	routePlugins.GET("", routePluginHandler.List)
@@ -141,11 +169,22 @@ func (r *router) registerRoutePluginRoutes(e *echo.Group) {
 func (r *router) registerPluginRoutes(e *echo.Group) {
 	pluginHandler := pluginhandler.New(r.deps.PluginSvc)
 	plugins := e.Group("/plugins")
+	plugins.Use(legacyResourceDeprecation("/api/apps"))
 
 	plugins.GET("/:id", pluginHandler.Get)
 	plugins.GET("", pluginHandler.List)
 	plugins.POST("", pluginHandler.Create)
 	plugins.DELETE("/:id", pluginHandler.Delete)
+}
+
+func legacyResourceDeprecation(successor string) echo.MiddlewareFunc {
+	return func(next echo.HandlerFunc) echo.HandlerFunc {
+		return func(c *echo.Context) error {
+			c.Response().Header().Set("Deprecation", "true")
+			c.Response().Header().Set("Link", "<"+successor+">; rel=\"successor-version\"")
+			return next(c)
+		}
+	}
 }
 
 func (r *router) registerAuthRoutes(e *echo.Group) {

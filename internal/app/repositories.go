@@ -20,6 +20,7 @@ import (
 	auditrepo "github.com/mikhail5545/wasmforge/internal/database/auth/audit"
 	authconfigrepo "github.com/mikhail5545/wasmforge/internal/database/auth/config"
 	authkeyrepo "github.com/mikhail5545/wasmforge/internal/database/auth/key"
+	deploymentrepo "github.com/mikhail5545/wasmforge/internal/database/deployment"
 	pluginrepo "github.com/mikhail5545/wasmforge/internal/database/plugin"
 	configrepo "github.com/mikhail5545/wasmforge/internal/database/proxy/config"
 	statsrepo "github.com/mikhail5545/wasmforge/internal/database/proxy/stats"
@@ -38,6 +39,7 @@ type Repositories struct {
 	AuthAuditRepo   auditrepo.Repository
 	ProxyConfigRepo configrepo.Repository
 	ProxyStatsRepo  statsrepo.Repository
+	DeploymentRepo  deploymentrepo.Repository
 }
 
 func (a *App) setupRepositories() {
@@ -51,5 +53,6 @@ func (a *App) setupRepositories() {
 		AuthAuditRepo:   auditrepo.New(a.db),
 		ProxyConfigRepo: configrepo.New(a.db),
 		ProxyStatsRepo:  statsrepo.New(a.db),
+		DeploymentRepo:  deploymentrepo.New(a.db),
 	}
 }

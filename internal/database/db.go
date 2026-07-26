@@ -3,15 +3,20 @@ package database
 import (
 	"fmt"
 
+	appmodel "github.com/mikhail5545/wasmforge/internal/models/app"
+	appversionmodel "github.com/mikhail5545/wasmforge/internal/models/app/version"
 	authaudit "github.com/mikhail5545/wasmforge/internal/models/auth/audit"
 	authconfig "github.com/mikhail5545/wasmforge/internal/models/auth/config"
 	authkey "github.com/mikhail5545/wasmforge/internal/models/auth/key"
+	deploymentmodel "github.com/mikhail5545/wasmforge/internal/models/deployment"
 	"github.com/mikhail5545/wasmforge/internal/models/plugin"
+	projectmodel "github.com/mikhail5545/wasmforge/internal/models/project"
 	"github.com/mikhail5545/wasmforge/internal/models/proxy/config"
 	proxystatsmodel "github.com/mikhail5545/wasmforge/internal/models/proxy/stats"
 	"github.com/mikhail5545/wasmforge/internal/models/route"
 	"github.com/mikhail5545/wasmforge/internal/models/route/method"
 	"github.com/mikhail5545/wasmforge/internal/models/route/plugins"
+	artifactmodel "github.com/mikhail5545/wasmforge/internal/models/storage/artifact"
 	"gorm.io/driver/sqlite"
 	"gorm.io/gorm"
 )
@@ -22,8 +27,14 @@ func New(path string) (*gorm.DB, error) {
 		return nil, fmt.Errorf("failed to connect to database: %v", err)
 	}
 	err = db.AutoMigrate(
+		&projectmodel.Project{},
+		&appmodel.App{},
+		&artifactmodel.Artifact{},
+		&appversionmodel.AppVersion{},
 		&plugin.Plugin{},
 		&route.Route{},
+		&deploymentmodel.Deployment{},
+		&deploymentmodel.DeploymentRevision{},
 		&plugins.RoutePlugin{},
 		&authconfig.AuthConfig{},
 		&authkey.Material{},

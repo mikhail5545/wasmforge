@@ -74,20 +74,9 @@ func (h *AppHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		Body:    bodyBytes,
 	}
 
-	var authCtx *core.AuthContext
-	if state.AuthContext != nil {
-		authCtx = &core.AuthContext{
-			IsAuthenticated: state.AuthContext.IsAuthenticated,
-			ValidatedToken:  state.AuthContext.ValidatedToken,
-			AuthConfig:      state.AuthContext.AuthConfig,
-			Subject:         state.AuthContext.Subject,
-			Error:           state.AuthContext.Error,
-		}
-	}
-
 	coreCtx := core.Context{
 		Request: reqContext,
-		Auth:    authCtx,
+		Auth:    state.RuntimeAuthContext(),
 		RouteID: state.RouteID,
 	}
 	ctx = core.WithContext(ctx, &coreCtx)

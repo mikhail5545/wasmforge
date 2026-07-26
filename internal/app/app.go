@@ -18,6 +18,7 @@ package app
 
 import (
 	"context"
+	"fmt"
 	"os"
 	"os/signal"
 	"strconv"
@@ -25,38 +26,50 @@ import (
 
 	"github.com/mikhail5545/wasmforge/internal/admin"
 	"github.com/mikhail5545/wasmforge/internal/database"
+	artifactrepo "github.com/mikhail5545/wasmforge/internal/database/storage/artifact"
+	legacymigration "github.com/mikhail5545/wasmforge/internal/migrations/legacy"
 	"github.com/mikhail5545/wasmforge/internal/proxy/server"
+	"github.com/mikhail5545/wasmforge/internal/runtime/core"
+	runtimewasm "github.com/mikhail5545/wasmforge/internal/runtime/wasm"
 	statsservice "github.com/mikhail5545/wasmforge/internal/services/proxy/stats"
+	"github.com/mikhail5545/wasmforge/internal/storage/artifacts"
+	"github.com/mikhail5545/wasmforge/internal/storage/fs"
 	"github.com/mikhail5545/wasmforge/internal/uploads"
 	"go.uber.org/zap"
 	"gorm.io/gorm"
 )
 
 type App struct {
-	adminServer    *admin.Server
-	proxyServer    *server.Server
-	db             *gorm.DB
-	logger         *zap.Logger
-	repos          *Repositories
-	services       *Services
-	uploadsManager uploads.Manager
-	statsCollector *statsservice.Collector
-	statsCancel    context.CancelFunc
-	cleanup        func()
-	cfg            *Config
+	adminServer     *admin.Server
+	proxyServer     *server.Server
+	db              *gorm.DB
+	logger          *zap.Logger
+	repos           *Repositories
+	services        *Services
+	uploadsManager  uploads.Manager
+	statsCollector  *statsservice.Collector
+	runtime         core.Runtime
+	artifactManager artifacts.Manager
+	statsCancel     context.CancelFunc
+	cleanup         func()
+	cfg             *Config
 }
 
-func New(cfg *Config) (*App, error) {
+func New(cfg *Config, runtimes ...core.Runtime) (*App, error) {
 	logger, cleanup, err := newLogger(cfg.LogConfig)
 	if err != nil {
 		return nil, err
 	}
-	return &App{
+	app := &App{
 		logger:         logger,
 		uploadsManager: uploads.New(cfg.UploadsConfig.PluginsDirectory, cfg.UploadsConfig.CertsDirectory, logger),
 		cleanup:        cleanup,
 		cfg:            cfg,
-	}, nil
+	}
+	if len(runtimes) > 0 {
+		app.runtime = runtimes[0]
+	}
+	return app, nil
 }
 
 func (a *App) Init(ctx context.Context) error {
@@ -66,6 +79,21 @@ func (a *App) Init(ctx context.Context) error {
 		return err
 	}
 	a.db = db
+	objectStore := fs.New(fs.Config{DataRoot: a.cfg.UploadsConfig.PluginsDirectory, MaxSizeBytes: 100 << 20}, a.logger)
+	if a.runtime == nil {
+		provider := artifacts.NewProvider(artifacts.ProviderParams{
+			DataRoot: a.cfg.UploadsConfig.PluginsDirectory, ArtifactRepo: artifactrepo.New(a.db), ObjectStore: objectStore,
+		}, a.logger)
+		a.runtime, err = runtimewasm.New(ctx, provider, runtimewasm.Config{EnableLegacyEnv: true}, a.logger)
+		if err != nil {
+			return fmt.Errorf("initialize WASM runtime: %w", err)
+		}
+	}
+	if compiler, ok := a.runtime.(artifacts.ModuleCompiler); ok {
+		a.artifactManager = artifacts.NewManager(artifacts.Config{
+			DataRoot: a.cfg.UploadsConfig.PluginsDirectory, MaxUploadSizeBytes: 100 << 20,
+		}, artifacts.ManagerParams{ArtifactRepo: artifactrepo.New(a.db), ObjectStore: objectStore}, compiler, a.logger)
+	}
 
 	if err := a.uploadsManager.EnsureDirectory(uploads.CertUpload); err != nil {
 		a.logger.Error("failed to ensure uploads directory", zap.Error(err))
@@ -75,6 +103,9 @@ func (a *App) Init(ctx context.Context) error {
 		a.logger.Error("failed to ensure uploads directory", zap.Error(err))
 		return err
 	}
+	if err := legacymigration.Backfill(ctx, a.db, a.cfg.UploadsConfig.PluginsDirectory); err != nil {
+		return fmt.Errorf("backfill legacy plugins: %w", err)
+	}
 
 	a.setupRepositories()
 
@@ -83,7 +114,7 @@ func (a *App) Init(ctx context.Context) error {
 	a.statsCancel = collectorCancel
 	a.statsCollector.Start(collectorCtx)
 
-	proxyServer, err := server.New(ctx, a.uploadsManager, a.statsCollector, a.logger)
+	proxyServer, err := server.New(ctx, a.runtime, a.statsCollector, a.logger)
 	if err != nil {
 		if a.statsCancel != nil {
 			a.statsCancel()
@@ -98,7 +129,14 @@ func (a *App) Init(ctx context.Context) error {
 		a.logger.Error("failed to initialize auth services", zap.Error(err))
 		return err
 	}
+	a.proxyServer.ConfigureDeployments(a.services.DeploymentSvc, 0)
 	a.proxyServer.ConfigureAuth(a.repos.AuthConfigRepo, a.services.TokenValidator, a.services.TokenIssuer, a.repos.AuthAuditRepo)
+	a.services.DeploymentSvc.ConfigureRebuilder(deploymentRebuilder{db: a.db, factory: a.proxyServer.PipelineFactory(), auth: a.proxyServer.PipelineAuthenticator()})
+	routeFactory := a.configureMigrationFactory()
+	a.configureRouteFactory(routeFactory)
+	if err := a.restoreEnabledRoutes(ctx, routeFactory); err != nil {
+		return fmt.Errorf("restore enabled routes: %w", err)
+	}
 
 	if err := a.services.ProxyConfigSvc.Init(ctx); err != nil {
 		a.logger.Error("failed to initialize proxy config", zap.Error(err))
@@ -106,6 +144,8 @@ func (a *App) Init(ctx context.Context) error {
 	}
 
 	a.adminServer = admin.New(&admin.Dependencies{
+		AppSvc:         a.services.AppSvc,
+		DeploymentSvc:  a.services.DeploymentSvc,
 		PluginSvc:      a.services.PluginSvc,
 		RoutePluginSvc: a.services.RoutePluginSvc,
 		RouteMethodSvc: a.services.RouteMethodSvc,

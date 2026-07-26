@@ -18,9 +18,11 @@ package reqctx
 
 import (
 	"context"
+	"net/http"
 
 	"github.com/google/uuid"
 	configmodel "github.com/mikhail5545/wasmforge/internal/models/auth/config"
+	"github.com/mikhail5545/wasmforge/internal/runtime/core"
 	authsvc "github.com/mikhail5545/wasmforge/internal/services/auth"
 )
 
@@ -61,4 +63,43 @@ func RequestStateFromContextSafe(ctx context.Context) *RequestState {
 		return val.(*RequestState)
 	}
 	return nil
+}
+
+// RuntimeAuthContext returns a transport-neutral snapshot for a WASM invocation.
+// It deliberately copies token claims and slices so runtime code cannot mutate
+// authentication service state shared by the HTTP request.
+func (s *RequestState) RuntimeAuthContext() *core.AuthContext {
+	if s == nil || s.AuthContext == nil {
+		return nil
+	}
+	auth := s.AuthContext
+	out := &core.AuthContext{IsAuthenticated: auth.IsAuthenticated, Subject: auth.Subject}
+	if auth.Error != nil {
+		out.ErrorCode = "authentication_error"
+	}
+	if token := auth.ValidatedToken; token != nil {
+		claims := make(map[string]any, len(token.Claims))
+		for key, value := range token.Claims {
+			claims[key] = value
+		}
+		out.Token = &core.TokenContext{
+			KeyID: token.KeyID, Algorithm: token.Algorithm, Issuer: token.Issuer,
+			Audience: append([]string(nil), token.Audience...), Claims: claims,
+			ExpiresAt: token.ExpiresAt, IssuedAt: token.IssuedAt, NotBefore: token.NotBefore,
+		}
+	}
+	if policy := auth.AuthConfig; policy != nil {
+		out.Policy = &core.AuthPolicyContext{
+			Enabled: policy.Enabled, ValidateTokens: policy.ValidateTokens, IssueTokens: policy.IssueTokens,
+			TokenAudience: policy.TokenAudience, TokenIssuer: policy.TokenIssuer,
+		}
+	}
+	return out
+}
+
+func RuntimeAuthContextFromRequest(r *http.Request) *core.AuthContext {
+	if r == nil {
+		return nil
+	}
+	return RequestStateFromContextSafe(r.Context()).RuntimeAuthContext()
 }

@@ -19,26 +19,25 @@ package core
 
 import (
 	"context"
+	"time"
 
 	"github.com/google/uuid"
-	configmodel "github.com/mikhail5545/wasmforge/internal/models/auth/config"
-	authsvc "github.com/mikhail5545/wasmforge/internal/services/auth"
-	"go.uber.org/zap"
 )
 
 type (
 	contextKey struct{}
 
 	Context struct {
-		Request *RequestContext
-		Auth    *AuthContext
+		Request  *RequestContext
+		Response *ResponseContext
+		Auth     *AuthContext
 
 		RouteID uuid.UUID
-		logger  *zap.Logger
 	}
 
 	RequestContext struct {
-		Path string
+		Path     string
+		RawQuery string
 
 		Method string
 
@@ -46,12 +45,37 @@ type (
 		Headers map[string][]string
 	}
 
+	ResponseContext struct {
+		StatusCode int
+		Body       []byte
+		Headers    map[string][]string
+	}
+
 	AuthContext struct {
 		IsAuthenticated bool
-		ValidatedToken  *authsvc.ValidatedToken
-		AuthConfig      *configmodel.AuthConfig
 		Subject         string
-		Error           error
+		Token           *TokenContext
+		Policy          *AuthPolicyContext
+		ErrorCode       string
+	}
+
+	TokenContext struct {
+		KeyID     string
+		Algorithm string
+		Issuer    string
+		Audience  []string
+		Claims    map[string]any
+		ExpiresAt time.Time
+		IssuedAt  time.Time
+		NotBefore time.Time
+	}
+
+	AuthPolicyContext struct {
+		Enabled        bool
+		ValidateTokens bool
+		IssueTokens    bool
+		TokenAudience  string
+		TokenIssuer    string
 	}
 )
 

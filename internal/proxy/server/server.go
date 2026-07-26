@@ -29,21 +29,25 @@ import (
 	configmodel "github.com/mikhail5545/wasmforge/internal/models/proxy/config"
 	"github.com/mikhail5545/wasmforge/internal/proxy"
 	"github.com/mikhail5545/wasmforge/internal/proxy/middleware"
+	"github.com/mikhail5545/wasmforge/internal/proxy/pipeline"
+	"github.com/mikhail5545/wasmforge/internal/proxy/reqctx"
 	"github.com/mikhail5545/wasmforge/internal/runtime/core"
 	"go.uber.org/zap"
 )
 
 type Server struct {
-	rt        core.Runtime
-	director  *proxy.Director
-	builder   proxy.Builder
-	mwFactory middleware.Factory
-	factory   proxy.Factory
-	observer  proxy.RequestObserver
-	logger    *zap.Logger
-	httpSrv   *http.Server
-	mu        sync.Mutex
-	lastAddr  string
+	rt              core.Runtime
+	director        *proxy.Director
+	builder         proxy.Builder
+	mwFactory       middleware.Factory
+	factory         proxy.Factory
+	pipelineFactory *proxy.PipelineFactory
+	pipelineAuth    pipeline.Authenticator
+	observer        proxy.RequestObserver
+	logger          *zap.Logger
+	httpSrv         *http.Server
+	mu              sync.Mutex
+	lastAddr        string
 }
 
 func (s *Server) HTTPServerInstance() *http.Server {
@@ -54,6 +58,13 @@ func (s *Server) HTTPServerInstance() *http.Server {
 
 func (s *Server) Factory() proxy.Factory {
 	return s.factory
+}
+
+func (s *Server) PipelineFactory() *proxy.PipelineFactory       { return s.pipelineFactory }
+func (s *Server) PipelineAuthenticator() pipeline.Authenticator { return s.pipelineAuth }
+
+func (s *Server) ConfigureDeployments(plans proxy.RoutePlanBuilder, bodyLimit int64) {
+	s.pipelineFactory = proxy.NewPipelineFactory(s.builder, plans, bodyLimit)
 }
 
 func New(ctx context.Context, runtime core.Runtime, observer proxy.RequestObserver, logger *zap.Logger) (*Server, error) {
@@ -78,6 +89,10 @@ func (s *Server) ConfigureAuth(
 	auditRepo middleware.AuditRepository,
 ) {
 	s.factory = proxy.NewFactory(s.builder, s.rt, s.mwFactory, s.observer, configRepo, validator, issuer, auditRepo, s.logger)
+	s.pipelineAuth = pipeline.MiddlewareAuthenticator{
+		Middleware: middleware.NewAuthMiddleware(configRepo, validator, issuer, auditRepo, s.logger),
+		Snapshot:   reqctx.RuntimeAuthContextFromRequest,
+	}
 }
 
 func (s *Server) Start(cfg *configmodel.Config, tlsCfg *tls.Config, ready chan<- error) {

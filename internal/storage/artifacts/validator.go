@@ -23,8 +23,9 @@ import (
 	"fmt"
 	"io"
 
-	runtime "github.com/mikhail5545/wasmforge/internal/runtime/core"
+	"github.com/mikhail5545/wasmforge/internal/runtime/abi"
 	"github.com/mikhail5545/wasmforge/internal/storage/core"
+	"github.com/tetratelabs/wazero"
 	"go.uber.org/zap"
 )
 
@@ -57,14 +58,18 @@ type (
 )
 
 type Validator struct {
-	runtime runtime.Runtime
-	logger  *zap.Logger
+	compiler ModuleCompiler
+	logger   *zap.Logger
 }
 
-func NewValidator(runtime runtime.Runtime, logger *zap.Logger) *Validator {
+type ModuleCompiler interface {
+	CompileModule(context.Context, []byte) (wazero.CompiledModule, error)
+}
+
+func NewValidator(compiler ModuleCompiler, logger *zap.Logger) *Validator {
 	return &Validator{
-		runtime: runtime,
-		logger:  logger.With(zap.String("domain", "storage"), zap.String("component", "artifact_validator")),
+		compiler: compiler,
+		logger:   logger.With(zap.String("domain", "storage"), zap.String("component", "artifact_validator")),
 	}
 }
 
@@ -76,15 +81,25 @@ func (v *Validator) Validate(ctx context.Context, input ValidationInput) (Valida
 		return ValidationResult{}, fmt.Errorf("failed to read artifact bytes: %w", err)
 	}
 
-	compiled, err := v.runtime.CompileModule(ctx, bytes)
+	compiled, err := v.compiler.CompileModule(ctx, bytes)
 	if err != nil {
 		v.logger.Error("failed to compile artifact", zap.Error(err))
 		return ValidationResult{}, core.NewInvalidObjectFormatError("invalid artifact")
 	}
+	defer func() {
+		if err := compiled.Close(ctx); err != nil {
+			v.logger.Warn("failed to close compiled artifact after validation", zap.Error(err))
+		}
+	}()
+	abiVersion, err := abi.Detect(compiled)
+	if err != nil {
+		v.logger.Error("artifact imports unsupported ABI", zap.Error(err))
+		return ValidationResult{}, core.NewInvalidObjectFormatError("unsupported WasmForge ABI")
+	}
 
 	metadata := Metadata{
 		ModuleName: compiled.Name(),
-		ABI:        "wasmforge:v1",
+		ABI:        string(abiVersion),
 		Imports:    make([]FunctionMetadata, 0, len(compiled.ImportedFunctions())),
 		Exports:    make([]FunctionMetadata, 0, len(compiled.ExportedFunctions())),
 	}

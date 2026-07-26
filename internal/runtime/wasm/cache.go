@@ -1,55 +1,61 @@
-/*
- * Copyright (c) 2026. Mikhail Kulik
- *
- * This program is free software: you can redistribute it and/or modify
- * it under the terms of the GNU Affero General Public License as published
- * by the Free Software Foundation, either version 3 of the License, or
- * (at your option) any later version.
- *
- * This program is distributed in the hope that it will be useful,
- * but WITHOUT ANY WARRANTY; without even the implied warranty of
- * MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
- * GNU Affero General Public License for more details.
- *
- * You should have received a copy of the GNU Affero General Public License
- * along with this program.  If not, see <https://www.gnu.org/licenses/>.
- */
-
 package wasm
 
 import (
+	"context"
 	"sync"
 
-	"github.com/google/uuid"
-	"github.com/tetratelabs/wazero/api"
+	"github.com/tetratelabs/wazero"
 )
 
-type Cache struct {
-	modules map[uuid.UUID]api.Module
+type compiledCache struct {
 	mu      sync.RWMutex
+	modules map[string]wazero.CompiledModule
 }
 
-func (c *Cache) GetModule(id uuid.UUID) (api.Module, bool) {
+func newCompiledCache() *compiledCache {
+	return &compiledCache{modules: make(map[string]wazero.CompiledModule)}
+}
+
+func (c *compiledCache) get(key string) (wazero.CompiledModule, bool) {
 	c.mu.RLock()
 	defer c.mu.RUnlock()
-
-	m, ok := c.modules[id]
-	return m, ok
+	module, ok := c.modules[key]
+	return module, ok
 }
 
-func (c *Cache) SetModule(id uuid.UUID, m api.Module) {
-	c.mu.Lock()
-	c.modules[id] = m
-	c.mu.Unlock()
-}
-
-func (c *Cache) RemoveModule(id uuid.UUID) bool {
+func (c *compiledCache) putIfAbsent(key string, module wazero.CompiledModule) wazero.CompiledModule {
 	c.mu.Lock()
 	defer c.mu.Unlock()
-
-	if _, found := c.modules[id]; found {
-		delete(c.modules, id)
-		return true
+	if existing, ok := c.modules[key]; ok {
+		return existing
 	}
-	return false
+	c.modules[key] = module
+	return module
+}
+
+func (c *compiledCache) remove(ctx context.Context, key string) error {
+	c.mu.Lock()
+	module, ok := c.modules[key]
+	if ok {
+		delete(c.modules, key)
+	}
+	c.mu.Unlock()
+	if ok {
+		return module.Close(ctx)
+	}
+	return nil
+}
+
+func (c *compiledCache) close(ctx context.Context) error {
+	c.mu.Lock()
+	modules := c.modules
+	c.modules = make(map[string]wazero.CompiledModule)
+	c.mu.Unlock()
+	var first error
+	for _, module := range modules {
+		if err := module.Close(ctx); err != nil && first == nil {
+			first = err
+		}
+	}
+	return first
 }

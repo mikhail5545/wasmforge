@@ -26,19 +26,20 @@ import (
 )
 
 type (
-	ExecutionMode  string
 	ExecutionPhase string
+	FailurePolicy  string
 )
 
 const (
-	ExecutionModePlugin ExecutionMode  = "plugin"
-	ExecutionPhaseApp   ExecutionPhase = "app"
+	ExecutionPhaseBeforeAuth     ExecutionPhase = "before_auth"
+	ExecutionPhaseAfterAuth      ExecutionPhase = "after_auth"
+	ExecutionPhaseBeforeUpstream ExecutionPhase = "before_upstream"
+	ExecutionPhaseAfterUpstream  ExecutionPhase = "after_upstream"
+	ExecutionPhaseOnError        ExecutionPhase = "on_error"
+	ExecutionPhaseTerminal       ExecutionPhase = "terminal"
 
-	ExecutionPhaseOnRequest  ExecutionPhase = "on_request"
-	ExecutionPhaseOnResponse ExecutionPhase = "on_response"
-	ExecutionPhaseBeforeAuth ExecutionPhase = "before_auth"
-	ExecutionPhaseAfterAuth  ExecutionPhase = "after_auth"
-	ExecutionPhaseTerminal   ExecutionPhase = "terminal"
+	FailurePolicyClosed FailurePolicy = "fail_closed"
+	FailurePolicyOpen   FailurePolicy = "fail_open"
 )
 
 type Deployment struct {
@@ -47,15 +48,18 @@ type Deployment struct {
 	UpdatedAt time.Time `json:"updated_at"`
 
 	AppID   uuid.UUID `gorm:"type:uuid;not null;index" json:"app_id"`
-	RouteID uuid.UUID `gorm:"type:uuid;not null;index" json:"route_id"`
+	RouteID uuid.UUID `gorm:"type:uuid;not null;index;uniqueIndex:idx_deployments_route_phase_order,priority:1" json:"route_id"`
 
-	AppVersionConstraint string `gorm:"type:varchar(64);not null" json:"app_version_constraint"`
+	AppVersionID         *uuid.UUID `gorm:"type:uuid;index" json:"app_version_id,omitempty"`
+	AppVersionConstraint string     `gorm:"type:varchar(64);not null;default:'*'" json:"app_version_constraint"`
 
-	ExecutionMode  ExecutionMode  `gorm:"type:varchar(32);not null;default:'plugin'" json:"execution_mode"`
-	ExecutionPhase ExecutionPhase `gorm:"type:varchar(32);not null;default:'on_request'" json:"execution_phase"`
+	ExecutionPhase ExecutionPhase `gorm:"type:varchar(32);not null;index;uniqueIndex:idx_deployments_route_phase_order,priority:2" json:"execution_phase"`
+	Order          int            `gorm:"not null;default:0;uniqueIndex:idx_deployments_route_phase_order,priority:3" json:"order"`
+	FailurePolicy  FailurePolicy  `gorm:"type:varchar(32);not null;default:'fail_closed'" json:"failure_policy"`
 
-	Config  datatypes.JSON `gorm:"type:jsonb;default:'{}'" json:"config,omitempty"`
-	Enabled bool           `gorm:"default:false" json:"enabled"`
+	Config   datatypes.JSON `gorm:"type:jsonb;default:'{}'" json:"config,omitempty"`
+	Enabled  bool           `gorm:"not null;default:false" json:"enabled"`
+	Revision uint64         `gorm:"not null;default:0" json:"revision"`
 }
 
 func (*Deployment) TableName() string {

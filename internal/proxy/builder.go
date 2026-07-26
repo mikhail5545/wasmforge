@@ -118,7 +118,7 @@ func (b *builder) buildInternalRoute(path string, baseHandler http.Handler, allo
 		final = middlewares[i](final)
 	}
 
-	// Add unsupported method rejection logic on top of all middlewares, to prevent unnecessary processing of requests with unsupported methods
+	// Add unsupported method rejection logic on top of all middlewares to prevent unnecessary processing of requests with unsupported methods
 	// to reduce rejection latency
 	methodRejectMiddleware := middleware.NewRejectMethodMiddleware(allowedMethods...)
 	final = methodRejectMiddleware(final)

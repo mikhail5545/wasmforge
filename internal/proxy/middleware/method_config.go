@@ -20,6 +20,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"maps"
 	"net/http"
 	"strings"
 	"sync"
@@ -130,9 +131,7 @@ func (c *MethodRuntimeConfig) cloneForRequest() *MethodRuntimeConfig {
 	}
 	if c.Metadata != nil {
 		out.Metadata = make(map[string]any, len(c.Metadata))
-		for key, value := range c.Metadata {
-			out.Metadata[key] = value
-		}
+		maps.Copy(out.Metadata, c.Metadata)
 	}
 	return &out
 }

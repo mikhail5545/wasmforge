@@ -6,7 +6,7 @@ import (
 	"strings"
 )
 
-// NewRejectMethodMiddleware returns a middleware to reject requests with methods not in the allowedMethods list.
+// NewRejectMethodMiddleware returns middleware to reject requests with methods not in the allowedMethods list.
 // If allowedMethods is empty, all methods are allowed.
 func NewRejectMethodMiddleware(allowedMethods ...string) func(http.Handler) http.Handler {
 	normalized := make([]string, 0, len(allowedMethods))

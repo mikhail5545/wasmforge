@@ -33,7 +33,7 @@ type AppVersion struct {
 	AppID   uuid.UUID `gorm:"type:uuid;not null;uniqueIndex:idx_app_version,priority:1" json:"app_id"`
 	Version string    `gorm:"type:varchar(64);not null;uniqueIndex:idx_app_version,priority:2" json:"version"`
 
-	ArtifactID uuid.UUID `gorm:"type:uuid;not null" json:"artifact_id"`
+	ArtifactID uuid.UUID `gorm:"type:uuid;not null;uniqueIndex" json:"artifact_id"`
 
 	Manifest     datatypes.JSON `gorm:"type:jsonb;default:'{}'" json:"manifest,omitempty"`
 	Capabilities datatypes.JSON `gorm:"type:jsonb;default:'{}'" json:"capabilities,omitempty"`

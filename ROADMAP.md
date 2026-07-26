@@ -4,25 +4,36 @@ This roadmap is a living document and may change as the project evolves.
 
 ## Near term
 
- - [ ] Chaos/fault-injection test suite
- - [ ] OpenTelemetry-compatible metrics and tracing support
- - [ ] Policy-as-code support for route and plugin configuration
- - [ ] gRPC support for plugin communication and control plane interactions
+ - [ ] Deployment revisions and rollbacks
+ - [ ] Staged rollout and traffic splitting
+ - [ ] First-class observability per WASM execution
+ - [ ] Explicit resource policies
+ - [ ] Capability-based host APIs
+ - [ ] More expressive pipeline controls
 
-## Midterm
+## Execution model improvements
 
-- [ ] Deterministic plugin execution and state management for better reliability and observability
-- [ ] Plugin resource governance
-- [ ] Capability-based permissions for plugins
+- [ ] More expressive pipeline controls
+- [ ] Route-level app terminals
+- [ ] Typed deployment configuration schemas
+- [ ] Request-scoped state between modules
+- [ ] Formal error and recovery phases
 
-## Longer term
+## Artifact and app lifecycle
 
-- [ ] Distributed data-plane nodes with Raft-based consensus for state synchronization
-- [ ] RBAC and multi-tenant controls
-- [ ] Release channels and safer rolling updates for plugin artifacts
-- [ ] First-class metrics dashboards and SLO-focused tooling
+- [ ] Artifact signing and provenance
+- [ ] Immutable artifacts and garbage collection
+- [ ] Module validation and compatability reports
+- [ ] Promotion environments
 
-## Non-goals (for now)
+## Administration and developer experience
 
-- [ ] Full service mesh replacement
-- [ ] Proprietary plugin SDK lock-in
+- [ ] Deployment preview and dry-run
+- [ ] Pipeline visualization
+- [ ] Dedicated CLI and SDK tooling
+- [ ] OpenAPI and generated clients
+
+## Reliability and scaling
+
+- [ ] Runtime cache management
+- [ ] Multi-instance configuration consistency

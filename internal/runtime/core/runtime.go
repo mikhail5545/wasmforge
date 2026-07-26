@@ -19,13 +19,15 @@ package core
 
 import (
 	"context"
+	"encoding/json"
 
 	"github.com/google/uuid"
 	"github.com/mikhail5545/wasmforge/internal/storage/core"
 )
 
 type (
-	ResponseAction string
+	Outcome        string
+	ResponseAction = Outcome // Deprecated: use Outcome.
 	ExecutionMode  string
 	ExecutionPhase string
 
@@ -36,15 +38,37 @@ type (
 
 		ExecutionMode  ExecutionMode
 		ExecutionPhase ExecutionPhase
+		Config         json.RawMessage
 	}
 
 	InvocationResult struct {
-		Action      ResponseAction
+		Outcome     Outcome
+		Action      ResponseAction // Deprecated: used by the legacy HTTP adapter.
 		Interrupted bool
 		Mutated     bool
 
-		RequestMutations  RequestMutations
-		ResponseMutations ResponseMutations
+		RequestMutations  RequestMutations  // Deprecated: use RequestPatch.
+		ResponseMutations ResponseMutations // Deprecated: use ResponsePatch.
+		RequestPatch      *RequestPatch
+		ResponsePatch     *ResponsePatch
+	}
+
+	RequestPatch struct {
+		Method  *string
+		Headers HeaderPatch
+		Body    *[]byte
+	}
+
+	ResponsePatch struct {
+		Headers    HeaderPatch
+		Body       *[]byte
+		StatusCode *int
+	}
+
+	HeaderPatch struct {
+		Set    map[string][]string
+		Add    map[string][]string
+		Remove []string
 	}
 
 	RequestMutations struct {
@@ -55,7 +79,6 @@ type (
 
 	ResponseMutations struct {
 		Headers    map[string][]string
-		Method     string
 		Body       []byte
 		StatusCode int
 	}
@@ -77,29 +100,37 @@ type (
 
 const (
 	// ResponseActionContinue continue middleware chain (for [ExecutionModePlugin])
-	ResponseActionContinue ResponseAction = "continue"
+	OutcomeContinue Outcome = "continue"
 	// ResponseActionRespond interrupt middleware chain and respond immediately with the provided
 	// response (for [ExecutionModePlugin]), for [ExecutionModeFunction] this is expected behaviour.
-	ResponseActionRespond ResponseAction = "respond"
+	OutcomeRespond Outcome = "respond"
 	// ResponseActionReject return policy rejection
-	ResponseActionReject ResponseAction = "reject"
+	OutcomeReject Outcome = "reject"
+
+	// Deprecated compatibility names for the legacy HTTP adapter.
+	ResponseActionContinue = OutcomeContinue
+	ResponseActionRespond  = OutcomeRespond
+	ResponseActionReject   = OutcomeReject
 	// ResponseActionError internal module error / unexpected behaviour.
 	ResponseActionError ResponseAction = "error"
 
-	ExecutionModePlugin   ExecutionMode = "plugin"
-	ExecutionModeFunction ExecutionMode = "function"
+	ExecutionModePlugin ExecutionMode = "plugin"
+	ExecutionModeApp    ExecutionMode = "app"
+	// Deprecated: use ExecutionModeApp.
+	ExecutionModeFunction = ExecutionModeApp
 
-	ExecutionPhaseBeforeAuth ExecutionPhase = "before-auth"
-	ExecutionPhaseAfterAuth  ExecutionPhase = "after-auth"
+	ExecutionPhaseBeforeAuth ExecutionPhase = "before_auth"
+	ExecutionPhaseAfterAuth  ExecutionPhase = "after_auth"
 	ExecutionPhaseOnRequest  ExecutionPhase = "on-request"
 	// ExecutionPhaseBeforeUpstream execute module before call
 	// to the upstream service - exclusive for [ExecutionModePlugin].
-	ExecutionPhaseBeforeUpstream ExecutionPhase = "before-upstream"
+	ExecutionPhaseBeforeUpstream ExecutionPhase = "before_upstream"
 	// ExecutionPhaseAfterUpstream execute module after receiving response
 	// from the upstream service - exclusive for [ExecutionModePlugin].
-	ExecutionPhaseAfterUpstream ExecutionPhase = "after-upstream"
+	ExecutionPhaseAfterUpstream ExecutionPhase = "after_upstream"
 	ExecutionPhaseOnResponse    ExecutionPhase = "on-response"
-	ExecutionPhaseOnError       ExecutionPhase = "on-error"
+	ExecutionPhaseOnError       ExecutionPhase = "on_error"
+	ExecutionPhaseTerminal      ExecutionPhase = "terminal"
 )
 
 type Runtime interface {
@@ -109,6 +140,13 @@ type Runtime interface {
 	Close(ctx context.Context) error
 }
 
-func (a ResponseAction) String() string {
+func (a Outcome) String() string {
 	return string(a)
+}
+
+func (r InvocationResult) EffectiveOutcome() Outcome {
+	if r.Outcome != "" {
+		return r.Outcome
+	}
+	return r.Action
 }

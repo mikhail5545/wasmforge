@@ -19,9 +19,12 @@ package app
 import (
 	"context"
 
+	"github.com/mikhail5545/wasmforge/internal/proxy"
+	appservice "github.com/mikhail5545/wasmforge/internal/services/app"
 	authservice "github.com/mikhail5545/wasmforge/internal/services/auth"
 	configsvc "github.com/mikhail5545/wasmforge/internal/services/auth/config"
 	keyservice "github.com/mikhail5545/wasmforge/internal/services/auth/key"
+	deploymentservice "github.com/mikhail5545/wasmforge/internal/services/deployment"
 	pluginservice "github.com/mikhail5545/wasmforge/internal/services/plugin"
 	certservice "github.com/mikhail5545/wasmforge/internal/services/proxy/cert"
 	configservice "github.com/mikhail5545/wasmforge/internal/services/proxy/config"
@@ -46,6 +49,8 @@ type Services struct {
 	ProxyCertSvc   *certservice.Service
 	ProxyStatsSvc  *statsservice.Service
 	RouteMethodSvc *routemethodsvc.Service
+	DeploymentSvc  *deploymentservice.Service
+	AppSvc         *appservice.Service
 }
 
 func (a *App) setupServices(ctx context.Context) error {
@@ -84,7 +89,25 @@ func (a *App) setupServices(ctx context.Context) error {
 		TokenIssuer:    a.services.TokenIssuer,
 		KeyManager:     a.services.KeyManager,
 		RouteMethodSvc: routemethodsvc.New(a.repos.RouteRepo, a.repos.RouteMethodRepo, a.logger),
+		DeploymentSvc:  deploymentservice.New(a.repos.DeploymentRepo, a.runtime),
+		AppSvc:         appservice.New(a.db, a.artifactManager),
 	}
 	a.services.ProxyServerSvc = serverservice.New(a.proxyServer, a.services.ProxyCertSvc, a.repos.ProxyConfigRepo, a.logger)
 	return nil
+}
+
+func (a *App) configureRouteFactory(factory proxy.Factory) {
+	a.services.PluginSvc = pluginservice.New(pluginservice.Dependencies{
+		PluginRepo:      a.repos.PluginRepo,
+		RouteRepo:       a.repos.RouteRepo,
+		RoutePluginRepo: a.repos.RoutePluginRepo,
+		RouteFactory:    factory,
+		UploadManager:   a.uploadsManager,
+	}, a.logger)
+	a.services.RouteSvc = routeservice.New(a.repos.RouteRepo, a.repos.RoutePluginRepo, factory, a.logger)
+	a.services.RoutePluginSvc = routepluginservice.New(a.repos.RoutePluginRepo, routepluginservice.ServiceParams{
+		RouteRepo:    a.repos.RouteRepo,
+		PluginRepo:   a.repos.PluginRepo,
+		RouteFactory: factory,
+	}, a.logger)
 }

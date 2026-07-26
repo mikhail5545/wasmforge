@@ -25,11 +25,11 @@ import (
 	"io"
 	"mime/multipart"
 	"os"
+	"path/filepath"
 
 	"github.com/google/uuid"
 	artifactrepo "github.com/mikhail5545/wasmforge/internal/database/storage/artifact"
 	artifactmodel "github.com/mikhail5545/wasmforge/internal/models/storage/artifact"
-	runtime "github.com/mikhail5545/wasmforge/internal/runtime/core"
 	"github.com/mikhail5545/wasmforge/internal/storage/core"
 	"go.uber.org/zap"
 	"gorm.io/gorm"
@@ -113,6 +113,7 @@ type Manager interface {
 	UploadFromPath(ctx context.Context, params UploadFromPathParams) (ArtifactInfo, error)
 	UploadFromBytes(ctx context.Context, params UploadFromBytesParams) (ArtifactInfo, error)
 	Upload(ctx context.Context, params UploadParams) (ArtifactInfo, error)
+	Delete(ctx context.Context, id uuid.UUID) error
 }
 
 type manager struct {
@@ -124,10 +125,10 @@ type manager struct {
 	logger       *zap.Logger
 }
 
-func NewManager(cfg Config, params ManagerParams, runtime runtime.Runtime, logger *zap.Logger) Manager {
+func NewManager(cfg Config, params ManagerParams, compiler ModuleCompiler, logger *zap.Logger) Manager {
 	return &manager{
 		cfg:          cfg,
-		validator:    NewValidator(runtime, logger),
+		validator:    NewValidator(compiler, logger),
 		refBuilder:   NewRefBuilder(cfg.DataRoot),
 		objectStore:  params.ObjectStore,
 		artifactRepo: params.ArtifactRepo,
@@ -215,6 +216,14 @@ func (m *manager) Upload(ctx context.Context, params UploadParams) (ArtifactInfo
 	if err != nil {
 		return ArtifactInfo{}, err
 	}
+	defer func() {
+		if err := os.Remove(tempRef.Key); err != nil && !errors.Is(err, os.ErrNotExist) {
+			m.logger.Warn("failed to remove temporary artifact", zap.String("key", tempRef.Key), zap.Error(err))
+		}
+	}()
+	if err := os.MkdirAll(filepath.Dir(tempRef.Key), 0755); err != nil {
+		return ArtifactInfo{}, fmt.Errorf("create temporary artifact directory: %w", err)
+	}
 
 	dest, err := os.Create(tempRef.Key)
 	if err != nil {
@@ -227,12 +236,15 @@ func (m *manager) Upload(ctx context.Context, params UploadParams) (ArtifactInfo
 		}
 	}()
 
-	_, err = io.Copy(dest, params.R)
+	written, err := io.Copy(dest, io.LimitReader(params.R, m.cfg.MaxUploadSizeBytes+1))
 	if err != nil {
 		if err := dest.Close(); err != nil {
 			m.logger.Error("failed to close temp file", zap.Error(err))
 		}
 		return ArtifactInfo{}, fmt.Errorf("failed to write to temp file: %w", err)
+	}
+	if written > m.cfg.MaxUploadSizeBytes {
+		return ArtifactInfo{}, core.NewSizeLimitExceededError(fmt.Sprintf("file exceeds maximum size of %d bytes", m.cfg.MaxUploadSizeBytes))
 	}
 	m.logger.Debug("saved file to temporary storage", zap.String("key", tempRef.Key))
 	if err := dest.Close(); err != nil {
@@ -304,6 +316,7 @@ func (m *manager) saveArtifact(ctx context.Context, validationRes ValidationResu
 
 	artifact := &artifactmodel.Artifact{
 		ID:                artifactID,
+		Name:              params.UploadName,
 		AppID:             params.AppID,
 		ProjectID:         params.ProjectID,
 		ChecksumSHA256Hex: validationRes.ChecksumSHA256Hex,
@@ -314,6 +327,9 @@ func (m *manager) saveArtifact(ctx context.Context, validationRes ValidationResu
 		Version:           params.Version,
 		Status:            artifactmodel.StatusValidated,
 		Metadata:          string(metadata),
+	}
+	if params.Entrypoint != "" {
+		artifact.Entrypoint = &params.Entrypoint
 	}
 
 	m.logger.Debug("saving artifact info to the database", zap.String("name", params.UploadName))
@@ -350,4 +366,26 @@ func (m *manager) saveArtifact(ctx context.Context, validationRes ValidationResu
 		Role:              artifact.Role,
 		Metadata:          validationRes.Metadata,
 	}, nil
+}
+
+func (m *manager) Delete(ctx context.Context, id uuid.UUID) error {
+	artifact, err := m.artifactRepo.Get(ctx, artifactrepo.WithIDs(id))
+	if err != nil {
+		return fmt.Errorf("load artifact for deletion: %w", err)
+	}
+	ref := core.ObjectRef{Bucket: core.BucketType(artifact.ObjectRefBucket), Key: artifact.ObjectRefKey}
+	return m.artifactRepo.DB().WithContext(ctx).Transaction(func(tx *gorm.DB) error {
+		txRepo := m.artifactRepo.WithTx(tx)
+		rows, err := txRepo.Delete(ctx, artifactrepo.WithIDs(id))
+		if err != nil {
+			return err
+		}
+		if rows != 1 {
+			return fmt.Errorf("artifact %s is active or no longer exists", id)
+		}
+		if err := m.objectStore.Delete(ctx, ref); err != nil {
+			return fmt.Errorf("delete artifact object: %w", err)
+		}
+		return nil
+	})
 }

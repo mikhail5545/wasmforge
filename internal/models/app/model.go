@@ -34,9 +34,8 @@ const (
 	StatusActive   Status = "active"
 	StatusArchived Status = "archived"
 
-	TypeFunction Type = "function"
-	TypePlugin   Type = "plugin"
-	TypeApp      Type = "app"
+	TypePlugin Type = "plugin"
+	TypeApp    Type = "app"
 )
 
 type App struct {
@@ -46,13 +45,13 @@ type App struct {
 	DeletedAt gorm.DeletedAt `gorm:"index" json:"deleted_at,omitempty"`
 
 	Name        string  `gorm:"type:varchar(128);not null" json:"name"`
-	Slug        string  `gorm:"type:varchar(128);not null;uniqueIndex" json:"slug"`
+	Slug        string  `gorm:"type:varchar(128);not null;uniqueIndex:idx_apps_project_slug,priority:2" json:"slug"`
 	Description *string `gorm:"type:text" json:"description,omitempty"`
 
-	ProjectID uuid.UUID `gorm:"type:uuid;not null;index" json:"project_id"`
+	ProjectID uuid.UUID `gorm:"type:uuid;not null;index;uniqueIndex:idx_apps_project_slug,priority:1" json:"project_id"`
 
 	Status Status `gorm:"type:varchar(32);not null;default:'active'" json:"status"`
-	Type   Type   `gorm:"type:varchar(32);not null;default:'function'" json:"type"`
+	Type   Type   `gorm:"type:varchar(32);not null;default:'plugin'" json:"type"`
 
 	Metadata datatypes.JSON `gorm:"type:jsonb;default:'{}'" json:"metadata,omitempty"`
 }

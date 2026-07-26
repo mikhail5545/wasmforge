@@ -75,20 +75,9 @@ func (m *WasmMiddleware) ServeHTTP(w http.ResponseWriter, r *http.Request, next 
 		Body:    bodyBytes,
 	}
 
-	var authCtx *core.AuthContext
-	if state.AuthContext != nil {
-		authCtx = &core.AuthContext{
-			IsAuthenticated: state.AuthContext.IsAuthenticated,
-			ValidatedToken:  state.AuthContext.ValidatedToken,
-			AuthConfig:      state.AuthContext.AuthConfig,
-			Subject:         state.AuthContext.Subject,
-			Error:           state.AuthContext.Error,
-		}
-	}
-
 	coreCtx := core.Context{
 		Request: reqContext,
-		Auth:    authCtx,
+		Auth:    state.RuntimeAuthContext(),
 		RouteID: state.RouteID,
 	}
 	ctx = core.WithContext(ctx, &coreCtx)
@@ -98,6 +87,7 @@ func (m *WasmMiddleware) ServeHTTP(w http.ResponseWriter, r *http.Request, next 
 		Ref:            m.ref,
 		ExecutionMode:  core.ExecutionModePlugin,
 		ExecutionPhase: core.ExecutionPhaseOnRequest,
+		Config:         configBytes(m.pluginConfig),
 	}
 
 	res, err := m.runtime.Invoke(ctx, req)
@@ -151,4 +141,11 @@ func (m *WasmMiddleware) ServeHTTP(w http.ResponseWriter, r *http.Request, next 
 	}
 
 	next.ServeHTTP(w, r)
+}
+
+func configBytes(value *string) []byte {
+	if value == nil {
+		return nil
+	}
+	return []byte(*value)
 }

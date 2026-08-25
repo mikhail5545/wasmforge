@@ -62,17 +62,17 @@ func New(repo statsrepo.Repository, routeRepo routerepo.Repository, routePluginR
 
 func (s *Service) Overview(ctx context.Context, req *statsmodel.OverviewRequest) (*statsmodel.OverviewResponse, error) {
 	if err := req.Validate(); err != nil {
-		return nil, inerrors.NewValidationError(err)
+		return nil, inerrors.NewValidationErrorUndetailed(err)
 	}
 	if req.RoutePath != nil {
 		if err := validationutil.IsValidPath(req.RoutePath); err != nil {
-			return nil, inerrors.NewValidationError(fmt.Errorf("route path is invalid: %w", err))
+			return nil, inerrors.NewValidationErrorUndetailed(fmt.Errorf("route path is invalid: %w", err))
 		}
 	}
 
 	from, to, err := resolveWindow(req.From, req.To)
 	if err != nil {
-		return nil, inerrors.NewValidationError(err)
+		return nil, inerrors.NewValidationErrorUndetailed(err)
 	}
 
 	scope := statsmodel.ScopeOverall
@@ -106,12 +106,12 @@ func (s *Service) Overview(ctx context.Context, req *statsmodel.OverviewRequest)
 
 func (s *Service) Routes(ctx context.Context, req *statsmodel.RoutesRequest) (*statsmodel.RoutesResponse, error) {
 	if err := req.Validate(); err != nil {
-		return nil, inerrors.NewValidationError(err)
+		return nil, inerrors.NewValidationErrorUndetailed(err)
 	}
 
 	from, to, err := resolveWindow(req.From, req.To)
 	if err != nil {
-		return nil, inerrors.NewValidationError(err)
+		return nil, inerrors.NewValidationErrorUndetailed(err)
 	}
 
 	rows, err := s.repo.ListWindow(ctx, statsmodel.ScopeRoute, nil, from, to)
@@ -162,12 +162,12 @@ func (s *Service) Routes(ctx context.Context, req *statsmodel.RoutesRequest) (*s
 
 func (s *Service) RouteSummary(ctx context.Context, req *statsmodel.RouteSummaryRequest) (*statsmodel.RouteSummary, error) {
 	if err := req.Validate(); err != nil {
-		return nil, inerrors.NewValidationError(err)
+		return nil, inerrors.NewValidationErrorUndetailed(err)
 	}
 
 	from, to, err := resolveWindow(req.From, req.To)
 	if err != nil {
-		return nil, inerrors.NewValidationError(err)
+		return nil, inerrors.NewValidationErrorUndetailed(err)
 	}
 
 	rows, err := s.repo.ListWindow(ctx, statsmodel.ScopeRoute, &req.Path, from, to)
@@ -191,18 +191,18 @@ func (s *Service) RouteSummary(ctx context.Context, req *statsmodel.RouteSummary
 
 func (s *Service) RoutePlugins(ctx context.Context, req *statsmodel.RoutePluginsRequest) (*statsmodel.RoutePluginsResponse, error) {
 	if err := req.Validate(); err != nil {
-		return nil, inerrors.NewValidationError(err)
+		return nil, inerrors.NewValidationErrorUndetailed(err)
 	}
 
 	from, to, err := resolveWindow(req.From, req.To)
 	if err != nil {
-		return nil, inerrors.NewValidationError(err)
+		return nil, inerrors.NewValidationErrorUndetailed(err)
 	}
 
 	route, err := s.routeRepo.Get(ctx, routerepo.WithPaths(req.Path))
 	if err != nil {
 		if errors.Is(err, gorm.ErrRecordNotFound) {
-			return nil, inerrors.NewNotFoundError("route not found")
+			return nil, inerrors.NewNotFoundErrorUndetailed("route not found")
 		}
 		s.logger.Error("failed to load route for route plugin stats", zap.String("path", req.Path), zap.Error(err))
 		return nil, fmt.Errorf("failed to load route for route plugin stats: %w", err)
@@ -252,17 +252,17 @@ func (s *Service) RoutePlugins(ctx context.Context, req *statsmodel.RoutePlugins
 
 func (s *Service) Timeseries(ctx context.Context, req *statsmodel.TimeseriesRequest) (*statsmodel.TimeseriesResponse, error) {
 	if err := req.Validate(); err != nil {
-		return nil, inerrors.NewValidationError(err)
+		return nil, inerrors.NewValidationErrorUndetailed(err)
 	}
 	if req.RoutePath != nil {
 		if err := validationutil.IsValidPath(req.RoutePath); err != nil {
-			return nil, inerrors.NewValidationError(fmt.Errorf("route path is invalid: %w", err))
+			return nil, inerrors.NewValidationErrorUndetailed(fmt.Errorf("route path is invalid: %w", err))
 		}
 	}
 
 	from, to, err := resolveWindow(req.From, req.To)
 	if err != nil {
-		return nil, inerrors.NewValidationError(err)
+		return nil, inerrors.NewValidationErrorUndetailed(err)
 	}
 
 	bucketSeconds := defaultBucketSeconds

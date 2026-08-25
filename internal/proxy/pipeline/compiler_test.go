@@ -6,6 +6,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"testing"
+	"time"
 
 	"github.com/google/uuid"
 	appmodel "github.com/mikhail5545/wasmforge/internal/models/app"
@@ -75,6 +76,28 @@ func TestCompilerBuildsOrderedPluginPlanWithUpstream(t *testing.T) {
 	require.Len(t, runtime.invocations, 2)
 	assert.Equal(t, *first.Module.ID, *runtime.invocations[0].Ref.ID)
 	assert.Equal(t, *second.Module.ID, *runtime.invocations[1].Ref.ID)
+}
+
+func TestCompilerCarriesDeploymentLimits(t *testing.T) {
+	runtime := &compilerRuntime{}
+	deployment := resolvedDeployment(appmodel.TypePlugin, deploymentmodel.ExecutionPhaseBeforeUpstream, 1)
+	deployment.Deployment.Limits = deploymentmodel.ExecutionLimits{
+		TimeoutMS: 25, MaxMemoryBytes: 65536, Fuel: 12, MaxRequestBodyBytes: 10,
+		MaxResponseBodyBytes: 20, MaxHostCalls: 3, MaxConcurrency: 2,
+	}
+	plan, err := (Compiler{Runtime: runtime}).Build(context.Background(), CompileSpec{
+		Deployments: []ResolvedDeployment{deployment},
+		Upstream:    http.HandlerFunc(func(http.ResponseWriter, *http.Request) {}),
+	})
+	require.NoError(t, err)
+	plugin := plan.Plugins[core.ExecutionPhaseBeforeUpstream][0]
+	assert.Equal(t, 25*time.Millisecond, plugin.Limits.Timeout)
+	assert.Equal(t, uint64(65536), plugin.Limits.MaxMemoryBytes)
+	assert.Equal(t, uint64(12), plugin.Limits.Fuel)
+	assert.Equal(t, uint64(10), plugin.Limits.MaxRequestBytes)
+	assert.Equal(t, uint64(20), plugin.Limits.MaxResponseBytes)
+	assert.Equal(t, uint64(3), plugin.Limits.MaxHostCalls)
+	assert.Equal(t, 2, cap(plugin.limiter))
 }
 
 func TestCompilerBuildsNativeAppTerminal(t *testing.T) {

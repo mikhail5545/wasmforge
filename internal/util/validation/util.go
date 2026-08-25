@@ -43,7 +43,7 @@ func composeRules(required bool, additional ...validation.Rule) []validation.Rul
 	return rules
 }
 
-func extractValue[T any](dest *T, value any) error {
+func ExtractValue[T any](dest *T, value any) error {
 	if value == nil {
 		return nil
 	}
@@ -63,7 +63,7 @@ func extractValue[T any](dest *T, value any) error {
 
 func IsValidTimeAfterNow(value any, minGap time.Duration) error {
 	var t time.Time
-	if err := extractValue(&t, value); err != nil {
+	if err := ExtractValue(&t, value); err != nil {
 		return err
 	}
 	if t.IsZero() {
@@ -95,8 +95,8 @@ func IsValidUUIDv7(value any) error {
 	}
 	var strID string
 	var uuidVal uuid.UUID
-	strErr := extractValue(&strID, value)
-	uuidErr := extractValue(&uuidVal, value)
+	strErr := ExtractValue(&strID, value)
+	uuidErr := ExtractValue(&uuidVal, value)
 	if strErr != nil && uuidErr != nil {
 		return fmt.Errorf("must be a string UUIDv7 or uuid.UUID: %v; %v", strErr, uuidErr)
 	}
@@ -117,7 +117,7 @@ func IsValidPath(value any) error {
 		return nil
 	}
 	var path string
-	if err := extractValue(&path, value); err != nil {
+	if err := ExtractValue(&path, value); err != nil {
 		return fmt.Errorf("must be a string: %w", err)
 	}
 	if !pathRegexp.MatchString(path) {
@@ -131,7 +131,7 @@ func IsValidWasmFilename(value any) error {
 		return nil
 	}
 	var filename string
-	if err := extractValue(&filename, value); err != nil {
+	if err := ExtractValue(&filename, value); err != nil {
 		return fmt.Errorf("must be a string: %w", err)
 	}
 	if filename == "" {
@@ -148,7 +148,7 @@ func IsValidPluginName(value any) error {
 		return nil
 	}
 	var name string
-	if err := extractValue(&name, value); err != nil {
+	if err := ExtractValue(&name, value); err != nil {
 		return fmt.Errorf("must be a string: %w", err)
 	}
 	if name == "" {
@@ -165,7 +165,7 @@ func IsValidSemver(value any) error {
 		return nil
 	}
 	var version string
-	if err := extractValue(&version, value); err != nil {
+	if err := ExtractValue(&version, value); err != nil {
 		return fmt.Errorf("must be a string: %w", err)
 	}
 	if version == "" {
@@ -182,7 +182,7 @@ func IsValidSemverConstraint(value any) error {
 		return nil
 	}
 	var constraint string
-	if err := extractValue(&constraint, value); err != nil {
+	if err := ExtractValue(&constraint, value); err != nil {
 		return fmt.Errorf("must be a string: %w", err)
 	}
 	if constraint == "" {

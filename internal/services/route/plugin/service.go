@@ -59,12 +59,12 @@ func New(repo routepluginrepo.Repository, params ServiceParams, logger *zap.Logg
 
 func (s *Service) Get(ctx context.Context, req *routepluginmodel.GetRequest) (*routepluginmodel.RoutePlugin, error) {
 	if err := req.Validate(); err != nil {
-		return nil, serviceerrors.NewValidationError(err)
+		return nil, serviceerrors.NewValidationErrorUndetailed(err)
 	}
 	plugin, err := s.repo.Get(ctx, routepluginrepo.WithIDs(uuid.MustParse(req.ID)), routepluginrepo.WithPreloads(routepluginrepo.PreloadPlugin))
 	if err != nil {
 		if errors.Is(err, gorm.ErrRecordNotFound) {
-			return nil, serviceerrors.NewNotFoundError(err)
+			return nil, serviceerrors.NewNotFoundErrorUndetailed(err)
 		}
 		s.logger.Error("failed to retrieve route plugin", zap.Error(err))
 		return nil, fmt.Errorf("failed to retrieve route plugin: %w", err)
@@ -75,7 +75,7 @@ func (s *Service) Get(ctx context.Context, req *routepluginmodel.GetRequest) (*r
 
 func (s *Service) List(ctx context.Context, req *routepluginmodel.ListRequest) ([]*routepluginmodel.RoutePlugin, string, error) {
 	if err := req.Validate(); err != nil {
-		return nil, "", serviceerrors.NewValidationError(err)
+		return nil, "", serviceerrors.NewValidationErrorUndetailed(err)
 	}
 	plugins, token, err := s.repo.List(ctx, routepluginrepo.WithIDs(uuidutil.MustParseSlice(req.IDs)...),
 		routepluginrepo.WithRouteIDs(uuidutil.MustParseSlice(req.RouteIDs)...), routepluginrepo.WithPluginIDs(uuidutil.MustParseSlice(req.PluginIDs)...),
@@ -94,7 +94,7 @@ func (s *Service) List(ctx context.Context, req *routepluginmodel.ListRequest) (
 
 func (s *Service) Create(ctx context.Context, req *routepluginmodel.CreateRequest) (*routepluginmodel.RoutePlugin, error) {
 	if err := req.Validate(); err != nil {
-		return nil, serviceerrors.NewValidationError(err)
+		return nil, serviceerrors.NewValidationErrorUndetailed(err)
 	}
 	var routePlugin *routepluginmodel.RoutePlugin
 	err := s.repo.DB().Transaction(func(tx *gorm.DB) error {
@@ -151,7 +151,7 @@ func (s *Service) Create(ctx context.Context, req *routepluginmodel.CreateReques
 
 func (s *Service) Update(ctx context.Context, req *routepluginmodel.UpdateRequest) (map[string]any, error) {
 	if err := req.Validate(); err != nil {
-		return nil, serviceerrors.NewValidationError(err)
+		return nil, serviceerrors.NewValidationErrorUndetailed(err)
 	}
 	var updates map[string]any
 	err := s.repo.DB().Transaction(func(tx *gorm.DB) error {
@@ -162,7 +162,7 @@ func (s *Service) Update(ctx context.Context, req *routepluginmodel.UpdateReques
 		plugin, err := txRepo.Get(ctx, routepluginrepo.WithIDs(uuid.MustParse(req.ID)))
 		if err != nil {
 			if errors.Is(err, gorm.ErrRecordNotFound) {
-				return serviceerrors.NewNotFoundError("route plugin not found")
+				return serviceerrors.NewNotFoundErrorUndetailed("route plugin not found")
 			}
 			s.logger.Error("failed to retrieve route plugin for update", zap.Error(err))
 			return fmt.Errorf("failed to retrieve route plugin for update: %w", err)
@@ -219,7 +219,7 @@ func (s *Service) Update(ctx context.Context, req *routepluginmodel.UpdateReques
 
 func (s *Service) Delete(ctx context.Context, req *routepluginmodel.DeleteRequest) error {
 	if err := req.Validate(); err != nil {
-		return serviceerrors.NewValidationError(err)
+		return serviceerrors.NewValidationErrorUndetailed(err)
 	}
 	return s.repo.DB().Transaction(func(tx *gorm.DB) error {
 		txRepo := s.repo.WithTx(tx)
@@ -229,7 +229,7 @@ func (s *Service) Delete(ctx context.Context, req *routepluginmodel.DeleteReques
 		plugin, err := txRepo.Get(ctx, routepluginrepo.WithIDs(uuid.MustParse(req.ID)))
 		if err != nil {
 			if errors.Is(err, gorm.ErrRecordNotFound) {
-				return serviceerrors.NewNotFoundError("route plugin not found")
+				return serviceerrors.NewNotFoundErrorUndetailed("route plugin not found")
 			}
 			s.logger.Error("failed to retrieve route plugin for deletion", zap.Error(err))
 			return fmt.Errorf("failed to retrieve route plugin for deletion: %w", err)

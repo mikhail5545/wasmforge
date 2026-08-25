@@ -50,24 +50,24 @@ func New(configRepo configrepo.Repository, routeRepo routerepo.Repository, valid
 
 func (s *Service) Get(ctx context.Context, req *configmodel.GetRequest) (*configmodel.AuthConfig, error) {
 	if err := req.Validate(); err != nil {
-		return nil, inerrors.NewValidationError(err)
+		return nil, inerrors.NewValidationErrorUndetailed(err)
 	}
 	cfg, err := s.configRepo.Get(ctx, configrepo.WithRouteIDs(uuid.MustParse(req.RouteID)))
 	if err != nil {
 		if errors.Is(err, gorm.ErrRecordNotFound) {
-			return nil, inerrors.NewNotFoundError("auth config not found")
+			return nil, inerrors.NewNotFoundErrorUndetailed("auth config not found")
 		}
 		return nil, fmt.Errorf("failed to get auth config: %w", err)
 	}
 	if cfg == nil {
-		return nil, inerrors.NewNotFoundError("auth config not found")
+		return nil, inerrors.NewNotFoundErrorUndetailed("auth config not found")
 	}
 	return cfg, nil
 }
 
 func (s *Service) Upsert(ctx context.Context, req *configmodel.UpsertRequest) (*configmodel.AuthConfig, error) {
 	if err := req.Validate(); err != nil {
-		return nil, inerrors.NewValidationError(err)
+		return nil, inerrors.NewValidationErrorUndetailed(err)
 	}
 	if err := s.validateUpsert(req); err != nil {
 		return nil, err
@@ -77,19 +77,19 @@ func (s *Service) Upsert(ctx context.Context, req *configmodel.UpsertRequest) (*
 
 	requiredClaims, err := metadata.MarshalJSON(req.RequiredClaims)
 	if err != nil {
-		return nil, inerrors.NewValidationError(err)
+		return nil, inerrors.NewValidationErrorUndetailed(err)
 	}
 	allowedAlgorithms, err := metadata.MarshalJSON(req.AllowedAlgorithms)
 	if err != nil {
-		return nil, inerrors.NewValidationError(err)
+		return nil, inerrors.NewValidationErrorUndetailed(err)
 	}
 	claimsMapping, err := metadata.MarshalJSON(req.ClaimsMapping)
 	if err != nil {
-		return nil, inerrors.NewValidationError(err)
+		return nil, inerrors.NewValidationErrorUndetailed(err)
 	}
 	meta, err := metadata.MarshalJSON(req.Metadata)
 	if err != nil {
-		return nil, inerrors.NewValidationError(err)
+		return nil, inerrors.NewValidationErrorUndetailed(err)
 	}
 
 	var cfg *configmodel.AuthConfig

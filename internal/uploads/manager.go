@@ -100,7 +100,7 @@ func (m *manager) FromBase64(encodedData, filename string, uploadType UploadType
 
 	if len(decoded) > maxUploadSizeBytes {
 		m.logger.Warn("decoded data exceeds size limit", zap.String("filename", filename), zap.Int("size", len(decoded)))
-		return "", inerrors.NewSizeLimitExceededError("file size exceeds the limit of " + maxUploadSizeLabel)
+		return "", inerrors.NewSizeLimitExceededErrorUndetailed("file size exceeds the limit of " + maxUploadSizeLabel)
 	}
 
 	fullPath, err := m.buildFullPath(uploadType, filename)
@@ -121,7 +121,7 @@ func (m *manager) FromBase64(encodedData, filename string, uploadType UploadType
 func (m *manager) FromBytes(data []byte, filename string, uploadType UploadType) (string, error) {
 	if len(data) > maxUploadSizeBytes {
 		m.logger.Warn("data exceeds size limit", zap.String("filename", filename), zap.Int("size", len(data)))
-		return "", inerrors.NewSizeLimitExceededError("file size exceeds the limit of " + maxUploadSizeLabel)
+		return "", inerrors.NewSizeLimitExceededErrorUndetailed("file size exceeds the limit of " + maxUploadSizeLabel)
 	}
 
 	fullPath, err := m.buildFullPath(uploadType, filename)
@@ -142,7 +142,7 @@ func (m *manager) FromBytes(data []byte, filename string, uploadType UploadType)
 func (m *manager) FromMultipartFile(file *multipart.FileHeader, filename string, uploadType UploadType) (string, error) {
 	if file.Size > maxUploadSizeBytes {
 		m.logger.Warn("multipart data exceeds size limit", zap.String("filename", filename), zap.Int64("size", file.Size))
-		return "", inerrors.NewSizeLimitExceededError("file size exceeds the limit of " + maxUploadSizeLabel)
+		return "", inerrors.NewSizeLimitExceededErrorUndetailed("file size exceeds the limit of " + maxUploadSizeLabel)
 	}
 
 	src, err := file.Open()
@@ -184,7 +184,7 @@ func (m *manager) FromMultipartFile(file *multipart.FileHeader, filename string,
 		if removeErr := os.Remove(dstPath); removeErr != nil {
 			m.logger.Warn("failed to remove oversized destination file", zap.String("filename", dstPath), zap.Error(removeErr))
 		}
-		return "", inerrors.NewSizeLimitExceededError("file size exceeds the limit of " + maxUploadSizeLabel)
+		return "", inerrors.NewSizeLimitExceededErrorUndetailed("file size exceeds the limit of " + maxUploadSizeLabel)
 	}
 
 	fileHash := hex.EncodeToString(hasher.Sum(nil))

@@ -6,6 +6,7 @@ import (
 	"net/http"
 
 	"github.com/google/uuid"
+	deploymentmodel "github.com/mikhail5545/wasmforge/internal/models/deployment"
 	"github.com/mikhail5545/wasmforge/internal/runtime/core"
 )
 
@@ -24,9 +25,13 @@ type Terminal interface {
 }
 
 type Plugin struct {
-	Ref    core.ModuleRef
-	Phase  core.ExecutionPhase
-	Config []byte
+	Ref             core.ModuleRef
+	Phase           core.ExecutionPhase
+	Config          []byte
+	Limits          core.InvocationLimits
+	FailurePolicy   deploymentmodel.FailurePolicy
+	FailureResponse deploymentmodel.FailureResponse
+	limiter         chan struct{}
 }
 
 type Exchange struct {
@@ -102,6 +107,18 @@ func (p *Pipeline) runPhase(ctx context.Context, exchange *Exchange, phase core.
 			i = len(plugins) - 1 - n
 		}
 		plugin := plugins[i]
+		if err := enforceBodyLimits(exchange, plugin.Limits); err != nil {
+			if stop, propagated := p.handleDeploymentFailure(exchange, plugin.FailurePolicy, plugin.FailureResponse, err); stop {
+				return exchange.Response != nil, propagated
+			}
+			continue
+		}
+		if err := acquire(plugin.limiter); err != nil {
+			if stop, failure := p.handleDeploymentFailure(exchange, plugin.FailurePolicy, plugin.FailureResponse, err); stop {
+				return exchange.Response != nil, failure
+			}
+			continue
+		}
 		var response *core.ResponseContext
 		if exchange.Response != nil {
 			response = &core.ResponseContext{
@@ -110,14 +127,38 @@ func (p *Pipeline) runPhase(ctx context.Context, exchange *Exchange, phase core.
 				Body:       append([]byte(nil), exchange.Response.Body...),
 			}
 		}
-		result, err := p.Runtime.Invoke(ctx, core.InvocationRequest{
-			Context: core.Context{Request: &exchange.Request, Response: response, Auth: exchange.Auth, RouteID: exchange.RouteID},
+		request := exchange.Request
+		request.Headers = cloneHeaders(exchange.Request.Headers)
+		request.Body = append([]byte(nil), exchange.Request.Body...)
+		invokeCtx := ctx
+		var cancel context.CancelFunc
+		if plugin.Limits.Timeout > 0 {
+			invokeCtx, cancel = context.WithTimeout(ctx, plugin.Limits.Timeout)
+		}
+		result, err := p.Runtime.Invoke(invokeCtx, core.InvocationRequest{
+			Context: core.Context{Request: &request, Response: response, Auth: exchange.Auth, RouteID: exchange.RouteID},
 			Ref:     plugin.Ref, ExecutionMode: core.ExecutionModePlugin, ExecutionPhase: phase,
 			Config: append([]byte(nil), plugin.Config...),
+			Limits: plugin.Limits,
 		})
-		if err != nil {
-			return false, fmt.Errorf("invoke %s plugin: %w", phase, err)
+		if cancel != nil {
+			cancel()
 		}
+		release(plugin.limiter)
+		if err != nil {
+			failure := fmt.Errorf("invoke %s plugin: %w", phase, err)
+			if stop, propagated := p.handleDeploymentFailure(exchange, plugin.FailurePolicy, plugin.FailureResponse, failure); stop {
+				return exchange.Response != nil, propagated
+			}
+			continue
+		}
+		if err := enforceResultBodyLimits(exchange, result, plugin.Limits); err != nil {
+			if stop, propagated := p.handleDeploymentFailure(exchange, plugin.FailurePolicy, plugin.FailureResponse, err); stop {
+				return exchange.Response != nil, propagated
+			}
+			continue
+		}
+		exchange.Request = request
 		applyResult(exchange, result)
 		switch result.EffectiveOutcome() {
 		case "", core.OutcomeContinue:
@@ -129,10 +170,78 @@ func (p *Pipeline) runPhase(ctx context.Context, exchange *Exchange, phase core.
 			ensureResponse(exchange, http.StatusForbidden)
 			return true, nil
 		default:
-			return false, fmt.Errorf("invalid plugin outcome %q", result.EffectiveOutcome())
+			failure := fmt.Errorf("invalid plugin outcome %q", result.EffectiveOutcome())
+			if stop, propagated := p.handleDeploymentFailure(exchange, plugin.FailurePolicy, plugin.FailureResponse, failure); stop {
+				return exchange.Response != nil, propagated
+			}
+			continue
 		}
 	}
 	return false, nil
+}
+
+var ErrConcurrencyLimit = fmt.Errorf("deployment concurrency limit reached")
+
+func acquire(limiter chan struct{}) error {
+	if limiter == nil {
+		return nil
+	}
+	select {
+	case limiter <- struct{}{}:
+		return nil
+	default:
+		return ErrConcurrencyLimit
+	}
+}
+
+func release(limiter chan struct{}) {
+	if limiter != nil {
+		<-limiter
+	}
+}
+
+func (p *Pipeline) handleDeploymentFailure(exchange *Exchange, policy deploymentmodel.FailurePolicy, response deploymentmodel.FailureResponse, cause error) (bool, error) {
+	switch policy {
+	case deploymentmodel.FailurePolicyOpen, deploymentmodel.FailurePolicyContinuePipeline:
+		return false, nil
+	case deploymentmodel.FailurePolicyReturnResponse:
+		exchange.Response = &Response{StatusCode: response.StatusCode, Headers: cloneHTTPHeader(response.Headers), Body: []byte(response.Body)}
+		return true, nil
+	default:
+		exchange.Err = cause
+		return true, cause
+	}
+}
+
+func enforceBodyLimits(exchange *Exchange, limits core.InvocationLimits) error {
+	if limits.MaxRequestBytes > 0 && uint64(len(exchange.Request.Body)) > limits.MaxRequestBytes {
+		return fmt.Errorf("request body exceeds deployment limit of %d bytes", limits.MaxRequestBytes)
+	}
+	if exchange.Response != nil && limits.MaxResponseBytes > 0 && uint64(len(exchange.Response.Body)) > limits.MaxResponseBytes {
+		return fmt.Errorf("response body exceeds deployment limit of %d bytes", limits.MaxResponseBytes)
+	}
+	return nil
+}
+
+func enforceResultBodyLimits(exchange *Exchange, result core.InvocationResult, limits core.InvocationLimits) error {
+	requestBytes := uint64(len(exchange.Request.Body))
+	if result.RequestPatch != nil && result.RequestPatch.Body != nil {
+		requestBytes = uint64(len(*result.RequestPatch.Body))
+	}
+	if limits.MaxRequestBytes > 0 && requestBytes > limits.MaxRequestBytes {
+		return fmt.Errorf("request body exceeds deployment limit of %d bytes", limits.MaxRequestBytes)
+	}
+	responseBytes := uint64(0)
+	if exchange.Response != nil {
+		responseBytes = uint64(len(exchange.Response.Body))
+	}
+	if result.ResponsePatch != nil && result.ResponsePatch.Body != nil {
+		responseBytes = uint64(len(*result.ResponsePatch.Body))
+	}
+	if limits.MaxResponseBytes > 0 && responseBytes > limits.MaxResponseBytes {
+		return fmt.Errorf("response body exceeds deployment limit of %d bytes", limits.MaxResponseBytes)
+	}
+	return nil
 }
 
 func (p *Pipeline) handleError(ctx context.Context, exchange *Exchange, cause error) error {

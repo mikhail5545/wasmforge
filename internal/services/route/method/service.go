@@ -49,12 +49,12 @@ func New(routeRepo routerepo.Repository, methodRepo methodrepo.Repository, logge
 func (s *Service) Get(ctx context.Context, req *methodmodel.GetRequest) (*methodmodel.RouteMethod, error) {
 	req.Method = strings.ToUpper(req.Method)
 	if err := req.Validate(); err != nil {
-		return nil, inerrors.NewValidationError(err)
+		return nil, inerrors.NewValidationErrorUndetailed(err)
 	}
 	method, err := s.methodRepo.Get(ctx, methodrepo.WithRouteIDs(uuid.MustParse(req.RouteID)), methodrepo.WithMethods(req.Method))
 	if err != nil {
 		if errors.Is(err, gorm.ErrRecordNotFound) {
-			return nil, inerrors.NewNotFoundError("route method not found")
+			return nil, inerrors.NewNotFoundErrorUndetailed("route method not found")
 		}
 		s.logger.Error("failed to get route method", zap.Error(err))
 		return nil, fmt.Errorf("failed to get route method: %w", err)
@@ -64,7 +64,7 @@ func (s *Service) Get(ctx context.Context, req *methodmodel.GetRequest) (*method
 
 func (s *Service) List(ctx context.Context, req *methodmodel.ListRequest) ([]*methodmodel.RouteMethod, error) {
 	if err := req.Validate(); err != nil {
-		return nil, inerrors.NewValidationError(err)
+		return nil, inerrors.NewValidationErrorUndetailed(err)
 	}
 	s.logger.Debug("retrieving a list of route methods", zap.String("route_id", req.RouteID))
 	methods, err := s.methodRepo.List(ctx, methodrepo.WithRouteIDs(uuid.MustParse(req.RouteID)))
@@ -77,7 +77,7 @@ func (s *Service) List(ctx context.Context, req *methodmodel.ListRequest) ([]*me
 
 func (s *Service) Set(ctx context.Context, req *methodmodel.SetRequest) ([]*methodmodel.RouteMethod, error) {
 	if err := req.Validate(); err != nil {
-		return nil, inerrors.NewValidationError(err)
+		return nil, inerrors.NewValidationErrorUndetailed(err)
 	}
 
 	var methods []*methodmodel.RouteMethod
@@ -90,7 +90,7 @@ func (s *Service) Set(ctx context.Context, req *methodmodel.SetRequest) ([]*meth
 		route, err := txRouteRepo.Get(ctx, routerepo.WithIDs(uuid.MustParse(req.RouteID)))
 		if err != nil {
 			if errors.Is(err, gorm.ErrRecordNotFound) {
-				return inerrors.NewNotFoundError("route not found")
+				return inerrors.NewNotFoundErrorUndetailed("route not found")
 			}
 			s.logger.Error("failed to get route", zap.Error(err))
 			return fmt.Errorf("failed to get route: %w", err)
@@ -117,7 +117,7 @@ func (s *Service) Set(ctx context.Context, req *methodmodel.SetRequest) ([]*meth
 
 			method := strings.ToUpper(spec.Method)
 			if !validMethods[method] {
-				return inerrors.NewInvalidArgumentError("invalid HTTP method")
+				return inerrors.NewInvalidArgumentErrorUndetailed("invalid HTTP method")
 			}
 
 			rm := &methodmodel.RouteMethod{
@@ -137,7 +137,7 @@ func (s *Service) Set(ctx context.Context, req *methodmodel.SetRequest) ([]*meth
 			if len(spec.AllowedAuthSchemes) > 0 {
 				schemes, err := json.Marshal(spec.AllowedAuthSchemes)
 				if err != nil {
-					return inerrors.NewInvalidArgumentError("invalid allowed_auth_schemes format")
+					return inerrors.NewInvalidArgumentErrorUndetailed("invalid allowed_auth_schemes format")
 				}
 				rm.AllowedAuthSchemes = string(schemes)
 			}
@@ -145,7 +145,7 @@ func (s *Service) Set(ctx context.Context, req *methodmodel.SetRequest) ([]*meth
 			if len(spec.Metadata) > 0 {
 				metadata, err := json.Marshal(spec.Metadata)
 				if err != nil {
-					return inerrors.NewInvalidArgumentError("invalid metadata format")
+					return inerrors.NewInvalidArgumentErrorUndetailed("invalid metadata format")
 				}
 				rm.Metadata = string(metadata)
 			}
@@ -169,7 +169,7 @@ func (s *Service) Set(ctx context.Context, req *methodmodel.SetRequest) ([]*meth
 func (s *Service) Delete(ctx context.Context, req *methodmodel.DeleteRequest) error {
 	req.Method = strings.ToUpper(req.Method)
 	if err := req.Validate(); err != nil {
-		return inerrors.NewValidationError(err)
+		return inerrors.NewValidationErrorUndetailed(err)
 	}
 
 	return s.methodRepo.DB().Transaction(func(tx *gorm.DB) error {
@@ -180,7 +180,7 @@ func (s *Service) Delete(ctx context.Context, req *methodmodel.DeleteRequest) er
 		method, err := txMethodRepo.Get(ctx, methodrepo.WithRouteIDs(uuid.MustParse(req.RouteID)), methodrepo.WithMethods(req.Method))
 		if err != nil {
 			if errors.Is(err, gorm.ErrRecordNotFound) {
-				return inerrors.NewNotFoundError("route method not found")
+				return inerrors.NewNotFoundErrorUndetailed("route method not found")
 			}
 			s.logger.Error("failed to get route method", zap.Error(err))
 			return fmt.Errorf("failed to get route method: %w", err)

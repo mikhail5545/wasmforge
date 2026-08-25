@@ -20,10 +20,22 @@ const (
 type stateKey struct{}
 
 type State struct {
-	Context core.Context
-	Config  []byte
-	Result  core.InvocationResult
-	Logger  *zap.Logger
+	Context               core.Context
+	Config                []byte
+	Result                core.InvocationResult
+	Logger                *zap.Logger
+	MaxHostCalls          uint64
+	HostCalls             uint64
+	HostCallLimitExceeded bool
+}
+
+func (s *State) BeginHostCall() bool {
+	s.HostCalls++
+	if s.MaxHostCalls > 0 && s.HostCalls > s.MaxHostCalls {
+		s.HostCallLimitExceeded = true
+		return false
+	}
+	return true
 }
 
 func WithState(ctx context.Context, state *State) context.Context {

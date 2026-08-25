@@ -72,7 +72,7 @@ func (s *Service) StartServer(ctx context.Context) error {
 			return fmt.Errorf("failed to start proxy server: %w", err)
 		}
 	case <-time.After(5 * time.Second):
-		return inerrors.NewCanceledError("proxy server startup timed out")
+		return inerrors.NewCanceledErrorUndetailed("proxy server startup timed out")
 	}
 	return nil
 }

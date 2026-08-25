@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"net/http"
 	"sort"
+	"time"
 
 	appmodel "github.com/mikhail5545/wasmforge/internal/models/app"
 	deploymentmodel "github.com/mikhail5545/wasmforge/internal/models/deployment"
@@ -84,12 +85,18 @@ func (c Compiler) Build(ctx context.Context, spec CompileSpec) (*Pipeline, error
 				rollback()
 				return nil, errors.New("multiple enabled app terminal deployments")
 			}
-			terminal = AppTerminal{Runtime: c.Runtime, Ref: item.Module, Config: append([]byte(nil), deployment.Config...)}
+			terminal = AppTerminal{
+				Runtime: c.Runtime, Ref: item.Module, Config: append([]byte(nil), deployment.Config...),
+				Limits: invocationLimits(deployment.Limits), FailurePolicy: deployment.FailurePolicy,
+				FailureResponse: deployment.FailureResponse, limiter: concurrencyLimiter(deployment.Limits.MaxConcurrency),
+			}
 			continue
 		}
 		phase := core.ExecutionPhase(deployment.ExecutionPhase)
 		plugins[phase] = append(plugins[phase], Plugin{
 			Ref: item.Module, Phase: phase, Config: append([]byte(nil), deployment.Config...),
+			Limits: invocationLimits(deployment.Limits), FailurePolicy: deployment.FailurePolicy,
+			FailureResponse: deployment.FailureResponse, limiter: concurrencyLimiter(deployment.Limits.MaxConcurrency),
 		})
 	}
 
@@ -108,6 +115,22 @@ func (c Compiler) Build(ctx context.Context, spec CompileSpec) (*Pipeline, error
 	return &Pipeline{
 		Runtime: c.Runtime, Authenticator: spec.Authenticator, Terminal: terminal, Plugins: plugins,
 	}, nil
+}
+
+func invocationLimits(l deploymentmodel.ExecutionLimits) core.InvocationLimits {
+	return core.InvocationLimits{
+		Timeout:        time.Duration(l.TimeoutMS) * time.Millisecond,
+		MaxMemoryBytes: l.MaxMemoryBytes, Fuel: l.Fuel,
+		MaxRequestBytes: l.MaxRequestBodyBytes, MaxResponseBytes: l.MaxResponseBodyBytes,
+		MaxHostCalls: l.MaxHostCalls,
+	}
+}
+
+func concurrencyLimiter(max uint32) chan struct{} {
+	if max == 0 {
+		return nil
+	}
+	return make(chan struct{}, max)
 }
 
 func validateModuleRef(ref core.ModuleRef) error {

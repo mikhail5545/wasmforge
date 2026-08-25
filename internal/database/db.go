@@ -21,6 +21,10 @@ import (
 	"gorm.io/gorm"
 )
 
+type Databased interface {
+	DB() *gorm.DB
+}
+
 func New(path string) (*gorm.DB, error) {
 	db, err := gorm.Open(sqlite.Open(path), &gorm.Config{})
 	if err != nil {

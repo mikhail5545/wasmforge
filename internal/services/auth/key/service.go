@@ -59,7 +59,7 @@ func New(keyRepo materialrepo.Repository, configRepo configrepo.Repository, rout
 
 func (s *Service) List(ctx context.Context, req *materialmodel.ListRequest) ([]*materialmodel.Response, string, error) {
 	if err := req.Validate(); err != nil {
-		return nil, "", inerrors.NewValidationError(err)
+		return nil, "", inerrors.NewValidationErrorUndetailed(err)
 	}
 
 	keys, token, err := s.keyRepo.List(ctx,
@@ -75,17 +75,17 @@ func (s *Service) List(ctx context.Context, req *materialmodel.ListRequest) ([]*
 
 func (s *Service) Get(ctx context.Context, req *materialmodel.GetRequest) (*materialmodel.Response, error) {
 	if err := req.Validate(); err != nil {
-		return nil, inerrors.NewValidationError(err)
+		return nil, inerrors.NewValidationErrorUndetailed(err)
 	}
 	key, err := s.keyRepo.Get(ctx, materialrepo.WithKeyIDs(req.KeyID))
 	if err != nil {
 		if errors.Is(err, gorm.ErrRecordNotFound) {
-			return nil, inerrors.NewNotFoundError("key not found")
+			return nil, inerrors.NewNotFoundErrorUndetailed("key not found")
 		}
 		return nil, fmt.Errorf("failed to get key: %w", err)
 	}
 	if key == nil {
-		return nil, inerrors.NewNotFoundError("key not found")
+		return nil, inerrors.NewNotFoundErrorUndetailed("key not found")
 	}
 	resp := toKeyResponse(key, false)
 	return resp, nil
@@ -93,7 +93,7 @@ func (s *Service) Get(ctx context.Context, req *materialmodel.GetRequest) (*mate
 
 func (s *Service) Create(ctx context.Context, req *materialmodel.CreateRequest) (*materialmodel.Response, error) {
 	if err := req.Validate(); err != nil {
-		return nil, inerrors.NewValidationError(err)
+		return nil, inerrors.NewValidationErrorUndetailed(err)
 	}
 	if err := validatePEMKeys(req.PrivateKeyPEM, req.PublicKeyPEM); err != nil {
 		return nil, err
@@ -107,14 +107,14 @@ func (s *Service) Create(ctx context.Context, req *materialmodel.CreateRequest) 
 		cfg, err := txCfgRepo.Get(ctx, configrepo.WithRouteIDs(uuid.MustParse(req.RouteID)))
 		if err != nil {
 			if errors.Is(err, gorm.ErrRecordNotFound) {
-				return inerrors.NewNotFoundError("config not found")
+				return inerrors.NewNotFoundErrorUndetailed("config not found")
 			}
 			s.logger.Error("failed to get config", zap.Error(err))
 			return fmt.Errorf("failed to get config: %w", err)
 		}
 
 		if existing, err := txKeyRepo.Get(ctx, materialrepo.WithKeyIDs(req.KeyID)); err == nil && existing != nil {
-			return inerrors.NewAlreadyExistsError("key with this key_id already exists")
+			return inerrors.NewAlreadyExistsErrorUndetailed("key with this key_id already exists")
 		} else if err != nil && !errors.Is(err, gorm.ErrRecordNotFound) {
 			s.logger.Error("failed to check for existing key", zap.Error(err))
 			return fmt.Errorf("failed to check existing key: %w", err)
@@ -122,7 +122,7 @@ func (s *Service) Create(ctx context.Context, req *materialmodel.CreateRequest) 
 
 		meta, err := metadata.MarshalJSON(req.Metadata)
 		if err != nil {
-			return inerrors.NewValidationError(err)
+			return inerrors.NewValidationErrorUndetailed(err)
 		}
 		material = &materialmodel.Material{
 			AuthConfigID:  cfg.ID,
@@ -152,7 +152,7 @@ func (s *Service) Create(ctx context.Context, req *materialmodel.CreateRequest) 
 
 func (s *Service) Generate(ctx context.Context, req *materialmodel.GenerateRequest) (*materialmodel.Response, error) {
 	if err := req.Validate(); err != nil {
-		return nil, inerrors.NewValidationError(err)
+		return nil, inerrors.NewValidationErrorUndetailed(err)
 	}
 
 	var resp *materialmodel.Response
@@ -163,14 +163,14 @@ func (s *Service) Generate(ctx context.Context, req *materialmodel.GenerateReque
 		cfg, err := txCfgRepo.Get(ctx, configrepo.WithRouteIDs(uuid.MustParse(req.RouteID)))
 		if err != nil {
 			if errors.Is(err, gorm.ErrRecordNotFound) {
-				return inerrors.NewNotFoundError("config not found")
+				return inerrors.NewNotFoundErrorUndetailed("config not found")
 			}
 			s.logger.Error("failed to get config", zap.Error(err))
 			return fmt.Errorf("failed to get config: %w", err)
 		}
 
 		if existing, err := txKeyRepo.Get(ctx, materialrepo.WithKeyIDs(req.KeyID)); err == nil && existing != nil {
-			return inerrors.NewAlreadyExistsError("key with this key_id already exists")
+			return inerrors.NewAlreadyExistsErrorUndetailed("key with this key_id already exists")
 		} else if err != nil && !errors.Is(err, gorm.ErrRecordNotFound) {
 			s.logger.Error("failed to check for existing key", zap.Error(err))
 			return fmt.Errorf("failed to check existing key: %w", err)
@@ -189,7 +189,7 @@ func (s *Service) Generate(ctx context.Context, req *materialmodel.GenerateReque
 		expiresAt := time.Now().AddDate(0, 0, req.ExpiresInDays)
 		meta, err := metadata.MarshalJSON(req.Metadata)
 		if err != nil {
-			return inerrors.NewValidationError(err)
+			return inerrors.NewValidationErrorUndetailed(err)
 		}
 		key := &materialmodel.Material{
 			AuthConfigID:  cfg.ID,
@@ -223,7 +223,7 @@ func (s *Service) Delete(ctx context.Context, req *materialmodel.DeleteRequest) 
 	key, err := s.keyRepo.Get(ctx, materialrepo.WithKeyIDs(req.KeyID))
 	if err != nil {
 		if errors.Is(err, gorm.ErrRecordNotFound) {
-			return inerrors.NewNotFoundError("key not found")
+			return inerrors.NewNotFoundErrorUndetailed("key not found")
 		}
 		return fmt.Errorf("failed to get key: %w", err)
 	}

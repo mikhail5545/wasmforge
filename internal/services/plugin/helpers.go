@@ -35,7 +35,7 @@ import (
 
 func extractIdentifier(req *pluginmodel.GetRequest) ([]pluginrepo.FilterOption, error) {
 	if err := req.Validate(); err != nil {
-		return nil, serviceerrors.NewValidationError(err)
+		return nil, serviceerrors.NewValidationErrorUndetailed(err)
 	}
 	opts := make([]pluginrepo.FilterOption, 0, 2)
 	switch {
@@ -46,7 +46,7 @@ func extractIdentifier(req *pluginmodel.GetRequest) ([]pluginrepo.FilterOption, 
 	case req.Filename != nil:
 		opts = append(opts, pluginrepo.WithFilenames(*req.Filename))
 	default:
-		return nil, serviceerrors.NewValidationError("at least one of id, name or filename must be provided")
+		return nil, serviceerrors.NewValidationErrorUndetailed("at least one of id, name or filename must be provided")
 	}
 	if req.Version != nil {
 		opts = append(opts, pluginrepo.WithVersions(*req.Version))

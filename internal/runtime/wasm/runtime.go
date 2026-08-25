@@ -14,6 +14,7 @@ import (
 	"github.com/mikhail5545/wasmforge/internal/storage/artifacts"
 	storagecore "github.com/mikhail5545/wasmforge/internal/storage/core"
 	"github.com/tetratelabs/wazero"
+	"github.com/tetratelabs/wazero/api"
 	"go.uber.org/zap"
 )
 
@@ -40,7 +41,7 @@ func New(ctx context.Context, provider artifacts.Provider, cfg Config, logger *z
 	if logger == nil {
 		logger = zap.NewNop()
 	}
-	rt := wazero.NewRuntime(ctx)
+	rt := wazero.NewRuntimeWithConfig(ctx, wazero.NewRuntimeConfig().WithCloseOnContextDone(true))
 	registry := abi.NewRegistry(cfg.EnableLegacyEnv)
 	if err := registry.Register(ctx, rt); err != nil {
 		_ = rt.Close(ctx)
@@ -62,6 +63,12 @@ func (r *Runtime) Invoke(ctx context.Context, request core.InvocationRequest) (c
 		return core.InvocationResult{}, err
 	}
 	defer closeLoaded(loaded)
+	if request.Limits.Fuel > 0 {
+		return core.InvocationResult{}, errors.New("fuel limits are not supported by the wazero engine")
+	}
+	if err := validateMemoryLimit(compiled, request.Limits.MaxMemoryBytes); err != nil {
+		return core.InvocationResult{}, err
+	}
 	version := abi.Version(loaded.Artifact.Metadata.ABI)
 	if !r.registry.Supports(version) {
 		return core.InvocationResult{}, fmt.Errorf("unsupported artifact ABI %q", version)
@@ -80,7 +87,8 @@ func (r *Runtime) Invoke(ctx context.Context, request core.InvocationRequest) (c
 
 	state := &abiv1.State{
 		Context: request.Context, Config: append([]byte(nil), request.Config...), Logger: r.logger,
-		Result: core.InvocationResult{Outcome: core.OutcomeContinue},
+		Result:       core.InvocationResult{Outcome: core.OutcomeContinue},
+		MaxHostCalls: request.Limits.MaxHostCalls,
 	}
 	callCtx := abiv1.WithState(ctx, state)
 	entrypoint, err := resolveEntrypoint(instance, request.ExecutionMode, request.ExecutionPhase)
@@ -90,7 +98,41 @@ func (r *Runtime) Invoke(ctx context.Context, request core.InvocationRequest) (c
 	if _, err := entrypoint.Call(callCtx); err != nil {
 		return core.InvocationResult{}, fmt.Errorf("call module entrypoint: %w", err)
 	}
+	if state.HostCallLimitExceeded {
+		return core.InvocationResult{}, fmt.Errorf("host call limit exceeded: maximum is %d", state.MaxHostCalls)
+	}
 	return state.Result, nil
+}
+
+func validateMemoryLimit(compiled wazero.CompiledModule, limit uint64) error {
+	if limit == 0 {
+		return nil
+	}
+	maxPages := limit / 65536
+	for name, memory := range compiled.ExportedMemories() {
+		if err := validateMemoryDefinition(name, memory, maxPages, limit); err != nil {
+			return err
+		}
+	}
+	for _, memory := range compiled.ImportedMemories() {
+		moduleName, name, _ := memory.Import()
+		if err := validateMemoryDefinition(moduleName+"."+name, memory, maxPages, limit); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+func validateMemoryDefinition(name string, memory api.MemoryDefinition, maxPages, limit uint64) error {
+	min := uint64(memory.Min())
+	max, encoded := memory.Max()
+	if min > maxPages {
+		return fmt.Errorf("memory %q requires %d bytes, limit is %d", name, min*65536, limit)
+	}
+	if !encoded || uint64(max) > maxPages {
+		return fmt.Errorf("memory %q must declare a maximum no greater than %d pages", name, maxPages)
+	}
+	return nil
 }
 
 func (r *Runtime) Preload(ctx context.Context, ref core.ModuleRef) error {

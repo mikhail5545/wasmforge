@@ -60,46 +60,169 @@ var ErrorAliases = map[error]string{
 	ErrSizeLimitExceeded: "SIZE_LIMIT_EXCEEDED",
 }
 
-func NewInvalidArgumentError(v any) error {
+type serviceError struct {
+	err     error
+	message string
+	details any
+}
+
+func (e *serviceError) Error() string {
+	if e.details != nil {
+		return fmt.Sprintf("%v: %v - %v", e.err, e.message, e.details)
+	}
+	return e.err.Error()
+}
+
+func (e *serviceError) Unwrap() error {
+	return e.err
+}
+
+func (e *serviceError) Details() any {
+	return e.details
+}
+
+func (e *serviceError) Message() string {
+	return e.message
+}
+
+// NewInvalidArgumentErrorUndetailed creates a new error with the ErrInvalidArgument type and the provided value as the message.
+//
+// Deprecated: use NewInvalidArgumentError instead.
+func NewInvalidArgumentErrorUndetailed(v any) error {
 	return fmt.Errorf("%w: %v", ErrInvalidArgument, v)
 }
 
-func NewNotFoundError(v any) error {
+// NewNotFoundErrorUndetailed creates a new error with the ErrNotFound type and the provided value as the message.
+//
+// Deprecated: use NewNotFoundError instead.
+func NewNotFoundErrorUndetailed(v any) error {
 	return fmt.Errorf("%w: %v", ErrNotFound, v)
 }
 
-func NewConflictError(v any) error {
+// NewConflictErrorUndetailed creates a new error with the ErrConflict type and the provided value as the message.
+//
+// Deprecated: use NewConflictError instead.
+func NewConflictErrorUndetailed(v any) error {
 	return fmt.Errorf("%w: %v", ErrConflict, v)
 }
 
-func NewAlreadyExistsError(v any) error {
+// NewAlreadyExistsErrorUndetailed creates a new error with the ErrAlreadyExists type and the provided value as the message.
+//
+// Deprecated: use NewAlreadyExistsError instead.
+func NewAlreadyExistsErrorUndetailed(v any) error {
 	return fmt.Errorf("%w: %v", ErrAlreadyExists, v)
 }
 
-func NewPermissionDeniedError(v any) error {
+// NewPermissionDeniedErrorUndetailed creates a new error with the ErrPermissionDenied type and the provided value as the message.
+//
+// Deprecated: use NewPermissionDeniedError instead.
+func NewPermissionDeniedErrorUndetailed(v any) error {
 	return fmt.Errorf("%w: %v", ErrPermissionDenied, v)
 }
 
-func NewTooManyRequestsError(v any) error {
+// NewTooManyRequestsErrorUndetailed creates a new error with the ErrTooManyRequests type and the provided value as the message.
+//
+// Deprecated: use NewTooManyRequestsError instead.
+func NewTooManyRequestsErrorUndetailed(v any) error {
 	return fmt.Errorf("%w: %v", ErrTooManyRequests, v)
 }
 
-func NewUnimplementedError(v any) error {
+// NewUnimplementedErrorUndetailed creates a new error with the ErrUnimplemented type and the provided value as the message.
+//
+// Deprecated: use NewUnimplementedError instead.
+func NewUnimplementedErrorUndetailed(v any) error {
 	return fmt.Errorf("%w: %v", ErrUnimplemented, v)
 }
 
-func NewCanceledError(v any) error {
+// NewCanceledErrorUndetailed creates a new error with the ErrCanceled type and the provided value as the message.
+//
+// Deprecated: use NewCanceledError instead.
+func NewCanceledErrorUndetailed(v any) error {
 	return fmt.Errorf("%w: %v", ErrCanceled, v)
 }
 
-func NewUnavailableError(v any) error {
+// NewUnavailableErrorUndetailed creates a new error with the ErrUnavailable type and the provided value as the message.
+//
+// Deprecated: use NewUnavailableError instead.
+func NewUnavailableErrorUndetailed(v any) error {
 	return fmt.Errorf("%w: %v", ErrUnavailable, v)
 }
 
-func NewValidationError(v any) error {
+// NewValidationErrorUndetailed creates a new error with the ErrValidationFailed type and the provided value as the message.
+//
+// Deprecated: use NewValidationError instead.
+func NewValidationErrorUndetailed(v any) error {
 	return fmt.Errorf("%w: %v", ErrValidationFailed, v)
 }
 
-func NewSizeLimitExceededError(v any) error {
+// NewSizeLimitExceededErrorUndetailed creates a new error with the ErrSizeLimitExceeded type and the provided value as the message.
+//
+// Deprecated: use NewSizeLimitExceededError instead.
+func NewSizeLimitExceededErrorUndetailed(v any) error {
 	return fmt.Errorf("%w: %v", ErrSizeLimitExceeded, v)
+}
+
+// NewInvalidArgumentError creates a new error with the ErrInvalidArgument type and the provided message and details.
+func NewInvalidArgumentError(message string, details ...any) error {
+	return newError(ErrInvalidArgument, message, details...)
+}
+
+// NewNotFoundError creates a new error with the ErrNotFound type and the provided message and details.
+func NewNotFoundError(message string, details ...any) error {
+	return newError(ErrNotFound, message, details...)
+}
+
+// NewConflictError creates a new error with the ErrConflict type and the provided message and details.
+func NewConflictError(message string, details ...any) error {
+	return newError(ErrConflict, message, details...)
+}
+
+// NewAlreadyExistsError creates a new error with the ErrAlreadyExists type and the provided message and details.
+func NewAlreadyExistsError(message string, details ...any) error {
+	return newError(ErrAlreadyExists, message, details...)
+}
+
+// NewPermissionDeniedError creates a new error with the ErrPermissionDenied type and the provided message and details.
+func NewPermissionDeniedError(message string, details ...any) error {
+	return newError(ErrPermissionDenied, message, details...)
+}
+
+// NewTooManyRequestsError creates a new error with the ErrTooManyRequests type and the provided message and details.
+func NewTooManyRequestsError(message string, details ...any) error {
+	return newError(ErrTooManyRequests, message, details...)
+}
+
+// NewUnimplementedError creates a new error with the ErrUnimplemented type and the provided message and details.
+func NewUnimplementedError(message string, details ...any) error {
+	return newError(ErrUnimplemented, message, details...)
+}
+
+// NewCanceledError creates a new error with the ErrCanceled type and the provided message and details.
+func NewCanceledError(message string, details ...any) error {
+	return newError(ErrCanceled, message, details...)
+}
+
+// NewUnavailableError creates a new error with the ErrUnavailable type and the provided message and details.
+func NewUnavailableError(message string, details ...any) error {
+	return newError(ErrUnavailable, message, details...)
+}
+
+// NewValidationError creates a new error with the ErrValidationFailed type and the provided message and details.
+func NewValidationError(message string, details ...any) error {
+	return newError(ErrValidationFailed, message, details...)
+}
+
+// NewSizeLimitExceededError creates a new error with the ErrSizeLimitExceeded type and the provided message and details.
+func NewSizeLimitExceededError(message string, details ...any) error {
+	return newError(ErrSizeLimitExceeded, message, details...)
+}
+
+func newError(err error, message string, details ...any) error {
+	if len(details) == 0 {
+		return &serviceError{err: err, message: message, details: nil}
+	}
+	if len(details) == 1 {
+		return &serviceError{err: err, message: message, details: details[0]}
+	}
+	return &serviceError{err: err, message: message, details: details}
 }

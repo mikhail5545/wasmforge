@@ -62,20 +62,20 @@ func toKeyResponse(key *materialmodel.Material, includePrivate bool) *materialmo
 func validatePEMKeys(privateKeyPEM, publicKeyPEM string) error {
 	privBlock, _ := pem.Decode([]byte(privateKeyPEM))
 	if privBlock == nil {
-		return inerrors.NewInvalidArgumentError("invalid private_key_pem format")
+		return inerrors.NewInvalidArgumentErrorUndetailed("invalid private_key_pem format")
 	}
 	if _, err := x509.ParsePKCS1PrivateKey(privBlock.Bytes); err != nil {
 		if _, err = x509.ParsePKCS8PrivateKey(privBlock.Bytes); err != nil {
-			return inerrors.NewInvalidArgumentError("failed to parse private key: " + err.Error())
+			return inerrors.NewInvalidArgumentErrorUndetailed("failed to parse private key: " + err.Error())
 		}
 	}
 
 	pubBlock, _ := pem.Decode([]byte(publicKeyPEM))
 	if pubBlock == nil {
-		return inerrors.NewInvalidArgumentError("invalid public_key_pem format")
+		return inerrors.NewInvalidArgumentErrorUndetailed("invalid public_key_pem format")
 	}
 	if _, err := x509.ParsePKIXPublicKey(pubBlock.Bytes); err != nil {
-		return inerrors.NewInvalidArgumentError("failed to parse public key: " + err.Error())
+		return inerrors.NewInvalidArgumentErrorUndetailed("failed to parse public key: " + err.Error())
 	}
 	return nil
 }

@@ -56,7 +56,7 @@ func (s *Service) Get(ctx context.Context, req *routemodel.GetRequest) (*routemo
 	route, err := s.routeRepo.Get(ctx, opt)
 	if err != nil {
 		if errors.Is(err, gorm.ErrRecordNotFound) {
-			return nil, inerrors.NewNotFoundError(err)
+			return nil, inerrors.NewNotFoundErrorUndetailed(err)
 		}
 		s.logger.Error("failed to retrieve route", zap.Error(err))
 		return nil, fmt.Errorf("failed to retrieve route: %w", err)
@@ -66,7 +66,7 @@ func (s *Service) Get(ctx context.Context, req *routemodel.GetRequest) (*routemo
 
 func (s *Service) List(ctx context.Context, req *routemodel.ListRequest) ([]*routemodel.Route, string, error) {
 	if err := req.Validate(); err != nil {
-		return nil, "", inerrors.NewValidationError(err)
+		return nil, "", inerrors.NewValidationErrorUndetailed(err)
 	}
 	routes, token, err := s.routeRepo.List(ctx,
 		routerepo.WithIDs(uuidutil.MustParseSlice(req.IDs)...), routerepo.WithPluginIDs(uuidutil.MustParseSlice(req.PluginIDs)...),
@@ -82,7 +82,7 @@ func (s *Service) List(ctx context.Context, req *routemodel.ListRequest) ([]*rou
 
 func (s *Service) Create(ctx context.Context, req *routemodel.CreateRequest) (*routemodel.Route, error) {
 	if err := req.Validate(); err != nil {
-		return nil, inerrors.NewValidationError(err)
+		return nil, inerrors.NewValidationErrorUndetailed(err)
 	}
 	var route *routemodel.Route
 	err := s.routeRepo.DB().Transaction(func(tx *gorm.DB) error {
@@ -105,7 +105,7 @@ func (s *Service) Create(ctx context.Context, req *routemodel.CreateRequest) (*r
 
 		if err := txRepo.Create(ctx, route); err != nil {
 			if errors.Is(err, gorm.ErrDuplicatedKey) {
-				return inerrors.NewAlreadyExistsError("route with the same path already exists")
+				return inerrors.NewAlreadyExistsErrorUndetailed("route with the same path already exists")
 			}
 			s.logger.Error("failed to create route", zap.Error(err))
 			return fmt.Errorf("failed to create route: %w", err)
@@ -120,7 +120,7 @@ func (s *Service) Create(ctx context.Context, req *routemodel.CreateRequest) (*r
 
 func (s *Service) Update(ctx context.Context, req *routemodel.UpdateRequest) (map[string]any, error) {
 	if err := req.Validate(); err != nil {
-		return nil, inerrors.NewValidationError(err)
+		return nil, inerrors.NewValidationErrorUndetailed(err)
 	}
 	var updates map[string]any
 	err := s.routeRepo.DB().Transaction(func(tx *gorm.DB) error {
@@ -132,7 +132,7 @@ func (s *Service) Update(ctx context.Context, req *routemodel.UpdateRequest) (ma
 			return err
 		}
 		if route.Enabled {
-			return inerrors.NewConflictError("cannot update an enabled route, please disable it first")
+			return inerrors.NewConflictErrorUndetailed("cannot update an enabled route, please disable it first")
 		}
 
 		updates = buildUpdates(route, req)
@@ -146,7 +146,7 @@ func (s *Service) Update(ctx context.Context, req *routemodel.UpdateRequest) (ma
 
 func (s *Service) Enable(ctx context.Context, req *routemodel.IDRequest) error {
 	if err := req.Validate(); err != nil {
-		return inerrors.NewValidationError(err)
+		return inerrors.NewValidationErrorUndetailed(err)
 	}
 	return s.routeRepo.DB().Transaction(func(tx *gorm.DB) error {
 		txRepo := s.routeRepo.WithTx(tx)
@@ -158,7 +158,7 @@ func (s *Service) Enable(ctx context.Context, req *routemodel.IDRequest) error {
 			return err
 		}
 		if route.Enabled {
-			return inerrors.NewConflictError("route is already enabled")
+			return inerrors.NewConflictErrorUndetailed("route is already enabled")
 		}
 
 		plugins, err := txRoutePluginRepo.UnpaginatedList(ctx, routepluginrepo.WithRouteIDs(route.ID), routepluginrepo.WithPreloads(routepluginrepo.PreloadPlugin))
@@ -185,7 +185,7 @@ func (s *Service) Enable(ctx context.Context, req *routemodel.IDRequest) error {
 
 func (s *Service) Disable(ctx context.Context, req *routemodel.IDRequest) error {
 	if err := req.Validate(); err != nil {
-		return inerrors.NewValidationError(err)
+		return inerrors.NewValidationErrorUndetailed(err)
 	}
 	return s.routeRepo.DB().Transaction(func(tx *gorm.DB) error {
 		txRepo := s.routeRepo.WithTx(tx)
@@ -196,7 +196,7 @@ func (s *Service) Disable(ctx context.Context, req *routemodel.IDRequest) error 
 			return err
 		}
 		if !route.Enabled {
-			return inerrors.NewConflictError("route is already disabled")
+			return inerrors.NewConflictErrorUndetailed("route is already disabled")
 		}
 
 		if err := s.routeFactory.Disassemble(route.Path); err != nil {
@@ -214,7 +214,7 @@ func (s *Service) Disable(ctx context.Context, req *routemodel.IDRequest) error 
 
 func (s *Service) Delete(ctx context.Context, req *routemodel.IDRequest) error {
 	if err := req.Validate(); err != nil {
-		return inerrors.NewValidationError(err)
+		return inerrors.NewValidationErrorUndetailed(err)
 	}
 	return s.routeRepo.DB().Transaction(func(tx *gorm.DB) error {
 		txRepo := s.routeRepo.WithTx(tx)
@@ -226,7 +226,7 @@ func (s *Service) Delete(ctx context.Context, req *routemodel.IDRequest) error {
 			return err
 		}
 		if route.Enabled {
-			return inerrors.NewConflictError("cannot delete an enabled route, please disable it first")
+			return inerrors.NewConflictErrorUndetailed("cannot delete an enabled route, please disable it first")
 		}
 		if _, err := txRepo.Delete(ctx, routerepo.WithIDs(route.ID)); err != nil {
 			return fmt.Errorf("failed to delete route: %w", err)

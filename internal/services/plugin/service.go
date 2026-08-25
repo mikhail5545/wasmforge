@@ -71,7 +71,7 @@ func (s *Service) Get(ctx context.Context, req *pluginmodel.GetRequest) (*plugin
 	plugin, err := s.pluginRepo.Get(ctx, opts...)
 	if err != nil {
 		if errors.Is(err, gorm.ErrRecordNotFound) {
-			return nil, serviceerrors.NewNotFoundError(err)
+			return nil, serviceerrors.NewNotFoundErrorUndetailed(err)
 		}
 		s.logger.Error("failed to retrieve plugin", zap.Error(err))
 		return nil, fmt.Errorf("failed to retrieve plugin: %w", err)
@@ -81,7 +81,7 @@ func (s *Service) Get(ctx context.Context, req *pluginmodel.GetRequest) (*plugin
 
 func (s *Service) List(ctx context.Context, req *pluginmodel.ListRequest) ([]*pluginmodel.Plugin, string, error) {
 	if err := req.Validate(); err != nil {
-		return nil, "", serviceerrors.NewValidationError(err)
+		return nil, "", serviceerrors.NewValidationErrorUndetailed(err)
 	}
 	plugins, token, err := s.pluginRepo.List(ctx, pluginrepo.WithIDs(uuidutil.MustParseSlice(req.IDs)...), pluginrepo.WithFilenames(req.Filenames...),
 		pluginrepo.WithNames(req.Names...), pluginrepo.WithVersions(req.Versions...), pluginrepo.WithOrder(req.OrderField, req.OrderDirection),
@@ -96,7 +96,7 @@ func (s *Service) List(ctx context.Context, req *pluginmodel.ListRequest) ([]*pl
 
 func (s *Service) Create(ctx context.Context, file *multipart.FileHeader, req *pluginmodel.CreateRequest) (*pluginmodel.Plugin, error) {
 	if err := req.Validate(); err != nil {
-		return nil, serviceerrors.NewValidationError(err)
+		return nil, serviceerrors.NewValidationErrorUndetailed(err)
 	}
 	var plugin *pluginmodel.Plugin
 	err := s.pluginRepo.DB().Transaction(func(tx *gorm.DB) error {
@@ -121,7 +121,7 @@ func (s *Service) Create(ctx context.Context, file *multipart.FileHeader, req *p
 
 		if err := txRepo.Create(ctx, plugin); err != nil {
 			if errors.Is(err, gorm.ErrDuplicatedKey) {
-				return serviceerrors.NewAlreadyExistsError("plugin with the same name/version or filename/version already exists")
+				return serviceerrors.NewAlreadyExistsErrorUndetailed("plugin with the same name/version or filename/version already exists")
 			}
 			s.logger.Error("failed to create plugin record", zap.Error(err))
 			return fmt.Errorf("failed to create plugin record: %w", err)
@@ -140,7 +140,7 @@ func (s *Service) Create(ctx context.Context, file *multipart.FileHeader, req *p
 
 func (s *Service) Delete(ctx context.Context, req *pluginmodel.IDRequest) error {
 	if err := req.Validate(); err != nil {
-		return serviceerrors.NewValidationError(err)
+		return serviceerrors.NewValidationErrorUndetailed(err)
 	}
 	var filenameToDelete *string
 	err := s.pluginRepo.DB().Transaction(func(tx *gorm.DB) error {
@@ -150,7 +150,7 @@ func (s *Service) Delete(ctx context.Context, req *pluginmodel.IDRequest) error 
 		plugin, err := txRepo.Get(ctx, pluginrepo.WithIDs(uuid.MustParse(req.ID)))
 		if err != nil {
 			if errors.Is(err, gorm.ErrRecordNotFound) {
-				return serviceerrors.NewNotFoundError(fmt.Errorf("plugin with id %s not found", req.ID))
+				return serviceerrors.NewNotFoundErrorUndetailed(fmt.Errorf("plugin with id %s not found", req.ID))
 			}
 			s.logger.Error("failed to retrieve plugin record for deletion", zap.String("id", req.ID), zap.Error(err))
 			return fmt.Errorf("failed to retrieve plugin record for deletion: %w", err)
@@ -165,7 +165,7 @@ func (s *Service) Delete(ctx context.Context, req *pluginmodel.IDRequest) error 
 		}
 		if len(associatedRoutes) > 0 {
 			s.logger.Warn("cannot delete plugin because it is associated with existing routes", zap.String("id", req.ID), zap.Int("associated_route_count", len(associatedRoutes)))
-			return serviceerrors.NewConflictError(fmt.Sprintf("cannot delete plugin because it is associated with %d existing route(s)", len(associatedRoutes)))
+			return serviceerrors.NewConflictErrorUndetailed(fmt.Sprintf("cannot delete plugin because it is associated with %d existing route(s)", len(associatedRoutes)))
 		}
 
 		if _, err := txRepo.Delete(ctx, pluginrepo.WithIDs(uuid.MustParse(req.ID))); err != nil {

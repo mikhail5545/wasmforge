@@ -1,0 +1,137 @@
+/*
+ * Copyright (c) 2026. Mikhail Kulik
+ *
+ * This program is free software: you can redistribute it and/or modify
+ * it under the terms of the GNU Affero General Public License as published
+ * by the Free Software Foundation, either version 3 of the License, or
+ * (at your option) any later version.
+ *
+ * This program is distributed in the hope that it will be useful,
+ * but WITHOUT ANY WARRANTY; without even the implied warranty of
+ * MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
+ * GNU Affero General Public License for more details.
+ *
+ * You should have received a copy of the GNU Affero General Public License
+ * along with this program.  If not, see <https://www.gnu.org/licenses/>.
+ */
+
+package deployment
+
+import (
+	"strings"
+
+	"github.com/google/uuid"
+	"github.com/mikhail5545/wasmforge/internal/models/deployment"
+	uuidutil "github.com/mikhail5545/wasmforge/internal/util/uuid"
+)
+
+type filter struct {
+	IDs           uuid.UUIDs
+	AppIDs        uuid.UUIDs
+	RouteIDs      uuid.UUIDs
+	AppVersionIDs uuid.UUIDs
+
+	ExecutionPhases []deployment.ExecutionPhase
+	FailurePolicies []deployment.FailurePolicy
+
+	ForceBatch bool
+
+	Enabled *bool
+
+	OrderField     deployment.OrderField
+	OrderDirection string
+
+	OrderBy string
+
+	PageSize  int
+	PageToken string
+}
+
+type FilterOption func(*filter)
+
+func WithIDs(ids ...uuid.UUID) FilterOption {
+	return func(f *filter) {
+		f.IDs = uuidutil.Clean(ids)
+	}
+}
+
+func WithAppIDs(appIDs ...uuid.UUID) FilterOption {
+	return func(f *filter) {
+		f.AppIDs = uuidutil.Clean(appIDs)
+	}
+}
+
+func WithRouteIDs(routeIDs ...uuid.UUID) FilterOption {
+	return func(f *filter) {
+		f.RouteIDs = uuidutil.Clean(routeIDs)
+	}
+}
+
+func WithAppVersionIDs(appVersionIDs ...uuid.UUID) FilterOption {
+	return func(f *filter) {
+		f.AppVersionIDs = uuidutil.Clean(appVersionIDs)
+	}
+}
+
+func WithExecutionPhases(phases ...deployment.ExecutionPhase) FilterOption {
+	return func(f *filter) {
+		f.ExecutionPhases = phases
+	}
+}
+
+func WithFailurePolicies(policies ...deployment.FailurePolicy) FilterOption {
+	return func(f *filter) {
+		f.FailurePolicies = policies
+	}
+}
+
+func WithForceBatch() FilterOption {
+	return func(f *filter) {
+		f.ForceBatch = true
+	}
+}
+
+func WithEnabled(enabled bool) FilterOption {
+	return func(f *filter) {
+		f.Enabled = &enabled
+	}
+}
+
+func WithOrder(field deployment.OrderField, direction string) FilterOption {
+	return func(f *filter) {
+		f.OrderField = field
+		f.OrderDirection = strings.ToUpper(direction)
+	}
+}
+
+// WithOrderBy allows specifying a custom order by clause for the query.
+// It is available only for the [Repository.UnpaginatedList] method and should be used with caution,
+// as it may lead to SQL injection if not handled properly.
+func WithOrderBy(orderBy string) FilterOption {
+	return func(f *filter) {
+		f.OrderBy = orderBy
+	}
+}
+
+func WithPagination(pageSize int, pageToken string) FilterOption {
+	return func(f *filter) {
+		f.PageSize = pageSize
+		f.PageToken = pageToken
+	}
+}
+
+func newFilter(opts ...FilterOption) *filter {
+	f := &filter{}
+	for _, opt := range opts {
+		opt(f)
+	}
+	return f
+}
+
+func (f *filter) hasAnyID() bool {
+	return len(f.IDs) > 0 || len(f.AppIDs) > 0 || len(f.RouteIDs) > 0 || len(f.AppVersionIDs) > 0
+}
+
+func (f *filter) hasSingleID() bool {
+	return len(f.IDs) == 1
+}

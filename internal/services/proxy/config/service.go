@@ -80,10 +80,10 @@ func (s *Service) Get(ctx context.Context) (*configmodel.Config, bool, error) {
 
 func (s *Service) Update(ctx context.Context, req *configmodel.UpdateRequest) error {
 	if err := req.Validate(); err != nil {
-		return inerrors.NewValidationError(err)
+		return inerrors.NewValidationErrorUndetailed(err)
 	}
 	if s.server.HTTPServerInstance() != nil {
-		return inerrors.NewConflictError("cannot update proxy config while server is running, please stop the server first")
+		return inerrors.NewConflictErrorUndetailed("cannot update proxy config while server is running, please stop the server first")
 	}
 	return s.configRepo.DB().Transaction(func(tx *gorm.DB) error {
 		txRepo := s.configRepo.WithTx(tx)

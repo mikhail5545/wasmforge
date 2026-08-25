@@ -18,12 +18,54 @@ package uuid
 
 import "github.com/google/uuid"
 
-func MustParseSlice(strIDs []string) uuid.UUIDs {
-	dest := make(uuid.UUIDs, 0, len(strIDs))
-	for _, s := range strIDs {
-		if id, err := uuid.Parse(s); err == nil {
-			dest = append(dest, id)
+// MustParseSlice parses a slice of strings into a slice of UUIDs.
+// It panics if any string is not a valid UUID. Use this ONLY when
+// the input strings have already been strictly validated.
+func MustParseSlice(s []string) uuid.UUIDs {
+	uuids := make(uuid.UUIDs, len(s))
+	for i, str := range s {
+		u, err := uuid.Parse(str)
+		if err != nil {
+			panic(err)
+		}
+		uuids[i] = u
+	}
+	return uuids
+}
+
+// ParseValidSlice parses a slice of strings into UUIDs, silently
+// dropping any strings that are not valid UUIDs.
+func ParseValidSlice(s []string) uuid.UUIDs {
+	uuids := make(uuid.UUIDs, 0, len(s))
+	for _, str := range s {
+		if u, err := uuid.Parse(str); err == nil {
+			uuids = append(uuids, u)
 		}
 	}
-	return dest
+	return uuids
+}
+
+func ParseSlice(s []string) (uuid.UUIDs, error) {
+	uuids := make(uuid.UUIDs, len(s))
+	for i, str := range s {
+		u, err := uuid.Parse(str)
+		if err != nil {
+			return nil, err
+		}
+		uuids[i] = u
+	}
+	return uuids, nil
+}
+
+// Clean removes any Nil UUIDs from the input slice, returning a new slice
+// containing only valid UUIDs. This is useful for sanitizing input where
+// Nil UUIDs may be present due to parsing errors or uninitialized values.
+func Clean(in uuid.UUIDs) uuid.UUIDs {
+	cleaned := make(uuid.UUIDs, 0, len(in))
+	for i := range in {
+		if in[i] != uuid.Nil {
+			cleaned = append(cleaned, in[i])
+		}
+	}
+	return cleaned
 }

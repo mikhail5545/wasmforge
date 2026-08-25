@@ -35,19 +35,19 @@ import (
 
 func (s *Service) ValidateToken(ctx context.Context, req *configmodel.ValidateTokenRequest) (*configmodel.ValidatedTokenResponse, error) {
 	if req.Token == "" {
-		return nil, inerrors.NewInvalidArgumentError("token is required")
+		return nil, inerrors.NewInvalidArgumentErrorUndetailed("token is required")
 	}
 
 	cfg, err := s.configRepo.Get(ctx, configrepo.WithRouteIDs(uuid.MustParse(req.RouteID)))
 	if err != nil {
 		if errors.Is(err, gorm.ErrRecordNotFound) {
-			return nil, inerrors.NewNotFoundError("config not found for route")
+			return nil, inerrors.NewNotFoundErrorUndetailed("config not found for route")
 		}
 		s.logger.Error("failed to get auth config", zap.Error(err))
 		return nil, fmt.Errorf("failed to get auth config: %w", err)
 	}
 	if !cfg.ValidateTokens {
-		return nil, inerrors.NewValidationError("token validation not enabled for this route")
+		return nil, inerrors.NewValidationErrorUndetailed("token validation not enabled for this route")
 	}
 
 	validated, err := s.validator.ValidateToken(ctx, req.Token, cfg)
@@ -67,34 +67,34 @@ func (s *Service) ValidateToken(ctx context.Context, req *configmodel.ValidateTo
 
 func (s *Service) validateUpsert(req *configmodel.UpsertRequest) error {
 	if !req.ValidateTokens && !req.IssueTokens {
-		return inerrors.NewValidationError("at least one of validate_tokens or issue_tokens must be true")
+		return inerrors.NewValidationErrorUndetailed("at least one of validate_tokens or issue_tokens must be true")
 	}
 
 	meta := &metadata.ConfigMetadata{}
 	raw, err := metadata.MarshalJSON(req.Metadata)
 	if err != nil {
-		return inerrors.NewValidationError(err)
+		return inerrors.NewValidationErrorUndetailed(err)
 	}
 	if raw != "" {
 		if err := json.Unmarshal([]byte(raw), meta); err != nil {
-			return inerrors.NewValidationError("invalid metadata payload")
+			return inerrors.NewValidationErrorUndetailed("invalid metadata payload")
 		}
 	}
 
 	switch req.KeyBackendType {
 	case configmodel.KeyBackendTypeJWKS:
 		if req.JWKSURL == nil || *req.JWKSURL == "" {
-			return inerrors.NewValidationError("jwks_url is required for jwks backend")
+			return inerrors.NewValidationErrorUndetailed("jwks_url is required for jwks backend")
 		}
 		if req.IssueTokens {
-			return inerrors.NewValidationError("jwks backend cannot issue tokens")
+			return inerrors.NewValidationErrorUndetailed("jwks backend cannot issue tokens")
 		}
 	case configmodel.KeyBackendTypeEnv:
 		if req.ValidateTokens && meta.EnvPublicKeyVar == "" && meta.EnvPrivateKeyVar == "" {
-			return inerrors.NewValidationError("env backend requires env_public_key_var or env_private_key_var for validation")
+			return inerrors.NewValidationErrorUndetailed("env backend requires env_public_key_var or env_private_key_var for validation")
 		}
 		if req.IssueTokens && meta.EnvPrivateKeyVar == "" {
-			return inerrors.NewValidationError("env backend requires env_private_key_var for token issuance")
+			return inerrors.NewValidationErrorUndetailed("env backend requires env_private_key_var for token issuance")
 		}
 	}
 	return nil
@@ -104,7 +104,7 @@ func (s *Service) getRouteInTx(ctx context.Context, tx routerepo.Repository, id 
 	route, err := s.routeRepo.Get(ctx, routerepo.WithIDs(uuid.MustParse(id)))
 	if err != nil {
 		if errors.Is(err, gorm.ErrRecordNotFound) {
-			return nil, inerrors.NewNotFoundError("route not found")
+			return nil, inerrors.NewNotFoundErrorUndetailed("route not found")
 		}
 		s.logger.Error("failed to retrieve route", zap.String("id", id), zap.Error(err))
 		return nil, fmt.Errorf("failed to retrieve route: %w", err)

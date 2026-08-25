@@ -7,6 +7,7 @@ import (
 	"testing"
 
 	"github.com/google/uuid"
+	deploymentmodel "github.com/mikhail5545/wasmforge/internal/models/deployment"
 	"github.com/mikhail5545/wasmforge/internal/runtime/core"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -147,4 +148,71 @@ func TestAfterUpstreamInvocationReceivesResponseAndConfiguration(t *testing.T) {
 
 	exchange := &Exchange{Request: core.RequestContext{Headers: make(http.Header)}}
 	require.NoError(t, p.Execute(context.Background(), exchange))
+}
+
+func TestDeploymentFailurePolicies(t *testing.T) {
+	for _, tc := range []struct {
+		name         string
+		policy       deploymentmodel.FailurePolicy
+		wantErr      bool
+		wantStatus   int
+		wantTerminal bool
+	}{
+		{name: "closed", policy: deploymentmodel.FailurePolicyClosed, wantErr: true},
+		{name: "open", policy: deploymentmodel.FailurePolicyOpen, wantTerminal: true},
+		{name: "continue", policy: deploymentmodel.FailurePolicyContinuePipeline, wantTerminal: true},
+		{name: "response", policy: deploymentmodel.FailurePolicyReturnResponse, wantStatus: http.StatusServiceUnavailable},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			terminalCalled := false
+			p := Pipeline{
+				Runtime: runtimeStub{invoke: func(core.InvocationRequest) (core.InvocationResult, error) {
+					return core.InvocationResult{}, errors.New("limit reached")
+				}},
+				Terminal: terminalFunc(func(_ context.Context, exchange *Exchange) error {
+					terminalCalled = true
+					exchange.Response = &Response{StatusCode: http.StatusOK, Headers: make(http.Header)}
+					return nil
+				}),
+				Plugins: map[core.ExecutionPhase][]Plugin{core.ExecutionPhaseBeforeUpstream: {{
+					FailurePolicy:   tc.policy,
+					FailureResponse: deploymentmodel.FailureResponse{StatusCode: http.StatusServiceUnavailable, Body: "unavailable"},
+				}}},
+			}
+			exchange := &Exchange{Request: core.RequestContext{Headers: make(http.Header)}}
+			err := p.Execute(context.Background(), exchange)
+			if tc.wantErr {
+				require.Error(t, err)
+			} else {
+				require.NoError(t, err)
+			}
+			assert.Equal(t, tc.wantTerminal, terminalCalled)
+			if tc.wantStatus != 0 {
+				require.NotNil(t, exchange.Response)
+				assert.Equal(t, tc.wantStatus, exchange.Response.StatusCode)
+				assert.Equal(t, "unavailable", string(exchange.Response.Body))
+			}
+		})
+	}
+}
+
+func TestDeploymentRequestBodyLimitSkipsOpenPlugin(t *testing.T) {
+	invoked := false
+	p := Pipeline{
+		Runtime: runtimeStub{invoke: func(core.InvocationRequest) (core.InvocationResult, error) {
+			invoked = true
+			return core.InvocationResult{Outcome: core.OutcomeContinue}, nil
+		}},
+		Terminal: terminalFunc(func(_ context.Context, exchange *Exchange) error {
+			exchange.Response = &Response{StatusCode: http.StatusNoContent, Headers: make(http.Header)}
+			return nil
+		}),
+		Plugins: map[core.ExecutionPhase][]Plugin{core.ExecutionPhaseBeforeUpstream: {{
+			Limits: core.InvocationLimits{MaxRequestBytes: 3}, FailurePolicy: deploymentmodel.FailurePolicyOpen,
+		}}},
+	}
+	exchange := &Exchange{Request: core.RequestContext{Body: []byte("large"), Headers: make(http.Header)}}
+	require.NoError(t, p.Execute(context.Background(), exchange))
+	assert.False(t, invoked)
+	assert.Equal(t, http.StatusNoContent, exchange.Response.StatusCode)
 }

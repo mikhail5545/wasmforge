@@ -36,6 +36,9 @@ func getHeader(ctx context.Context, mod api.Module, keyPtr, keyLen, outPtr, outL
 	if !ok || state.Context.Request == nil {
 		return StatusNotFound
 	}
+	if !state.BeginHostCall() {
+		return StatusInvalidArgument
+	}
 	key, status := readString(mod, keyPtr, keyLen)
 	if status != 0 {
 		return status
@@ -52,6 +55,9 @@ func getMethod(ctx context.Context, mod api.Module, ptr, size uint32) uint32 {
 	if !ok || state.Context.Request == nil {
 		return StatusNotFound
 	}
+	if !state.BeginHostCall() {
+		return StatusInvalidArgument
+	}
 	return writeBytes(mod, ptr, size, []byte(state.Context.Request.Method))
 }
 
@@ -59,6 +65,9 @@ func getPath(ctx context.Context, mod api.Module, ptr, size uint32) uint32 {
 	state, ok := FromContext(ctx)
 	if !ok || state.Context.Request == nil {
 		return StatusNotFound
+	}
+	if !state.BeginHostCall() {
+		return StatusInvalidArgument
 	}
 	return writeBytes(mod, ptr, size, []byte(state.Context.Request.Path))
 }
@@ -68,6 +77,9 @@ func getRawQuery(ctx context.Context, mod api.Module, ptr, size uint32) uint32 {
 	if !ok || state.Context.Request == nil {
 		return StatusNotFound
 	}
+	if !state.BeginHostCall() {
+		return StatusInvalidArgument
+	}
 	return writeBytes(mod, ptr, size, []byte(state.Context.Request.RawQuery))
 }
 
@@ -75,6 +87,9 @@ func getQueryParam(ctx context.Context, mod api.Module, keyPtr, keyLen, outPtr, 
 	state, ok := FromContext(ctx)
 	if !ok || state.Context.Request == nil {
 		return StatusNotFound
+	}
+	if !state.BeginHostCall() {
+		return StatusInvalidArgument
 	}
 	key, status := readString(mod, keyPtr, keyLen)
 	if status != 0 {
@@ -96,6 +111,9 @@ func setHeader(ctx context.Context, mod api.Module, keyPtr, keyLen, valuePtr, va
 	if !ok || state.Context.Request == nil {
 		return
 	}
+	if !state.BeginHostCall() {
+		return
+	}
 	key, status := readString(mod, keyPtr, keyLen)
 	if status != 0 {
 		return
@@ -115,6 +133,9 @@ func sendResponse(ctx context.Context, mod api.Module, status, bodyPtr, bodyLen 
 	if !ok || status < 100 || status > 599 {
 		return
 	}
+	if !state.BeginHostCall() {
+		return
+	}
 	body, valid := mod.Memory().Read(bodyPtr, bodyLen)
 	if !valid {
 		return
@@ -130,11 +151,17 @@ func getConfig(ctx context.Context, mod api.Module, ptr, size uint32) uint32 {
 	if !ok || state.Config == nil {
 		return StatusNotFound
 	}
+	if !state.BeginHostCall() {
+		return StatusInvalidArgument
+	}
 	return writeBytes(mod, ptr, size, state.Config)
 }
 
 func authenticated(ctx context.Context, _ api.Module) uint32 {
 	state, ok := FromContext(ctx)
+	if ok && !state.BeginHostCall() {
+		return 0
+	}
 	if ok && state.Context.Auth != nil && state.Context.Auth.IsAuthenticated {
 		return 1
 	}
@@ -146,6 +173,9 @@ func authSubject(ctx context.Context, mod api.Module, ptr, size uint32) uint32 {
 	if !ok || state.Context.Auth == nil || state.Context.Auth.Subject == "" {
 		return StatusNotFound
 	}
+	if !state.BeginHostCall() {
+		return StatusInvalidArgument
+	}
 	return writeBytes(mod, ptr, size, []byte(state.Context.Auth.Subject))
 }
 
@@ -153,6 +183,9 @@ func authClaim(ctx context.Context, mod api.Module, keyPtr, keyLen, outPtr, outL
 	state, ok := FromContext(ctx)
 	if !ok || state.Context.Auth == nil || state.Context.Auth.Token == nil {
 		return StatusNotFound
+	}
+	if !state.BeginHostCall() {
+		return StatusInvalidArgument
 	}
 	key, status := readString(mod, keyPtr, keyLen)
 	if status != 0 {
@@ -176,6 +209,9 @@ func authClaim(ctx context.Context, mod api.Module, keyPtr, keyLen, outPtr, outL
 func logMessage(ctx context.Context, mod api.Module, level, ptr, size uint32) {
 	state, ok := FromContext(ctx)
 	if !ok {
+		return
+	}
+	if !state.BeginHostCall() {
 		return
 	}
 	message, status := readString(mod, ptr, size)

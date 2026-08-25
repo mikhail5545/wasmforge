@@ -32,19 +32,19 @@ import (
 
 func extractIdentifier(req *routemodel.GetRequest) (opt routerepo.FilterOption, err error) {
 	if err := req.Validate(); err != nil {
-		return nil, inerrors.NewValidationError(err)
+		return nil, inerrors.NewValidationErrorUndetailed(err)
 	}
 	switch {
 	case req.ID != nil:
 		id, err := uuid.Parse(*req.ID)
 		if err != nil {
-			return nil, inerrors.NewInvalidArgumentError(err)
+			return nil, inerrors.NewInvalidArgumentErrorUndetailed(err)
 		}
 		return routerepo.WithIDs(id), nil
 	case req.Path != nil:
 		return routerepo.WithPaths(*req.Path), nil
 	default:
-		return nil, inerrors.NewInvalidArgumentError("either id or path must be provided")
+		return nil, inerrors.NewInvalidArgumentErrorUndetailed("either id or path must be provided")
 	}
 }
 
@@ -52,7 +52,7 @@ func (s *Service) getInTx(ctx context.Context, txRepo routerepo.Repository, id u
 	route, err := txRepo.Get(ctx, routerepo.WithIDs(id))
 	if err != nil {
 		if errors.Is(err, gorm.ErrRecordNotFound) {
-			return nil, inerrors.NewNotFoundError("route does not exist")
+			return nil, inerrors.NewNotFoundErrorUndetailed("route does not exist")
 		}
 		s.logger.Error("failed to retrieve route", zap.String("route_id", id.String()), zap.Error(err))
 		return nil, fmt.Errorf("failed to retrieve route: %w", err)
@@ -66,7 +66,7 @@ func (s *Service) update(ctx context.Context, txRepo routerepo.Repository, id uu
 	}
 	if _, err := txRepo.Updates(ctx, updates, routerepo.WithIDs(id)); err != nil {
 		if errors.Is(err, gorm.ErrDuplicatedKey) {
-			return inerrors.NewAlreadyExistsError("route with the same path already exists")
+			return inerrors.NewAlreadyExistsErrorUndetailed("route with the same path already exists")
 		}
 		s.logger.Error("failed to update route", zap.String("route_id", id.String()), zap.Any("updates", updates), zap.Error(err))
 		return fmt.Errorf("failed to update route: %w", err)

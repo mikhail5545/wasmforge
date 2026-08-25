@@ -39,7 +39,7 @@ func (s *Service) getRouteInTx(ctx context.Context, txRepo routerepo.Repository,
 	route, err := txRepo.Get(ctx, routerepo.WithIDs(routeID))
 	if err != nil {
 		if errors.Is(err, gorm.ErrRecordNotFound) {
-			return nil, serviceerrors.NewNotFoundError("route not found")
+			return nil, serviceerrors.NewNotFoundErrorUndetailed("route not found")
 		}
 		s.logger.Error("failed to retrieve route", zap.Error(err))
 		return nil, fmt.Errorf("failed to retrieve route: %w", err)
@@ -51,7 +51,7 @@ func (s *Service) getPluginInTx(ctx context.Context, txRepo pluginrepo.Repositor
 	plugin, err := txRepo.Get(ctx, pluginrepo.WithIDs(pluginID))
 	if err != nil {
 		if errors.Is(err, gorm.ErrRecordNotFound) {
-			return nil, serviceerrors.NewNotFoundError("plugin not found")
+			return nil, serviceerrors.NewNotFoundErrorUndetailed("plugin not found")
 		}
 		s.logger.Error("failed to retrieve plugin", zap.Error(err))
 		return nil, fmt.Errorf("failed to retrieve plugin: %w", err)
@@ -67,7 +67,7 @@ func (s *Service) resolvePluginForConstraintInTx(
 ) (*pluginmodel.Plugin, error) {
 	constraint, err := semver.NewConstraint(versionConstraint)
 	if err != nil {
-		return nil, serviceerrors.NewValidationError("invalid version constraint")
+		return nil, serviceerrors.NewValidationErrorUndetailed("invalid version constraint")
 	}
 
 	anchorPlugin, err := s.getPluginInTx(ctx, txRepo, pluginID)
@@ -101,7 +101,7 @@ func (s *Service) resolvePluginForConstraintInTx(
 	}
 
 	if resolved == nil {
-		return nil, serviceerrors.NewConflictError(fmt.Sprintf("no plugin artifact found for '%s' matching version constraint '%s'", anchorPlugin.Name, versionConstraint))
+		return nil, serviceerrors.NewConflictErrorUndetailed(fmt.Sprintf("no plugin artifact found for '%s' matching version constraint '%s'", anchorPlugin.Name, versionConstraint))
 	}
 
 	return resolved, nil
@@ -117,7 +117,7 @@ func hydrateResolvedPluginVersion(routePlugin *routepluginmodel.RoutePlugin) {
 func (s *Service) create(ctx context.Context, txRepo routepluginrepo.Repository, routePlugin *routepluginmodel.RoutePlugin) error {
 	if err := txRepo.Create(ctx, routePlugin); err != nil {
 		if errors.Is(err, gorm.ErrDuplicatedKey) {
-			return serviceerrors.NewAlreadyExistsError("plugin with this execution order already exists for the route")
+			return serviceerrors.NewAlreadyExistsErrorUndetailed("plugin with this execution order already exists for the route")
 		}
 		s.logger.Error("failed to create route plugin", zap.Error(err))
 		return fmt.Errorf("failed to create route plugin: %w", err)
@@ -151,7 +151,7 @@ func (s *Service) update(ctx context.Context, txRepo routepluginrepo.Repository,
 	}
 	if _, err := txRepo.Updates(ctx, updates, routepluginrepo.WithIDs(id)); err != nil {
 		if errors.Is(err, gorm.ErrDuplicatedKey) {
-			return serviceerrors.NewAlreadyExistsError("plugin with this execution order already exists for the route")
+			return serviceerrors.NewAlreadyExistsErrorUndetailed("plugin with this execution order already exists for the route")
 		}
 		s.logger.Error("failed to update route plugin", zap.Error(err))
 		return fmt.Errorf("failed to update route plugin: %w", err)

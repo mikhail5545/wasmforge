@@ -68,7 +68,7 @@ func (d *Director) removeRoute(path string) error {
 	defer d.mu.Unlock()
 
 	if _, exists := d.routes[path]; !exists {
-		return serviceerrors.NewNotFoundError("route does not exist")
+		return serviceerrors.NewNotFoundErrorUndetailed("route does not exist")
 	}
 	delete(d.routes, path)
 

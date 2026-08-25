@@ -89,7 +89,7 @@ func (s *Service) UploadCerts(ctx context.Context, certFile, keyFile *multipart.
 
 func (s *Service) LoadCerts(config *configmodel.Config) (*tls.Config, error) {
 	if !config.TLSEnabled {
-		return nil, inerrors.NewConflictError("tls is not enabled in proxy config, cannot load certs")
+		return nil, inerrors.NewConflictErrorUndetailed("tls is not enabled in proxy config, cannot load certs")
 	}
 	if config.TLSCertPath == nil || config.TLSKeyPath == nil {
 		s.logger.Warn("TLS credentials are enabled but cert path or key path is nil, cannot load certs")
@@ -151,7 +151,7 @@ func (s *Service) RemoveCerts(ctx context.Context) error {
 
 func (s *Service) GenerateSelfSignedCerts(ctx context.Context, req *configmodel.GenerateCertificatesRequest) error {
 	if err := req.Validate(); err != nil {
-		return inerrors.NewValidationError(err)
+		return inerrors.NewValidationErrorUndetailed(err)
 	}
 
 	s.logger.Debug("generating self-signed TLS certs")

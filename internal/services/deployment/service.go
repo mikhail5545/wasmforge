@@ -6,15 +6,25 @@ import (
 	"net/http"
 
 	"github.com/google/uuid"
+	apprepo "github.com/mikhail5545/wasmforge/internal/database/app"
+	versionrepo "github.com/mikhail5545/wasmforge/internal/database/app/version"
 	deploymentrepo "github.com/mikhail5545/wasmforge/internal/database/deployment"
+	revisionrepo "github.com/mikhail5545/wasmforge/internal/database/deployment/revision"
+	artifactrepo "github.com/mikhail5545/wasmforge/internal/database/storage/artifact"
 	"github.com/mikhail5545/wasmforge/internal/proxy/pipeline"
 	"github.com/mikhail5545/wasmforge/internal/runtime/core"
+	"go.uber.org/zap"
 )
 
 type Service struct {
-	repository deploymentrepo.Repository
-	compiler   pipeline.Compiler
-	rebuilder  Rebuilder
+	deploymentRepo deploymentrepo.Repository
+	appRepo        apprepo.Repository
+	revisionRepo   revisionrepo.Repository
+	artifactRepo   artifactrepo.Repository
+	appVersionRepo versionrepo.Repository
+	compiler       pipeline.Compiler
+	rebuilder      Rebuilder
+	logger         *zap.Logger
 }
 
 type Rebuilder interface {
@@ -24,7 +34,7 @@ type Rebuilder interface {
 func (s *Service) ConfigureRebuilder(rebuilder Rebuilder) { s.rebuilder = rebuilder }
 
 func New(repository deploymentrepo.Repository, runtime core.Runtime) *Service {
-	return &Service{repository: repository, compiler: pipeline.Compiler{Runtime: runtime}}
+	return &Service{deploymentRepo: repository, compiler: pipeline.Compiler{Runtime: runtime}}
 }
 
 type BuildParams struct {
@@ -35,18 +45,18 @@ type BuildParams struct {
 }
 
 func (s *Service) BuildPlan(ctx context.Context, params BuildParams) (*pipeline.Pipeline, error) {
-	if s.repository == nil {
-		return nil, fmt.Errorf("deployment repository is required")
-	}
-	items, err := s.repository.ListResolvedByRoute(ctx, params.RouteID)
+	items, err := s.listResolvedByRoute(ctx, params.RouteID)
 	if err != nil {
-		return nil, fmt.Errorf("resolve route deployments: %w", err)
+		return nil, err
+	}
+	if len(items) == 0 {
+		return nil, fmt.Errorf("no deployments found for route %s", params.RouteID)
 	}
 	resolved := make([]pipeline.ResolvedDeployment, 0, len(items))
 	for _, item := range items {
 		ref := item.ObjectRef
 		resolved = append(resolved, pipeline.ResolvedDeployment{
-			Deployment: item.Deployment,
+			Deployment: *item.Deployment,
 			AppType:    item.App.Type,
 			Module:     core.ModuleRef{Ref: &ref},
 		})

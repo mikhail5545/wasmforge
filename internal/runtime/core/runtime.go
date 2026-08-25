@@ -20,6 +20,7 @@ package core
 import (
 	"context"
 	"encoding/json"
+	"time"
 
 	"github.com/google/uuid"
 	"github.com/mikhail5545/wasmforge/internal/storage/core"
@@ -39,6 +40,16 @@ type (
 		ExecutionMode  ExecutionMode
 		ExecutionPhase ExecutionPhase
 		Config         json.RawMessage
+		Limits         InvocationLimits
+	}
+
+	InvocationLimits struct {
+		Timeout          time.Duration
+		MaxMemoryBytes   uint64
+		Fuel             uint64
+		MaxRequestBytes  uint64
+		MaxResponseBytes uint64
+		MaxHostCalls     uint64
 	}
 
 	InvocationResult struct {

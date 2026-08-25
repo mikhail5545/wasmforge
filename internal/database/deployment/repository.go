@@ -38,6 +38,10 @@ type Repository interface {
 	AppendRevision(ctx context.Context, model *revisionmodel.DeploymentRevision) error
 	LockForUpdate(ctx context.Context, id uuid.UUID) (*deploymentmodel.Deployment, error)
 	Update(ctx context.Context, fields []string, model *deploymentmodel.Deployment, id uuid.UUID) error
+	LockFailureResponseForUpdate(ctx context.Context, deploymentID uuid.UUID) (*deploymentmodel.FailureResponse, error)
+	LockExecutionLimitsForUpdate(ctx context.Context, deploymentID uuid.UUID) (*deploymentmodel.ExecutionLimits, error)
+	UpdateFailureResponse(ctx context.Context, fields []string, model *deploymentmodel.FailureResponse, deploymentID uuid.UUID) error
+	UpdateExecutionLimits(ctx context.Context, fields []string, model *deploymentmodel.ExecutionLimits, deploymentID uuid.UUID) error
 }
 
 type repository struct {
@@ -136,6 +140,66 @@ func (r *repository) Update(ctx context.Context, fields []string, model *deploym
 	db := r.db.WithContext(ctx).
 		Model(&deploymentmodel.Deployment{}).
 		Where("id = ?", id).
+		Select(fields)
+
+	if err := db.Updates(model).Error; err != nil {
+		return database.MapGormError(err)
+	}
+	return nil
+}
+
+func (r *repository) LockFailureResponseForUpdate(ctx context.Context, deploymentID uuid.UUID) (*deploymentmodel.FailureResponse, error) {
+	var failureResponse deploymentmodel.FailureResponse
+
+	db := r.db.WithContext(ctx).
+		Model(&deploymentmodel.FailureResponse{}).
+		Clauses(clause.Locking{Strength: "UPDATE"}).
+		Where("deployment_id = ?", deploymentID)
+
+	if err := db.First(&failureResponse).Error; err != nil {
+		return nil, database.MapGormError(err)
+	}
+	return &failureResponse, nil
+}
+
+func (r *repository) LockExecutionLimitsForUpdate(ctx context.Context, deploymentID uuid.UUID) (*deploymentmodel.ExecutionLimits, error) {
+	var executionLimits deploymentmodel.ExecutionLimits
+
+	db := r.db.WithContext(ctx).
+		Model(&deploymentmodel.ExecutionLimits{}).
+		Clauses(clause.Locking{Strength: "UPDATE"}).
+		Where("deployment_id = ?", deploymentID)
+
+	if err := db.First(&executionLimits).Error; err != nil {
+		return nil, database.MapGormError(err)
+	}
+	return &executionLimits, nil
+}
+
+func (r *repository) UpdateFailureResponse(ctx context.Context, fields []string, model *deploymentmodel.FailureResponse, deploymentID uuid.UUID) error {
+	if len(fields) == 0 {
+		return nil
+	}
+
+	db := r.db.WithContext(ctx).
+		Model(&deploymentmodel.FailureResponse{}).
+		Where("deployment_id = ?", deploymentID).
+		Select(fields)
+
+	if err := db.Updates(model).Error; err != nil {
+		return database.MapGormError(err)
+	}
+	return nil
+}
+
+func (r *repository) UpdateExecutionLimits(ctx context.Context, fields []string, model *deploymentmodel.ExecutionLimits, deploymentID uuid.UUID) error {
+	if len(fields) == 0 {
+		return nil
+	}
+
+	db := r.db.WithContext(ctx).
+		Model(&deploymentmodel.ExecutionLimits{}).
+		Where("deployment_id = ?", deploymentID).
 		Select(fields)
 
 	if err := db.Updates(model).Error; err != nil {

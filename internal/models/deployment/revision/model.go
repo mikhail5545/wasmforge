@@ -40,14 +40,37 @@ const (
 	ActionRebuildCompensated Action = "rebuild_compensated"
 )
 
+func (a Action) String() string {
+	return string(a)
+}
+
 type DeploymentRevision struct {
-	ID           uuid.UUID      `gorm:"type:uuid;primaryKey" json:"id"`
-	CreatedAt    time.Time      `json:"created_at"`
-	DeploymentID uuid.UUID      `gorm:"type:uuid;not null;index;uniqueIndex:idx_deployment_revision_number,priority:1" json:"deployment_id"`
+	ID        uuid.UUID `gorm:"type:uuid;primaryKey" json:"id"`
+	CreatedAt time.Time `json:"createdAt"`
+
+	DeploymentID uuid.UUID      `gorm:"type:uuid;not null;index;uniqueIndex:idx_deployment_revision_number,priority:1" json:"deploymentId"`
 	Number       uint64         `gorm:"not null;uniqueIndex:idx_deployment_revision_number,priority:2" json:"number"`
 	Action       Action         `gorm:"type:varchar(32);not null;index" json:"action"`
 	Snapshot     datatypes.JSON `gorm:"type:jsonb;not null" json:"snapshot"`
-	SourceNumber *uint64        `json:"source_number,omitempty"`
+	SourceNumber *uint64        `json:"sourceNumber,omitempty"`
+
+	// --- Core deployment fields ---
+
+	AppID   uuid.UUID `gorm:"type:uuid;not null;index" json:"appId"`
+	RouteID uuid.UUID `gorm:"type:uuid;not null;index" json:"routeId"`
+
+	AppVersionID         *uuid.UUID `gorm:"type:uuid;index" json:"appVersionId,omitempty"`
+	AppVersionConstraint string     `gorm:"type:varchar(64);not null;default:'*'" json:"appVersionConstraint"`
+
+	ExecutionPhase deployment.ExecutionPhase `gorm:"type:varchar(32);not null" json:"executionPhase"`
+	Order          int                       `gorm:"not null;default:0" json:"order"`
+	FailurePolicy  deployment.FailurePolicy  `gorm:"type:varchar(32);not null;default:'fail_closed'" json:"failurePolicy"`
+
+	ExecutionLimits *ExecutionLimits `gorm:"foreignKey:DeploymentRevisionID,references:ID;constraint:OnDelete:CASCADE" json:"executionLimits"`
+	FailureResponse *FailureResponse `gorm:"foreignKey:DeploymentRevisionID,references:ID;constraint:OnDelete:CASCADE" json:"failureResponse"`
+
+	Config  datatypes.JSON `gorm:"type:jsonb;default:'{}'" json:"config,omitempty"`
+	Enabled bool           `gorm:"not null;default:false" json:"enabled"`
 }
 
 func (*DeploymentRevision) TableName() string { return "deployment_revisions" }

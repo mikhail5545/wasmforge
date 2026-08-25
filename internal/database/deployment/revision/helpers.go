@@ -27,7 +27,7 @@ import (
 )
 
 func (r *repository) get(ctx context.Context, f *filter) (*revisionmodel.DeploymentRevision, error) {
-	if !f.hasSingleID() {
+	if !f.hasUniqueIdentifier() {
 		return nil, fmt.Errorf("exactly one identifier must be provided")
 	}
 
@@ -71,6 +71,10 @@ func (r *repository) list(ctx context.Context, f *filter) ([]*revisionmodel.Depl
 }
 
 func (r *repository) unpaginatedList(ctx context.Context, f *filter) ([]*revisionmodel.DeploymentRevision, error) {
+	if !f.hasSingleID() {
+		return nil, fmt.Errorf("at least one identifier must be provided")
+	}
+
 	db := r.db.WithContext(ctx).Model(&revisionmodel.DeploymentRevision{})
 	db = applyFilters(db, f)
 

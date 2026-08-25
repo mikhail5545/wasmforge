@@ -20,9 +20,11 @@ package revision
 import (
 	"context"
 
+	"github.com/google/uuid"
 	"github.com/mikhail5545/wasmforge/internal/database"
 	revisionmodel "github.com/mikhail5545/wasmforge/internal/models/deployment/revision"
 	"gorm.io/gorm"
+	"gorm.io/gorm/clause"
 )
 
 type Repository interface {
@@ -33,6 +35,10 @@ type Repository interface {
 	List(ctx context.Context, opt ...FilterOption) ([]*revisionmodel.DeploymentRevision, string, error)
 	UnpaginatedList(ctx context.Context, opt ...FilterOption) ([]*revisionmodel.DeploymentRevision, error)
 	Count(ctx context.Context, opt ...FilterOption) (int64, error)
+	LockFailureResponseForUpdate(ctx context.Context, revisionID uuid.UUID) (*revisionmodel.FailureResponse, error)
+	LockExecutionLimitsForUpdate(ctx context.Context, revisionID uuid.UUID) (*revisionmodel.ExecutionLimits, error)
+	UpdateFailureResponse(ctx context.Context, fields []string, model *revisionmodel.FailureResponse, revisionID uuid.UUID) error
+	UpdateExecutionLimits(ctx context.Context, fields []string, model *revisionmodel.ExecutionLimits, revisionID uuid.UUID) error
 }
 
 type repository struct {
@@ -71,4 +77,64 @@ func (r *repository) UnpaginatedList(ctx context.Context, opt ...FilterOption) (
 
 func (r *repository) Count(ctx context.Context, opt ...FilterOption) (int64, error) {
 	return r.count(ctx, newFilter(opt...))
+}
+
+func (r *repository) LockFailureResponseForUpdate(ctx context.Context, revisionID uuid.UUID) (*revisionmodel.FailureResponse, error) {
+	var failureResponse revisionmodel.FailureResponse
+
+	db := r.db.WithContext(ctx).
+		Model(&revisionmodel.FailureResponse{}).
+		Clauses(clause.Locking{Strength: "UPDATE"}).
+		Where("deployment_revision_id = ?", revisionID)
+
+	if err := db.First(&failureResponse).Error; err != nil {
+		return nil, database.MapGormError(err)
+	}
+	return &failureResponse, nil
+}
+
+func (r *repository) LockExecutionLimitsForUpdate(ctx context.Context, revisionID uuid.UUID) (*revisionmodel.ExecutionLimits, error) {
+	var executionLimits revisionmodel.ExecutionLimits
+
+	db := r.db.WithContext(ctx).
+		Model(&revisionmodel.ExecutionLimits{}).
+		Clauses(clause.Locking{Strength: "UPDATE"}).
+		Where("deployment_revision_id = ?", revisionID)
+
+	if err := db.First(&executionLimits).Error; err != nil {
+		return nil, database.MapGormError(err)
+	}
+	return &executionLimits, nil
+}
+
+func (r *repository) UpdateFailureResponse(ctx context.Context, fields []string, model *revisionmodel.FailureResponse, revisionID uuid.UUID) error {
+	if len(fields) == 0 {
+		return nil
+	}
+
+	db := r.db.WithContext(ctx).
+		Model(&revisionmodel.FailureResponse{}).
+		Where("deployment_revision_id = ?", revisionID).
+		Select(fields)
+
+	if err := db.Updates(model).Error; err != nil {
+		return database.MapGormError(err)
+	}
+	return nil
+}
+
+func (r *repository) UpdateExecutionLimits(ctx context.Context, fields []string, model *revisionmodel.ExecutionLimits, revisionID uuid.UUID) error {
+	if len(fields) == 0 {
+		return nil
+	}
+
+	db := r.db.WithContext(ctx).
+		Model(&revisionmodel.ExecutionLimits{}).
+		Where("deployment_revision_id = ?", revisionID).
+		Select(fields)
+
+	if err := db.Updates(model).Error; err != nil {
+		return database.MapGormError(err)
+	}
+	return nil
 }

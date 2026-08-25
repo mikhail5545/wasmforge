@@ -19,8 +19,8 @@ package revision
 
 import (
 	"github.com/google/uuid"
-	"github.com/mikhail5545/wasmforge/internal/database/util"
 	revisionmodel "github.com/mikhail5545/wasmforge/internal/models/deployment/revision"
+	uuidutil "github.com/mikhail5545/wasmforge/internal/util/uuid"
 )
 
 type filter struct {
@@ -42,13 +42,13 @@ type FilterOption func(*filter)
 
 func WithIDs(ids ...uuid.UUID) FilterOption {
 	return func(f *filter) {
-		f.IDs = util.CleanUUIDs(ids)
+		f.IDs = uuidutil.Clean(ids)
 	}
 }
 
 func WithDeploymentIDs(deploymentIDs ...uuid.UUID) FilterOption {
 	return func(f *filter) {
-		f.DeploymentIDs = util.CleanUUIDs(deploymentIDs)
+		f.DeploymentIDs = uuidutil.Clean(deploymentIDs)
 	}
 }
 
@@ -87,5 +87,13 @@ func newFilter(options ...FilterOption) *filter {
 }
 
 func (f *filter) hasSingleID() bool {
-	return len(f.IDs) == 1 || (len(f.DeploymentIDs) > 0 && len(f.Numbers) > 0)
+	return len(f.IDs) == 1
+}
+
+func (f *filter) hasUniqueIdentifier() bool {
+	return len(f.IDs) == 1 || (len(f.DeploymentIDs) == 1 && len(f.Numbers) == 1)
+}
+
+func (f *filter) hasAnyID() bool {
+	return len(f.IDs) > 0 || len(f.DeploymentIDs) > 0
 }

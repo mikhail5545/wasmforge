@@ -21,6 +21,7 @@ import (
 	"net/http"
 	"time"
 
+	validation "github.com/go-ozzo/ozzo-validation/v4"
 	"github.com/google/uuid"
 	"gorm.io/datatypes"
 )
@@ -41,4 +42,11 @@ func (*FailureResponse) TableName() string {
 
 type FailureResponseHeaders struct {
 	Headers http.Header `json:"headers"`
+}
+
+func (r *FailureResponse) Validate() error {
+	return validation.ValidateStruct(r,
+		validation.Field(&r.StatusCode, validation.Min(100), validation.Max(599)),
+		validation.Field(&r.Body, validation.Length(0, 1024*1024)),
+	)
 }

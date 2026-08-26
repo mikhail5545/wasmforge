@@ -18,8 +18,6 @@
 package revision
 
 import (
-	"encoding/json"
-	"fmt"
 	"time"
 
 	"github.com/google/uuid"
@@ -48,11 +46,10 @@ type DeploymentRevision struct {
 	ID        uuid.UUID `gorm:"type:uuid;primaryKey" json:"id"`
 	CreatedAt time.Time `json:"createdAt"`
 
-	DeploymentID uuid.UUID      `gorm:"type:uuid;not null;index;uniqueIndex:idx_deployment_revision_number,priority:1" json:"deploymentId"`
-	Number       uint64         `gorm:"not null;uniqueIndex:idx_deployment_revision_number,priority:2" json:"number"`
-	Action       Action         `gorm:"type:varchar(32);not null;index" json:"action"`
-	Snapshot     datatypes.JSON `gorm:"type:jsonb;not null" json:"snapshot"`
-	SourceNumber *uint64        `json:"sourceNumber,omitempty"`
+	DeploymentID uuid.UUID  `gorm:"type:uuid;not null;index;uniqueIndex:idx_deployment_revision_number,priority:1" json:"deploymentId"`
+	Number       uint64     `gorm:"not null;uniqueIndex:idx_deployment_revision_number,priority:2" json:"number"`
+	Action       Action     `gorm:"type:varchar(32);not null;index" json:"action"`
+	SourceID     *uuid.UUID `gorm:"type:uuid;index" json:"sourceId,omitempty"`
 
 	// --- Core deployment fields ---
 
@@ -82,10 +79,40 @@ func (r *DeploymentRevision) BeforeCreate(_ *gorm.DB) (err error) {
 	return err
 }
 
-func (r *DeploymentRevision) DecodeSnapshot() (*deployment.Snapshot, error) {
-	var snapshot *deployment.Snapshot
-	if err := json.Unmarshal(r.Snapshot, &snapshot); err != nil {
-		return nil, fmt.Errorf("decode deployment revision %d: %w", r.Number, err)
+func FromDeployment(d *deployment.Deployment, action Action, sourceID *uuid.UUID) *DeploymentRevision {
+	if d == nil {
+		return nil
 	}
-	return snapshot, nil
+	return &DeploymentRevision{
+		DeploymentID:         d.ID,
+		Action:               action,
+		SourceID:             sourceID,
+		AppID:                d.AppID,
+		RouteID:              d.RouteID,
+		AppVersionID:         d.AppVersionID,
+		AppVersionConstraint: d.AppVersionConstraint,
+		ExecutionPhase:       d.ExecutionPhase,
+		Order:                d.Order,
+		FailurePolicy:        d.FailurePolicy,
+		Config:               d.Config,
+		Enabled:              d.Enabled,
+	}
+}
+
+func (r *DeploymentRevision) Apply() *deployment.Deployment {
+	if r == nil {
+		return nil
+	}
+	return &deployment.Deployment{
+		ID:                   r.DeploymentID,
+		AppID:                r.AppID,
+		RouteID:              r.RouteID,
+		AppVersionID:         r.AppVersionID,
+		AppVersionConstraint: r.AppVersionConstraint,
+		ExecutionPhase:       r.ExecutionPhase,
+		Order:                r.Order,
+		FailurePolicy:        r.FailurePolicy,
+		Config:               r.Config,
+		Enabled:              r.Enabled,
+	}
 }

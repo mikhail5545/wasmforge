@@ -5,53 +5,49 @@ import (
 	"errors"
 	"fmt"
 
-	"github.com/google/uuid"
 	"github.com/mikhail5545/wasmforge/internal/database"
 	apprepo "github.com/mikhail5545/wasmforge/internal/database/app"
 	deploymentrepo "github.com/mikhail5545/wasmforge/internal/database/deployment"
-	revisionrepo "github.com/mikhail5545/wasmforge/internal/database/deployment/revision"
 	serviceerrors "github.com/mikhail5545/wasmforge/internal/errors"
 	appmodel "github.com/mikhail5545/wasmforge/internal/models/app"
 	deploymentmodel "github.com/mikhail5545/wasmforge/internal/models/deployment"
 	revisionmodel "github.com/mikhail5545/wasmforge/internal/models/deployment/revision"
-	"github.com/mikhail5545/wasmforge/internal/util/memory"
-	uuidutil "github.com/mikhail5545/wasmforge/internal/util/uuid"
 	"go.uber.org/zap"
 )
 
-func (s *Service) Get(ctx context.Context, req *deploymentmodel.GetRequest) (*deploymentmodel.Deployment, error) {
-	if err := req.Validate(); err != nil {
+func (s *Service) Get(ctx context.Context, cmd GetCommand) (*deploymentmodel.Deployment, error) {
+	if err := cmd.Validate(); err != nil {
 		return nil, serviceerrors.NewValidationError("", err)
 	}
 
-	deployment, err := s.deploymentRepo.Get(ctx, deploymentrepo.WithIDs(uuid.MustParse(req.ID)))
+	deployment, err := s.deploymentRepo.Get(ctx, deploymentrepo.WithIDs(cmd.ID))
 	if err != nil {
 		if errors.Is(err, database.ErrNotFound) {
-			return nil, serviceerrors.NewNotFoundError("Deployment not found", req.ID)
+			return nil, serviceerrors.NewNotFoundError("Deployment not found.")
 		}
-		s.logger.Error("failed to get deployment", zap.Error(err), zap.String("deployment_id", req.ID))
+		s.logger.Error("failed to get deployment", zap.Error(err), zap.String("deployment_id", cmd.ID.String()))
 		return nil, fmt.Errorf("get deployment: %w", err)
 	}
 	return deployment, nil
 }
 
-func (s *Service) List(ctx context.Context, req *deploymentmodel.ListRequest) ([]*deploymentmodel.Deployment, string, error) {
-	if err := req.Validate(); err != nil {
+func (s *Service) List(ctx context.Context, cmd ListCommand) ([]*deploymentmodel.Deployment, string, error) {
+	if err := cmd.Validate(); err != nil {
 		return nil, "", serviceerrors.NewValidationError("", err)
 	}
 
 	opts := []deploymentrepo.FilterOption{
-		deploymentrepo.WithIDs(uuidutil.ParseValidSlice(req.IDs)...),
-		deploymentrepo.WithAppIDs(uuidutil.ParseValidSlice(req.AppIDs)...),
-		deploymentrepo.WithRouteIDs(uuidutil.ParseValidSlice(req.RouteIDs)...),
-		deploymentrepo.WithAppVersionIDs(uuidutil.ParseValidSlice(req.AppVersionIDs)...),
-		deploymentrepo.WithExecutionPhases(req.ExecutionPhases...),
-		deploymentrepo.WithFailurePolicies(req.FailurePolicies...),
-		deploymentrepo.WithOrder(req.OrderField, req.OrderDirection),
-		deploymentrepo.WithPagination(req.PageSize, req.PageToken),
+		deploymentrepo.WithIDs(cmd.IDs...),
+		deploymentrepo.WithAppIDs(cmd.AppIDs...),
+		deploymentrepo.WithRouteIDs(cmd.RouteIDs...),
+		deploymentrepo.WithAppVersionIDs(cmd.AppVersionIDs...),
+		deploymentrepo.WithExecutionPhases(cmd.ExecutionPhases...),
+		deploymentrepo.WithFailurePolicies(cmd.FailurePolicies...),
+		deploymentrepo.WithOrder(cmd.OrderField, cmd.OrderDirection),
+		deploymentrepo.WithPagination(cmd.PageSize, cmd.PageToken),
 	}
-	if req.Enabled != nil {
-		opts = append(opts, deploymentrepo.WithEnabled(*req.Enabled))
+	if cmd.Enabled != nil {
+		opts = append(opts, deploymentrepo.WithEnabled(*cmd.Enabled))
 	}
 	deployments, nextPageToken, err := s.deploymentRepo.List(ctx, opts...)
 	if err != nil {
@@ -61,62 +57,77 @@ func (s *Service) List(ctx context.Context, req *deploymentmodel.ListRequest) ([
 	return deployments, nextPageToken, nil
 }
 
-func (s *Service) Create(ctx context.Context, req *deploymentmodel.CreateRequest) (*deploymentmodel.Deployment, error) {
-	if err := req.Validate(); err != nil {
+func (s *Service) Create(ctx context.Context, cmd CreateCommand) (*deploymentmodel.Deployment, error) {
+	if err := cmd.Validate(); err != nil {
 		return nil, serviceerrors.NewValidationError("", err)
 	}
 
 	var created *deploymentmodel.Deployment
 	err := s.deploymentRepo.Transaction(ctx, func(txRepo deploymentrepo.Repository) error {
 		txAppRepo := s.appRepo.WithTx(txRepo)
+		txRevisionRepo := s.revisionRepo.WithTx(txRepo)
+		txAppVersionRepo := s.appVersionRepo.WithTx(txRepo)
 
-		app, err := txAppRepo.Get(ctx,
-			apprepo.WithIDs(uuid.MustParse(req.AppID)),
-			apprepo.WithStatuses(appmodel.StatusActive, appmodel.StatusArchived))
+		app, err := s.lockApp(ctx, txAppRepo, cmd.AppID)
 		if err != nil {
-			if errors.Is(err, database.ErrNotFound) {
-				return serviceerrors.NewNotFoundError("App not found", req.AppID)
-			}
-			s.logger.Error("failed to get app", zap.Error(err), zap.String("app_id", req.AppID))
-			return fmt.Errorf("failed to get app: %w", err)
+			return err
 		}
 		if app.Status == appmodel.StatusArchived {
-			return serviceerrors.NewConflictError("Cannot create deployment for archived app")
+			return serviceerrors.NewConflictError("App is archived and cannot be modified.")
 		}
 
-		deployment := &deploymentmodel.Deployment{
-			AppID:                uuid.MustParse(req.AppID),
-			RouteID:              uuid.MustParse(req.RouteID),
-			Enabled:              false,
-			ExecutionPhase:       req.ExecutionPhase,
-			FailurePolicy:        req.FailurePolicy,
-			AppVersionConstraint: req.AppVersionConstraint,
-			Order:                req.Order,
-			Config:               req.Config,
+		if cmd.AppVersionID != nil {
+			if err := s.checkAppVersion(ctx, txAppVersionRepo, app.ID, *cmd.AppVersionID); err != nil {
+				return err
+			}
 		}
 
-		if req.Limits != nil {
-			deployment.Limits = *req.Limits
+		deployment, err := buildDeployment(cmd)
+		if err != nil {
+			s.logger.Error("failed to build deployment", zap.Error(err),
+				zap.String("app_id", cmd.AppID.String()),
+				zap.String("route_id", cmd.RouteID.String()))
+			return fmt.Errorf("build deployment: %w", err)
 		}
-		if req.FailureResponse != nil {
-			deployment.FailureResponse = *req.FailureResponse
-		}
-
-		if req.AppVersionID != nil {
-			deployment.AppVersionID = memory.Ptr(uuid.MustParse(*req.AppVersionID))
+		if err := deployment.Validate(app.Type); err != nil {
+			return serviceerrors.NewValidationError("Invalid deployment data.", err)
 		}
 
 		if err := txRepo.Create(ctx, deployment); err != nil {
-			s.logger.Error("failed to create deployment", zap.Error(err), zap.String("app_id", req.AppID), zap.String("route_id", req.RouteID))
+			s.logger.Error("failed to create deployment", zap.Error(err),
+				zap.String("app_id", cmd.AppID.String()),
+				zap.String("route_id", cmd.RouteID.String()))
 			return fmt.Errorf("create deployment: %w", err)
 		}
 
-		if err := s.appendRevision(ctx, txRepo, deployment, revisionmodel.ActionCreated, nil); err != nil {
+		limits, err := s.createExecutionLimits(ctx, txRepo, cmd.ExecutionLimits, deployment.ID)
+		if err != nil {
+			return err
+		}
+		failureResponse, err := s.createFailureResponse(ctx, txRepo, cmd.FailureResponse, deployment.ID)
+		if err != nil {
 			return err
 		}
 
-		created = s.refetch(ctx, txRepo, deployment)
-		return nil
+		revision := revisionmodel.FromDeployment(deployment, revisionmodel.ActionCreated, nil)
+		if err := txRevisionRepo.Create(ctx, revision); err != nil {
+			s.logger.Error("failed to create deployment revision", zap.Error(err), zap.String("deployment_id", deployment.ID.String()))
+			return fmt.Errorf("create deployment revision: %w", err)
+		}
+
+		revisionLimits := revisionmodel.ExecutionLimitsFromDeploymentLimits(limits, revision.ID)
+		if err := txRevisionRepo.CreateExecutionLimits(ctx, revisionLimits); err != nil {
+			s.logger.Error("failed to create deployment revision execution limits", zap.Error(err), zap.String("deployment_id", deployment.ID.String()), zap.String("revision_id", revision.ID.String()))
+			return fmt.Errorf("create deployment revision execution limits: %w", err)
+		}
+		revisionFailureResponse := revisionmodel.FailureResponseFromDeploymentFailureResponse(failureResponse, revision.ID)
+		if err := txRevisionRepo.CreateFailureResponse(ctx, revisionFailureResponse); err != nil {
+			s.logger.Error("failed to create deployment revision failure response", zap.Error(err), zap.String("deployment_id", deployment.ID.String()), zap.String("revision_id", revision.ID.String()))
+			return fmt.Errorf("create deployment revision failure response: %w", err)
+		}
+
+		created, err = s.refetchDeployment(ctx, txRepo, deployment.ID)
+		return err
 	})
 	if err != nil {
 		return nil, err
@@ -124,51 +135,56 @@ func (s *Service) Create(ctx context.Context, req *deploymentmodel.CreateRequest
 	return created, nil
 }
 
-func (s *Service) Update(ctx context.Context, req *deploymentmodel.UpdateRequest) (*deploymentmodel.Deployment, error) {
-	if err := req.Validate(); err != nil {
+func (s *Service) Update(ctx context.Context, cmd UpdateCommand) (*deploymentmodel.Deployment, error) {
+	if err := cmd.Validate(); err != nil {
 		return nil, serviceerrors.NewValidationError("", err)
 	}
 
 	var updated *deploymentmodel.Deployment
 	err := s.deploymentRepo.Transaction(ctx, func(txRepo deploymentrepo.Repository) error {
-		deployment, err := txRepo.Get(ctx, deploymentrepo.WithIDs(uuid.MustParse(req.ID)))
+		txRevisionRepo := s.revisionRepo.WithTx(txRepo)
+
+		deployment, err := s.lockDeployment(ctx, txRepo, cmd.ID)
 		if err != nil {
-			if errors.Is(err, database.ErrNotFound) {
-				return serviceerrors.NewNotFoundError("Deployment not found", req.ID)
-			}
-			s.logger.Error("failed to get deployment", zap.Error(err), zap.String("deployment_id", req.ID))
-			return fmt.Errorf("get deployment: %w", err)
+			return err
 		}
 		if deployment.Enabled {
 			return serviceerrors.NewConflictError("Deployment must be disabled before updating")
 		}
 
-		updates := buildUpdates(deployment, req)
-		if len(updates) == 0 {
-			updated = deployment
-			return nil
+		app, err := s.lockApp(ctx, s.appRepo.WithTx(txRepo), deployment.AppID, apprepo.WithFields("id", "status", "type"))
+		if err != nil {
+			return err
+		}
+		if app.Status == appmodel.StatusArchived {
+			return serviceerrors.NewConflictError("Cannot update deployment for archived app.")
 		}
 
-		if _, err := txRepo.Updates(ctx, updates, deploymentrepo.WithIDs(uuid.MustParse(req.ID))); err != nil {
-			s.logger.Error("failed to update deployment", zap.Error(err), zap.String("deployment_id", req.ID))
+		candidate, fields, err := applyPatch(deployment, cmd)
+		if err != nil {
+			return serviceerrors.NewValidationError("Failed to apply update patch.", err)
+		}
+		if err := candidate.Validate(app.Type); err != nil {
+			return serviceerrors.NewValidationError("Invalid deployment data.", err)
+		}
+
+		if err := txRepo.Update(ctx, fields, candidate, deployment.ID); err != nil {
+			s.logger.Error("failed to update deployment", zap.Error(err), zap.String("deployment_id", deployment.ID.String()))
 			return fmt.Errorf("update deployment: %w", err)
 		}
 
-		updated = s.refetch(ctx, txRepo, deployment)
+		revision := revisionmodel.FromDeployment(candidate, revisionmodel.ActionUpdated, nil)
+		if err := txRevisionRepo.Create(ctx, revision); err != nil {
+			s.logger.Error("failed to create deployment revision", zap.Error(err), zap.String("deployment_id", candidate.ID.String()))
+			return fmt.Errorf("create deployment revision: %w", err)
+		}
 
-		snapshot, err := updated.EncodeSnapshot()
-		if err != nil {
-			return fmt.Errorf("encode deployment snapshot: %w", err)
+		if err := s.copyDeploymentRelations(ctx, txRepo, txRevisionRepo, revision.ID, deployment.ID); err != nil {
+			return err
 		}
-		revision := revisionmodel.DeploymentRevision{
-			DeploymentID: updated.ID, Action: revisionmodel.ActionUpdated, Snapshot: snapshot,
-		}
-		if err := txRepo.AppendRevision(ctx, &revision); err != nil {
-			s.logger.Error("failed to append deployment revision", zap.Error(err), zap.String("deployment_id", updated.ID.String()))
-			return fmt.Errorf("append deployment revision: %w", err)
-		}
-		updated.Revision = revision.Number
-		return nil
+
+		updated, err = s.refetchDeployment(ctx, txRepo, candidate.ID)
+		return err
 	})
 	if err != nil {
 		return nil, err
@@ -176,56 +192,57 @@ func (s *Service) Update(ctx context.Context, req *deploymentmodel.UpdateRequest
 	return updated, nil
 }
 
-func (s *Service) Enable(ctx context.Context, req *deploymentmodel.EnableRequest) (*deploymentmodel.Deployment, error) {
-	if err := req.Validate(); err != nil {
+func (s *Service) Enable(ctx context.Context, cmd EnableCommand) (*deploymentmodel.Deployment, error) {
+	if err := cmd.Validate(); err != nil {
 		return nil, serviceerrors.NewValidationError("", err)
 	}
 
 	var applied *deploymentmodel.Deployment
 	err := s.deploymentRepo.Transaction(ctx, func(txRepo deploymentrepo.Repository) error {
 		txAppRepo := s.appRepo.WithTx(txRepo)
+		txRevisionRepo := s.revisionRepo.WithTx(txRepo)
 
-		deployment, err := txRepo.Get(ctx, deploymentrepo.WithIDs(uuid.MustParse(req.ID)))
+		deployment, err := s.lockDeployment(ctx, txRepo, cmd.ID)
 		if err != nil {
-			if errors.Is(err, database.ErrNotFound) {
-				return serviceerrors.NewNotFoundError("Deployment not found", req.ID)
-			}
-			s.logger.Error("failed to get deployment", zap.Error(err), zap.String("deployment_id", req.ID))
-			return fmt.Errorf("get deployment: %w", err)
+			return err
 		}
 		if deployment.Enabled {
 			return serviceerrors.NewConflictError("Deployment is already enabled.")
 		}
 
-		app, err := txAppRepo.Get(ctx,
-			apprepo.WithIDs(deployment.AppID),
-			apprepo.WithStatuses(appmodel.StatusActive, appmodel.StatusArchived),
-			apprepo.WithFields("id", "status"))
+		app, err := s.lockApp(ctx, txAppRepo, deployment.AppID, apprepo.WithFields("id", "status"))
 		if err != nil {
-			if errors.Is(err, database.ErrNotFound) {
-				return serviceerrors.NewNotFoundError("App not found", deployment.AppID.String())
-			}
-			s.logger.Error("failed to get app", zap.Error(err), zap.String("app_id", deployment.AppID.String()))
-			return fmt.Errorf("get app: %w", err)
-		}
-		if app.Status == appmodel.StatusArchived {
-			return serviceerrors.NewConflictError("Cannot enable deployment for archived app")
-		}
-
-		previous := *deployment
-
-		if _, err := txRepo.Enable(ctx, deploymentrepo.WithIDs(deployment.ID)); err != nil {
-			s.logger.Error("failed to enable deployment", zap.Error(err), zap.String("deployment_id", deployment.ID.String()))
-			return fmt.Errorf("enable deployment: %w", err)
-		}
-		deployment.Enabled = true
-
-		if err := s.appendRevision(ctx, txRepo, deployment, revisionmodel.ActionEnabled, nil); err != nil {
 			return err
 		}
-		applied = deployment
+		if app.Status == appmodel.StatusArchived {
+			return serviceerrors.NewConflictError("Cannot enable deployment for archived app.")
+		}
 
-		return s.rebuildOrCompensate(ctx, txRepo, deployment, &previous)
+		if err := s.checkFailureResponse(ctx, txRepo, deployment); err != nil {
+			return err
+		}
+
+		if err := txRepo.Enable(ctx, deploymentrepo.WithIDs(deployment.ID)); err != nil {
+			s.logger.Error("failed to enable deployment", zap.Error(err),
+				zap.String("deployment_id", deployment.ID.String()))
+			return fmt.Errorf("enable deployment: %w", err)
+		}
+
+		applied, err = s.refetchDeployment(ctx, txRepo, deployment.ID)
+		if err != nil {
+			return err
+		}
+
+		revision := revisionmodel.FromDeployment(applied, revisionmodel.ActionEnabled, nil)
+		if err := txRevisionRepo.Create(ctx, revision); err != nil {
+			s.logger.Error("failed to create deployment revision", zap.Error(err), zap.String("deployment_id", deployment.ID.String()))
+			return fmt.Errorf("create deployment revision: %w", err)
+		}
+		if err := s.copyDeploymentRelations(ctx, txRepo, txRevisionRepo, revision.ID, deployment.ID); err != nil {
+			return err
+		}
+
+		return s.rebuildOrCompensate(ctx, txRepo, txRevisionRepo, applied, deployment)
 	})
 	if err != nil {
 		return nil, err
@@ -233,39 +250,43 @@ func (s *Service) Enable(ctx context.Context, req *deploymentmodel.EnableRequest
 	return applied, nil
 }
 
-func (s *Service) Disable(ctx context.Context, req *deploymentmodel.DisableRequest) (*deploymentmodel.Deployment, error) {
-	if err := req.Validate(); err != nil {
+func (s *Service) Disable(ctx context.Context, cmd DisableCommand) (*deploymentmodel.Deployment, error) {
+	if err := cmd.Validate(); err != nil {
 		return nil, serviceerrors.NewValidationError("", err)
 	}
 
 	var applied *deploymentmodel.Deployment
 	err := s.deploymentRepo.Transaction(ctx, func(txRepo deploymentrepo.Repository) error {
-		deployment, err := txRepo.Get(ctx, deploymentrepo.WithIDs(uuid.MustParse(req.ID)))
+		txRevisionRepo := s.revisionRepo.WithTx(txRepo)
+
+		deployment, err := s.lockDeployment(ctx, txRepo, cmd.ID)
 		if err != nil {
-			if errors.Is(err, database.ErrNotFound) {
-				return serviceerrors.NewNotFoundError("Deployment not found", req.ID)
-			}
-			s.logger.Error("failed to get deployment", zap.Error(err), zap.String("deployment_id", req.ID))
-			return fmt.Errorf("get deployment: %w", err)
+			return err
 		}
 		if !deployment.Enabled {
 			return serviceerrors.NewConflictError("Deployment is already disabled.")
 		}
 
-		previous := *deployment
-
-		if _, err := txRepo.Disable(ctx, deploymentrepo.WithIDs(deployment.ID)); err != nil {
+		if err := txRepo.Disable(ctx, deploymentrepo.WithIDs(deployment.ID)); err != nil {
 			s.logger.Error("failed to disable deployment", zap.Error(err), zap.String("deployment_id", deployment.ID.String()))
-			return fmt.Errorf("disable deployment: %w", err)
+			return fmt.Errorf("failed to disable deployment: %w", err)
 		}
-		deployment.Enabled = false
 
-		if err := s.appendRevision(ctx, txRepo, deployment, revisionmodel.ActionDisabled, nil); err != nil {
+		applied, err = s.refetchDeployment(ctx, txRepo, deployment.ID)
+		if err != nil {
 			return err
 		}
-		applied = deployment
 
-		return s.rebuildOrCompensate(ctx, txRepo, deployment, &previous)
+		revision := revisionmodel.FromDeployment(applied, revisionmodel.ActionDisabled, nil)
+		if err := txRevisionRepo.Create(ctx, revision); err != nil {
+			s.logger.Error("failed to create deployment revision", zap.Error(err), zap.String("deployment_id", applied.ID.String()))
+			return fmt.Errorf("create deployment revision: %w", err)
+		}
+		if err := s.copyDeploymentRelations(ctx, txRepo, txRevisionRepo, revision.ID, applied.ID); err != nil {
+			return err
+		}
+
+		return s.rebuildOrCompensate(ctx, txRepo, txRevisionRepo, applied, deployment)
 	})
 	if err != nil {
 		return nil, err
@@ -273,28 +294,32 @@ func (s *Service) Disable(ctx context.Context, req *deploymentmodel.DisableReque
 	return applied, nil
 }
 
-func (s *Service) Delete(ctx context.Context, req *deploymentmodel.DeleteRequest) error {
-	if err := req.Validate(); err != nil {
+func (s *Service) Delete(ctx context.Context, cmd DeleteCommand) error {
+	if err := cmd.Validate(); err != nil {
 		return serviceerrors.NewValidationError("", err)
 	}
 
 	return s.deploymentRepo.Transaction(ctx, func(txRepo deploymentrepo.Repository) error {
-		deployment, err := txRepo.Get(ctx, deploymentrepo.WithIDs(uuid.MustParse(req.ID)))
+		txRevisionRepo := s.revisionRepo.WithTx(txRepo)
+
+		deployment, err := s.lockDeployment(ctx, txRepo, cmd.ID)
 		if err != nil {
-			if errors.Is(err, database.ErrNotFound) {
-				return serviceerrors.NewNotFoundError("Deployment not found", req.ID)
-			}
-			s.logger.Error("failed to get deployment", zap.Error(err), zap.String("deployment_id", req.ID))
-			return fmt.Errorf("get deployment: %w", err)
+			return err
 		}
 		if deployment.Enabled {
 			return serviceerrors.NewConflictError("Enabled deployments must be disabled before deletion")
 		}
 
-		if err := s.appendRevision(ctx, txRepo, deployment, revisionmodel.ActionDeleted, nil); err != nil {
+		revision := revisionmodel.FromDeployment(deployment, revisionmodel.ActionDeleted, nil)
+		if err := txRevisionRepo.Create(ctx, revision); err != nil {
+			s.logger.Error("failed to create deployment revision", zap.Error(err), zap.String("deployment_id", deployment.ID.String()))
+			return fmt.Errorf("create deployment revision: %w", err)
+		}
+		if err := s.copyDeploymentRelations(ctx, txRepo, txRevisionRepo, revision.ID, deployment.ID); err != nil {
 			return err
 		}
-		if _, err := txRepo.Delete(ctx, deploymentrepo.WithIDs(deployment.ID)); err != nil {
+
+		if err := txRepo.Delete(ctx, deploymentrepo.WithIDs(deployment.ID)); err != nil {
 			s.logger.Error("failed to delete deployment", zap.Error(err), zap.String("deployment_id", deployment.ID.String()))
 			return fmt.Errorf("delete deployment: %w", err)
 		}
@@ -302,85 +327,75 @@ func (s *Service) Delete(ctx context.Context, req *deploymentmodel.DeleteRequest
 	})
 }
 
-func (s *Service) Rollback(ctx context.Context, req *deploymentmodel.RollbackRequest) (*revisionmodel.DeploymentRevision, error) {
-	if err := req.Validate(); err != nil {
+func (s *Service) Rollback(ctx context.Context, cmd RollbackCommand) (*deploymentmodel.Deployment, error) {
+	if err := cmd.Validate(); err != nil {
 		return nil, serviceerrors.NewValidationError("", err)
 	}
 
-	var revision *revisionmodel.DeploymentRevision
+	var applied *deploymentmodel.Deployment
 	err := s.deploymentRepo.Transaction(ctx, func(txRepo deploymentrepo.Repository) error {
 		txRevisionRepo := s.revisionRepo.WithTx(txRepo)
 		txAppRepo := s.appRepo.WithTx(txRepo)
+		txAppVersionRepo := s.appVersionRepo.WithTx(txRepo)
 
-		current, err := txRepo.Get(ctx, deploymentrepo.WithIDs(uuid.MustParse(req.ID)))
-		if err != nil {
-			if errors.Is(err, database.ErrNotFound) {
-				return serviceerrors.NewNotFoundError("Deployment not found", req.ID)
-			}
-			s.logger.Error("failed to get deployment", zap.Error(err), zap.String("deployment_id", req.ID))
-			return fmt.Errorf("get deployment: %w", err)
-		}
-
-		revision, err = txRevisionRepo.Get(ctx, revisionrepo.WithDeploymentIDs(current.ID), revisionrepo.WithNumbers(req.RevisionNumber))
-		if err != nil {
-			if errors.Is(err, database.ErrNotFound) {
-				return serviceerrors.NewNotFoundError("Revision not found", req.RevisionNumber)
-			}
-			s.logger.Error("failed to get revision", zap.Error(err), zap.String("deployment_id", current.ID.String()), zap.Uint64("revision_number", req.RevisionNumber))
-			return fmt.Errorf("get revision: %w", err)
-		}
-
-		snapshot, err := revision.DecodeSnapshot()
-		if err != nil {
-			return fmt.Errorf("decode snapshot: %w", err)
-		}
-		previous := *current
-		snapshot.Apply(current)
-
-		app, err := txAppRepo.Get(ctx,
-			apprepo.WithIDs(current.AppID),
-			apprepo.WithStatuses(appmodel.StatusActive, appmodel.StatusArchived),
-			apprepo.WithFields("id", "status", "type"))
-		if err != nil {
-			if errors.Is(err, database.ErrNotFound) {
-				return serviceerrors.NewNotFoundError("App not found", current.AppID.String())
-			}
-			s.logger.Error("failed to get app", zap.Error(err), zap.String("app_id", current.AppID.String()))
-			return fmt.Errorf("get app: %w", err)
-		}
-		if app.Status == appmodel.StatusArchived {
-			return serviceerrors.NewConflictError("Cannot rollback deployment for archived app")
-		}
-
-		if err := current.ValidateFor(app.Type); err != nil {
-			return serviceerrors.NewValidationError("Invalid rollback target", err)
-		}
-
-		if err := txRepo.Update(ctx, current); err != nil {
-			s.logger.Error("failed to update deployment", zap.Error(err), zap.String("deployment_id", current.ID.String()))
-			return fmt.Errorf("update deployment: %w", err)
-		}
-
-		revision = &revisionmodel.DeploymentRevision{
-			DeploymentID: current.ID,
-			Action:       revisionmodel.ActionRolledBack,
-			SourceNumber: &req.RevisionNumber,
-		}
-		snapshotJSON, err := current.EncodeSnapshot()
+		deployment, err := s.lockDeployment(ctx, txRepo, cmd.ID)
 		if err != nil {
 			return err
 		}
-		revision.Snapshot = snapshotJSON
-		if err := txRepo.AppendRevision(ctx, revision); err != nil {
-			s.logger.Error("failed to append deployment revision", zap.Error(err), zap.String("deployment_id", current.ID.String()))
-			return fmt.Errorf("append deployment revision: %w", err)
-		}
-		current.Revision = revision.Number
 
-		return s.rebuildOrCompensate(ctx, txRepo, current, &previous)
+		revision, err := s.lockRevision(ctx, txRevisionRepo, cmd.RevisionID)
+		if err != nil {
+			return err
+		}
+		if revision.DeploymentID != deployment.ID {
+			return serviceerrors.NewValidationError("Revision does not belong to the specified deployment.", nil)
+		}
+
+		app, err := s.lockApp(ctx, txAppRepo, deployment.AppID, apprepo.WithFields("id", "status", "type"))
+		if err != nil {
+			return err
+		}
+		if app.Status == appmodel.StatusArchived {
+			return serviceerrors.NewConflictError("Cannot rollback deployment for archived app.")
+		}
+
+		rollback := revision.Apply()
+		if err := rollback.Validate(app.Type); err != nil {
+			return serviceerrors.NewValidationError("Invalid rollback target", err)
+		}
+		if rollback.AppVersionID != nil {
+			if err := s.checkAppVersion(ctx, txAppVersionRepo, app.ID, *rollback.AppVersionID); err != nil {
+				return err
+			}
+		}
+
+		fields := diffDeployment(deployment.Snapshot(), rollback.Snapshot())
+		if err := txRepo.Update(ctx, fields, rollback, deployment.ID); err != nil {
+			s.logger.Error("failed to rollback deployment", zap.Error(err), zap.String("deployment_id", deployment.ID.String()))
+			return fmt.Errorf("failed to rollback deployment: %w", err)
+		}
+
+		if err := s.rollbackRelations(ctx, txRepo, txRevisionRepo, deployment.ID, revision.ID); err != nil {
+			return err
+		}
+
+		newRevision := revisionmodel.FromDeployment(rollback, revisionmodel.ActionRolledBack, &revision.ID)
+		if err := txRevisionRepo.Create(ctx, newRevision); err != nil {
+			s.logger.Error("failed to create deployment revision", zap.Error(err), zap.String("deployment_id", deployment.ID.String()))
+			return fmt.Errorf("create deployment revision: %w", err)
+		}
+		if err := s.copyDeploymentRelations(ctx, txRepo, txRevisionRepo, newRevision.ID, deployment.ID); err != nil {
+			return err
+		}
+
+		applied, err = s.refetchDeployment(ctx, txRepo, deployment.ID)
+		if err != nil {
+			return err
+		}
+		return s.rebuildOrCompensate(ctx, txRepo, txRevisionRepo, applied, deployment)
 	})
 	if err != nil {
 		return nil, err
 	}
-	return revision, nil
+	return applied, nil
 }

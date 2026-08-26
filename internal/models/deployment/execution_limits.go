@@ -20,6 +20,7 @@ package deployment
 import (
 	"time"
 
+	validation "github.com/go-ozzo/ozzo-validation/v4"
 	"github.com/google/uuid"
 )
 
@@ -39,4 +40,16 @@ type ExecutionLimits struct {
 
 func (*ExecutionLimits) TableName() string {
 	return "deployment_execution_limits"
+}
+
+func (l *ExecutionLimits) Validate() error {
+	return validation.ValidateStruct(l,
+		validation.Field(&l.MaxMemoryBytes, validation.Min(65536)),
+		validation.Field(&l.TimeoutMS, validation.Min(0)),
+		validation.Field(&l.Fuel, validation.Min(0)),
+		validation.Field(&l.MaxRequestBodyBytes, validation.Min(0)),
+		validation.Field(&l.MaxResponseBodyBytes, validation.Min(0)),
+		validation.Field(&l.MaxHostCalls, validation.Min(0)),
+		validation.Field(&l.MaxConcurrency, validation.Min(0)),
+	)
 }

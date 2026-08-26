@@ -20,9 +20,11 @@ package app
 import (
 	"context"
 
+	"github.com/google/uuid"
 	"github.com/mikhail5545/wasmforge/internal/database"
 	appmodel "github.com/mikhail5545/wasmforge/internal/models/app"
 	"gorm.io/gorm"
+	"gorm.io/gorm/clause"
 )
 
 //go:generate mockgen -destination=../../mocks/database/app/repository.go -package=app . Repository
@@ -40,6 +42,9 @@ type Repository interface {
 	Archive(ctx context.Context, opt ...FilterOption) (int64, error)
 	Restore(ctx context.Context, opt ...FilterOption) (int64, error)
 	Delete(ctx context.Context, opt ...FilterOption) (int64, error)
+	// LockForUpdate locks an app record for update.
+	// Only WithFields filter option is supported. Other filter options will be ignored.
+	LockForUpdate(ctx context.Context, id uuid.UUID, opt ...FilterOption) (*appmodel.App, error)
 }
 
 type repository struct {
@@ -100,4 +105,26 @@ func (r *repository) Restore(ctx context.Context, opt ...FilterOption) (int64, e
 
 func (r *repository) Delete(ctx context.Context, opt ...FilterOption) (int64, error) {
 	return r.delete(ctx, newFilter(opt...))
+}
+
+// LockForUpdate locks an app record for update.
+// Only WithFields filter option is supported. Other filter options will be ignored.
+func (r *repository) LockForUpdate(ctx context.Context, id uuid.UUID, opt ...FilterOption) (*appmodel.App, error) {
+	f := newFilter(opt...)
+
+	db := r.db.WithContext(ctx).
+		Unscoped().
+		Model(&appmodel.App{}).
+		Clauses(clause.Locking{Strength: "UPDATE"}).
+		Where("id = ?", id)
+
+	if len(f.Fields) > 0 {
+		db = db.Select(f.Fields)
+	}
+
+	var app appmodel.App
+	if err := db.First(&app).Error; err != nil {
+		return nil, database.MapGormError(err)
+	}
+	return &app, nil
 }

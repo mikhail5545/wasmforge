@@ -19,25 +19,22 @@ package deployment
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 
-	"github.com/Masterminds/semver/v3"
 	"github.com/google/uuid"
 	"github.com/mikhail5545/wasmforge/internal/database"
 	apprepo "github.com/mikhail5545/wasmforge/internal/database/app"
 	versionrepo "github.com/mikhail5545/wasmforge/internal/database/app/version"
 	deploymentrepo "github.com/mikhail5545/wasmforge/internal/database/deployment"
-	artifactrepo "github.com/mikhail5545/wasmforge/internal/database/storage/artifact"
+	revisionrepo "github.com/mikhail5545/wasmforge/internal/database/deployment/revision"
 	serviceerrors "github.com/mikhail5545/wasmforge/internal/errors"
 	appmodel "github.com/mikhail5545/wasmforge/internal/models/app"
-	versionmodel "github.com/mikhail5545/wasmforge/internal/models/app/version"
 	deploymentmodel "github.com/mikhail5545/wasmforge/internal/models/deployment"
 	revisionmodel "github.com/mikhail5545/wasmforge/internal/models/deployment/revision"
-	artifactmodel "github.com/mikhail5545/wasmforge/internal/models/storage/artifact"
-	storagecore "github.com/mikhail5545/wasmforge/internal/storage/core"
-	"github.com/mikhail5545/wasmforge/internal/util/patch"
 	"go.uber.org/zap"
+	"gorm.io/datatypes"
 )
 
 func (s *Service) lockDeployment(ctx context.Context, txRepo deploymentrepo.Repository, id uuid.UUID) (*deploymentmodel.Deployment, error) {
@@ -52,6 +49,45 @@ func (s *Service) lockDeployment(ctx context.Context, txRepo deploymentrepo.Repo
 	return deployment, nil
 }
 
+func (s *Service) lockApp(ctx context.Context, txRepo apprepo.Repository, id uuid.UUID, opt ...apprepo.FilterOption) (*appmodel.App, error) {
+	app, err := txRepo.LockForUpdate(ctx, id, opt...)
+	if err != nil {
+		if errors.Is(err, database.ErrNotFound) {
+			return nil, serviceerrors.NewNotFoundError("App not found.")
+		}
+		s.logger.Error("failed to lock app for update", zap.Error(err), zap.String("app_id", id.String()))
+		return nil, fmt.Errorf("lock app for update: %w", err)
+	}
+	return app, nil
+}
+
+func (s *Service) lockRevision(ctx context.Context, txRepo revisionrepo.Repository, id uuid.UUID) (*revisionmodel.DeploymentRevision, error) {
+	revision, err := txRepo.LockForUpdate(ctx, id)
+	if err != nil {
+		if errors.Is(err, database.ErrNotFound) {
+			return nil, serviceerrors.NewNotFoundError("Deployment revision not found.")
+		}
+		s.logger.Error("failed to lock deployment revision for update", zap.Error(err), zap.String("revision_id", id.String()))
+		return nil, fmt.Errorf("lock deployment revision for update: %w", err)
+	}
+	return revision, nil
+}
+
+func (s *Service) checkAppVersion(ctx context.Context, txAppVersionRepo versionrepo.Repository, appID, versionID uuid.UUID) error {
+	version, err := txAppVersionRepo.LockForUpdate(ctx, versionID)
+	if err != nil {
+		if errors.Is(err, database.ErrNotFound) {
+			return serviceerrors.NewNotFoundError("App version not found.")
+		}
+		s.logger.Error("failed to lock app version for update", zap.Error(err), zap.String("app_version_id", versionID.String()))
+		return fmt.Errorf("lock app version for update: %w", err)
+	}
+	if version.AppID != appID {
+		return serviceerrors.NewConflictError("App version does not belong to the specified app.")
+	}
+	return nil
+}
+
 func (s *Service) refetchDeployment(ctx context.Context, txRepo deploymentrepo.Repository, id uuid.UUID) (*deploymentmodel.Deployment, error) {
 	deployment, err := txRepo.Get(ctx, deploymentrepo.WithIDs(id))
 	if err != nil {
@@ -61,303 +97,299 @@ func (s *Service) refetchDeployment(ctx context.Context, txRepo deploymentrepo.R
 	return deployment, nil
 }
 
-func (s *Service) appendRevision(ctx context.Context,
-	txRepo deploymentrepo.Repository,
-	deployment *deploymentmodel.Deployment,
-	action revisionmodel.Action,
-	source *uint64,
-) error {
-	snapshot, err := deployment.EncodeSnapshot()
-	if err != nil {
-		s.logger.Error("failed to encode deployment snapshot", zap.Error(err), zap.String("deployment_id", deployment.ID.String()))
-		return fmt.Errorf("encode deployment snapshot: %w", err)
+func buildDeployment(cmd CreateCommand) (*deploymentmodel.Deployment, error) {
+	deployment := &deploymentmodel.Deployment{
+		AppID:                cmd.AppID,
+		RouteID:              cmd.RouteID,
+		AppVersionID:         cmd.AppVersionID,
+		AppVersionConstraint: cmd.AppVersionConstraint,
+		ExecutionPhase:       cmd.ExecutionPhase,
+		Order:                cmd.Order,
+		FailurePolicy:        cmd.FailurePolicy,
+		Enabled:              false,
 	}
-	revision := revisionmodel.DeploymentRevision{
-		DeploymentID: deployment.ID, Action: action, Snapshot: snapshot, SourceNumber: source,
-	}
-	if err := txRepo.AppendRevision(ctx, &revision); err != nil {
-		s.logger.Error("failed to append deployment revision", zap.Error(err), zap.String("deployment_id", deployment.ID.String()))
-		return fmt.Errorf("append deployment revision: %w", err)
-	}
-	deployment.Revision = revision.Number
-	return nil
+	return deployment, nil
 }
 
-func (s *Service) rebuildOrCompensate(ctx context.Context, txRepo deploymentrepo.Repository, applied, previous *deploymentmodel.Deployment) error {
+func buildExecutionLimits(cmd *CreateCommandExecutionLimits, deploymentID uuid.UUID) *deploymentmodel.ExecutionLimits {
+	if cmd == nil {
+		return nil
+	}
+
+	return &deploymentmodel.ExecutionLimits{
+		DeploymentID:         deploymentID,
+		MaxMemoryBytes:       cmd.MaxMemoryBytes,
+		TimeoutMS:            cmd.TimeoutMS,
+		Fuel:                 cmd.Fuel,
+		MaxRequestBodyBytes:  cmd.MaxRequestBodyBytes,
+		MaxResponseBodyBytes: cmd.MaxResponseBodyBytes,
+		MaxHostCalls:         cmd.MaxHostCalls,
+		MaxConcurrency:       cmd.MaxConcurrency,
+	}
+}
+
+func buildFailureResponse(cmd *CreateCommandFailureResponse, deploymentID uuid.UUID) (*deploymentmodel.FailureResponse, error) {
+	if cmd == nil {
+		return nil, nil
+	}
+
+	headersJson, err := json.Marshal(cmd.Headers)
+	if err != nil {
+		return nil, fmt.Errorf("marshal failure response headers: %w", err)
+	}
+
+	return &deploymentmodel.FailureResponse{
+		DeploymentID: deploymentID,
+		StatusCode:   cmd.StatusCode,
+		Headers:      headersJson,
+		Body:         cmd.Body,
+	}, nil
+}
+
+func (s *Service) createFailureResponse(ctx context.Context, txRepo deploymentrepo.Repository, cmd *CreateCommandFailureResponse, deploymentID uuid.UUID) (*deploymentmodel.FailureResponse, error) {
+	if cmd == nil {
+		return nil, nil
+	}
+
+	failureResponse, err := buildFailureResponse(cmd, deploymentID)
+	if err != nil {
+		s.logger.Error("failed to build failure response", zap.Error(err), zap.String("deployment_id", deploymentID.String()))
+		return nil, fmt.Errorf("build failure response: %w", err)
+	}
+	if err := failureResponse.Validate(); err != nil {
+		return nil, serviceerrors.NewValidationError("Invalid failure response data.", "failure_response")
+	}
+	if err := txRepo.CreateFailureResponse(ctx, failureResponse); err != nil {
+		s.logger.Error("failed to create failure response", zap.Error(err), zap.String("deployment_id", deploymentID.String()))
+		return nil, fmt.Errorf("create failure response: %w", err)
+	}
+	return failureResponse, nil
+}
+
+func (s *Service) createExecutionLimits(ctx context.Context, txRepo deploymentrepo.Repository, cmd *CreateCommandExecutionLimits, deploymentID uuid.UUID) (*deploymentmodel.ExecutionLimits, error) {
+	if cmd == nil {
+		return nil, nil
+	}
+
+	executionLimits := buildExecutionLimits(cmd, deploymentID)
+	if err := executionLimits.Validate(); err != nil {
+		return nil, serviceerrors.NewValidationError("Invalid execution limits data.", "execution_limits")
+	}
+	if err := txRepo.CreateExecutionLimits(ctx, executionLimits); err != nil {
+		s.logger.Error("failed to create execution limits", zap.Error(err), zap.String("deployment_id", deploymentID.String()))
+		return nil, fmt.Errorf("create execution limits: %w", err)
+	}
+	return executionLimits, nil
+}
+
+func (s *Service) rebuildOrCompensate(ctx context.Context, txRepo deploymentrepo.Repository, txRevisionRepo revisionrepo.Repository, applied, previous *deploymentmodel.Deployment) error {
 	if s.rebuilder == nil {
 		return nil
 	}
 	if err := s.rebuilder.RebuildRoute(ctx, applied.RouteID); err != nil {
-		if err := txRepo.Update(ctx, previous); err != nil {
-			return fmt.Errorf("rollback deployment after rebuild failure: %w", err)
+		if err := txRepo.Update(ctx, diffDeployment(applied.Snapshot(), previous.Snapshot()), previous, previous.ID); err != nil {
+			s.logger.Error("failed to rollback deployment after rebuild failure", zap.Error(err), zap.String("deployment_id", previous.ID.String()))
+			return fmt.Errorf("failed to rollback deployment after rebuild failure: %w", err)
 		}
-		if err := s.appendRevision(ctx, txRepo, previous, revisionmodel.ActionRebuildCompensated, nil); err != nil {
-			return fmt.Errorf("append rollback revision after rebuild failure: %w", err)
+		revision := revisionmodel.FromDeployment(previous, revisionmodel.ActionRebuildCompensated, nil)
+		if err := txRevisionRepo.Create(ctx, revision); err != nil {
+			s.logger.Error("failed to append rollback revision after rebuild failure", zap.Error(err), zap.String("deployment_id", previous.ID.String()))
+			return fmt.Errorf("failed to create rollback revision after rebuild failure: %w", err)
 		}
-		return fmt.Errorf("rebuild route: %w", err)
+		if err := s.copyDeploymentRelations(ctx, txRepo, txRevisionRepo, revision.ID, previous.ID); err != nil {
+			return err
+		}
+		return fmt.Errorf("failed to rebuild route: %w", err)
 	}
 	return nil
 }
 
-func (s *Service) refetch(ctx context.Context, txRepo deploymentrepo.Repository, bestEffort *deploymentmodel.Deployment) *deploymentmodel.Deployment {
-	if bestEffort == nil {
+func (s *Service) checkFailureResponse(ctx context.Context, txRepo deploymentrepo.Repository, deployment *deploymentmodel.Deployment) error {
+	if deployment.FailurePolicy != deploymentmodel.FailurePolicyReturnResponse {
 		return nil
 	}
-	deployment, err := txRepo.Get(ctx, deploymentrepo.WithIDs(bestEffort.ID))
+
+	failureResponse, err := txRepo.LockFailureResponseForUpdate(ctx, deployment.ID)
 	if err != nil {
-		s.logger.Error("failed to refetch deployment", zap.Error(err), zap.String("deployment_id", bestEffort.ID.String()))
-		return bestEffort
+		if errors.Is(err, database.ErrNotFound) {
+			return serviceerrors.NewConflictError("Deployment with failure policy 'return_response' must have a failure response defined.")
+		}
+		s.logger.Error("failed to lock failure response for update", zap.Error(err), zap.String("deployment_id", deployment.ID.String()))
+		return fmt.Errorf("lock failure response for update: %w", err)
 	}
-	return deployment
+	if err := failureResponse.Validate(); err != nil {
+		return serviceerrors.NewValidationError("Invalid failure response for deployment.", err)
+	}
+	return nil
 }
 
-func buildUpdates(deployment *deploymentmodel.Deployment, req *deploymentmodel.UpdateRequest) map[string]any {
-	updates := make(map[string]any)
-
-	patch.UpdateIfChanged(updates, "app_version_constraint", &deployment.AppVersionConstraint, req.AppVersionConstraint)
-	patch.UpdateIfChanged(updates, "execution_phase", &deployment.ExecutionPhase, req.ExecutionPhase)
-	patch.UpdateIfChanged(updates, "order", &deployment.Order, req.Order)
-	patch.UpdateIfChanged(updates, "failure_policy", &deployment.FailurePolicy, req.FailurePolicy)
-
-	if req.Limits != nil {
-		updates["limits"] = *req.Limits
+func (s *Service) copyDeploymentRelations(ctx context.Context, txRepo deploymentrepo.Repository, txRevisionRepo revisionrepo.Repository, revisionID, deploymentID uuid.UUID) error {
+	if err := s.copyExecutionLimits(ctx, txRepo, txRevisionRepo, revisionID, deploymentID); err != nil {
+		s.logger.Error("failed to copy execution limits to revision", zap.Error(err),
+			zap.String("deployment_id", deploymentID.String()),
+			zap.String("revision_id", revisionID.String()))
+		return fmt.Errorf("copy execution limits to revision: %w", err)
 	}
-	if req.FailureResponse != nil {
-		updates["failure_response"] = *req.FailureResponse
+	if err := s.copyFailureResponse(ctx, txRepo, txRevisionRepo, revisionID, deploymentID); err != nil {
+		s.logger.Error("failed to copy failure response to revision", zap.Error(err),
+			zap.String("deployment_id", deploymentID.String()),
+			zap.String("revision_id", revisionID.String()))
+		return fmt.Errorf("copy failure response to revision: %w", err)
 	}
-	if req.Config != nil {
-		updates["config"] = req.Config
-	}
-	return updates
+	return nil
 }
 
-type ResolvedDeployment struct {
-	Deployment *deploymentmodel.Deployment
-	App        *appmodel.App
-	Version    *versionmodel.AppVersion
-	Artifact   *artifactmodel.Artifact
-	ObjectRef  storagecore.ObjectRef
+func (s *Service) copyExecutionLimits(ctx context.Context, txRepo deploymentrepo.Repository, txRevisionRepo revisionrepo.Repository, revisionID, deploymentID uuid.UUID) error {
+	executionLimits, err := txRepo.LockExecutionLimitsForUpdate(ctx, deploymentID)
+	if err != nil && !errors.Is(err, database.ErrNotFound) {
+		s.logger.Error("failed to lock execution limits for update", zap.Error(err), zap.String("deployment_id", deploymentID.String()))
+		return fmt.Errorf("lock execution limits for update: %w", err)
+	}
+	if executionLimits == nil {
+		return nil
+	}
+
+	revisionExecutionLimits := revisionmodel.ExecutionLimitsFromDeploymentLimits(executionLimits, revisionID)
+	if err := txRevisionRepo.CreateExecutionLimits(ctx, revisionExecutionLimits); err != nil {
+		s.logger.Error("failed to create execution limits for revision", zap.Error(err), zap.String("revision_id", revisionID.String()))
+		return fmt.Errorf("create execution limits for revision: %w", err)
+	}
+	return nil
 }
 
-func (s *Service) listResolvedByRoute(ctx context.Context, routeID uuid.UUID) ([]ResolvedDeployment, error) {
-	deployments, err := s.deploymentRepo.UnpaginatedList(ctx,
-		deploymentrepo.WithRouteIDs(routeID),
-		deploymentrepo.WithEnabled(true),
-		deploymentrepo.WithOrderBy("execution_phase ASC, `order` ASC"))
-	if err != nil {
-		s.logger.Error("failed to list deployments by route", zap.Error(err), zap.String("route_id", routeID.String()))
-		return nil, fmt.Errorf("list deployments by route: %w", err)
+func (s *Service) copyFailureResponse(ctx context.Context, txRepo deploymentrepo.Repository, txRevisionRepo revisionrepo.Repository, revisionID, deploymentID uuid.UUID) error {
+	failureResponse, err := txRepo.LockFailureResponseForUpdate(ctx, deploymentID)
+	if err != nil && !errors.Is(err, database.ErrNotFound) {
+		s.logger.Error("failed to lock failure response for update", zap.Error(err), zap.String("deployment_id", deploymentID.String()))
+		return fmt.Errorf("lock failure response for update: %w", err)
 	}
-	if len(deployments) == 0 {
-		return []ResolvedDeployment{}, nil
+	if failureResponse == nil {
+		return nil
 	}
 
-	resolved := make([]ResolvedDeployment, 0, len(deployments))
-	for i, d := range deployments {
-		resolved[i].Deployment = d
+	revisionFailureResponse := revisionmodel.FailureResponseFromDeploymentFailureResponse(failureResponse, revisionID)
+	if err := txRevisionRepo.CreateFailureResponse(ctx, revisionFailureResponse); err != nil {
+		s.logger.Error("failed to create failure response for revision", zap.Error(err), zap.String("revision_id", revisionID.String()))
+		return fmt.Errorf("create failure response for revision: %w", err)
 	}
 
-	appIDs := make(uuid.UUIDs, len(deployments))
-	for i, d := range deployments {
-		appIDs[i] = d.AppID
-	}
-	mappedApps, err := s.getMappedApps(ctx, appIDs)
-	if err != nil {
-		return nil, err
-	}
-	if len(mappedApps) == 0 {
-		return []ResolvedDeployment{}, nil
-	}
-
-	versionIDs := make(uuid.UUIDs, 0, len(deployments))
-	for _, d := range deployments {
-		if d.AppVersionID != nil {
-			versionIDs = append(versionIDs, *d.AppVersionID)
-		}
-	}
-
-	mappedVersions, err := s.getMappedVersions(ctx, versionIDs)
-	if err != nil {
-		return nil, err
-	}
-	if len(mappedVersions) == 0 {
-		return []ResolvedDeployment{}, nil
-	}
-
-	unresolvedAppIDs := make(uuid.UUIDs, 0, len(deployments))
-	for i := range resolved {
-		r := &resolved[i]
-
-		app, ok := mappedApps[r.Deployment.AppID]
-		if !ok {
-			return nil, serviceerrors.NewNotFoundError(fmt.Sprintf(
-				"app %s not found for deployment %s",
-				r.Deployment.AppID, r.Deployment.ID,
-			))
-		}
-		r.App = app
-
-		if r.Deployment.AppVersionID != nil {
-			version, ok := mappedVersions[*r.Deployment.AppVersionID]
-			if !ok {
-				return nil, serviceerrors.NewNotFoundError(fmt.Sprintf(
-					"app version %s not found for deployment %s",
-					*r.Deployment.AppVersionID, r.Deployment.ID,
-				))
-			}
-			r.Version = version
-		} else {
-			unresolvedAppIDs = append(unresolvedAppIDs, r.Deployment.AppID)
-		}
-	}
-
-	unresolvedVersions, err := s.appVersionRepo.UnpaginatedList(ctx, versionrepo.WithAppIDs(unresolvedAppIDs...))
-	if err != nil {
-		s.logger.Error("failed to list all app versions by app IDs", zap.Error(err))
-		return nil, fmt.Errorf("list all app versions by app IDs: %w", err)
-	}
-	mappedUnresolvedVersions := make(map[uuid.UUID][]*versionmodel.AppVersion, len(unresolvedVersions))
-	for _, v := range unresolvedVersions {
-		mappedUnresolvedVersions[v.AppID] = append(mappedUnresolvedVersions[v.AppID], v)
-	}
-
-	for i := range resolved {
-		r := &resolved[i]
-
-		if r.Version != nil {
-			continue
-		}
-
-		version, err := s.resolveVersion(r.Deployment, mappedUnresolvedVersions[r.App.ID])
-		if err != nil {
-			s.logger.Error("failed to resolve version for deployment", zap.Error(err), zap.String("deployment_id", r.Deployment.ID.String()))
-			return nil, fmt.Errorf("resolve version for deployment %s: %w", r.Deployment.ID, err)
-		}
-		r.Version = version
-	}
-
-	artifactIDs := make(uuid.UUIDs, 0, len(resolved))
-	for _, r := range resolved {
-		if r.Version != nil {
-			artifactIDs = append(artifactIDs, r.Version.ArtifactID)
-		}
-	}
-
-	mappedArtifacts, err := s.getMappedArtifacts(ctx, artifactIDs)
-	if err != nil {
-		return nil, err
-	}
-	if len(mappedArtifacts) == 0 {
-		return []ResolvedDeployment{}, nil
-	}
-
-	for i := range resolved {
-		r := &resolved[i]
-
-		if r.Version == nil {
-			continue
-		}
-
-		artifact, ok := mappedArtifacts[r.Version.ArtifactID]
-		if !ok {
-			s.logger.Error("artifact not found for version",
-				zap.String("version_id", r.Version.ID.String()),
-				zap.String("artifact_id", r.Version.ArtifactID.String()))
-			return nil, serviceerrors.NewNotFoundError(fmt.Sprintf(
-				"artifact %s not found for version %s",
-				r.Version.ArtifactID, r.Version.ID,
-			))
-		}
-		if artifact.AppID != nil && *artifact.AppID != r.Deployment.AppID {
-			return nil, fmt.Errorf("artifact %s belongs to a different app than deployment %s", artifact.ID, r.Deployment.ID)
-		}
-		objRef := storagecore.ObjectRef{
-			Bucket: storagecore.BucketType(artifact.ObjectRefBucket),
-			Key:    artifact.ObjectRefKey,
-		}
-		if objRef.Bucket == "" || objRef.Key == "" {
-			return nil, fmt.Errorf("artifact %s object reference is incomplete", artifact.ID)
-		}
-
-		if r.Version != nil {
-			r.Artifact = artifact
-			r.ObjectRef = objRef
-		}
-	}
-
-	return resolved, nil
+	return nil
 }
 
-func (s *Service) resolveVersion(
-	deployment *deploymentmodel.Deployment,
-	versions []*versionmodel.AppVersion,
-) (*versionmodel.AppVersion, error) {
-	constraint, err := semver.NewConstraint(deployment.AppVersionConstraint)
-	if err != nil {
-		s.logger.Error("failed to parse version constraint",
-			zap.Error(err),
-			zap.String("deployment_id", deployment.ID.String()),
-			zap.String("constraint", deployment.AppVersionConstraint))
-		return nil, serviceerrors.NewValidationError("invalid version constraint", "app_version_constraint")
+func (s *Service) rollbackRelations(ctx context.Context, txRepo deploymentrepo.Repository, txRevisionRepo revisionrepo.Repository, deploymentID, revisionID uuid.UUID) error {
+	if err := s.rollbackExecutionLimits(ctx, txRepo, txRevisionRepo, deploymentID, revisionID); err != nil {
+		return err
+	}
+	if err := s.rollbackFailureResponse(ctx, txRepo, txRevisionRepo, deploymentID, revisionID); err != nil {
+		return err
+	}
+	return nil
+}
+
+func (s *Service) rollbackExecutionLimits(ctx context.Context, txRepo deploymentrepo.Repository, txRevisionRepo revisionrepo.Repository, deploymentID, revisionID uuid.UUID) error {
+	revisionExecutionLimits, err := txRevisionRepo.LockExecutionLimitsForUpdate(ctx, revisionID)
+	if err != nil && !errors.Is(err, database.ErrNotFound) {
+		s.logger.Error("failed to lock execution limits for update", zap.Error(err), zap.String("revision_id", revisionID.String()))
+		return fmt.Errorf("lock execution limits for update: %w", err)
 	}
 
-	var best *versionmodel.AppVersion
-	var bestVersion *semver.Version
+	if err := txRepo.DeleteExecutionLimits(ctx, deploymentID); err != nil {
+		s.logger.Error("failed to delete execution limits for deployment", zap.Error(err), zap.String("deployment_id", deploymentID.String()))
+		return fmt.Errorf("failed to delete execution limits for deployment: %w", err)
+	}
 
-	for _, version := range versions {
-		parsed, err := semver.NewVersion(version.Version)
-		if err != nil || !constraint.Check(parsed) {
-			continue
+	if revisionExecutionLimits == nil {
+		return nil
+	}
+
+	rolledBack := revisionExecutionLimits.Apply()
+	if err := txRepo.CreateExecutionLimits(ctx, rolledBack); err != nil {
+		s.logger.Error("failed to create execution limits for deployment", zap.Error(err), zap.String("deployment_id", deploymentID.String()))
+		return fmt.Errorf("failed to create execution limits for deployment: %w", err)
+	}
+	return nil
+}
+
+func (s *Service) rollbackFailureResponse(ctx context.Context, txRepo deploymentrepo.Repository, txRevisionRepo revisionrepo.Repository, deploymentID, revisionID uuid.UUID) error {
+	revisionFailureResponse, err := txRevisionRepo.LockFailureResponseForUpdate(ctx, revisionID)
+	if err != nil && !errors.Is(err, database.ErrNotFound) {
+		s.logger.Error("failed to lock failure response for update", zap.Error(err), zap.String("revision_id", revisionID.String()))
+		return fmt.Errorf("lock failure response for update: %w", err)
+	}
+
+	if err := txRepo.DeleteFailureResponse(ctx, deploymentID); err != nil {
+		s.logger.Error("failed to delete failure response for deployment", zap.Error(err), zap.String("deployment_id", deploymentID.String()))
+		return fmt.Errorf("failed to delete failure response for deployment: %w", err)
+	}
+
+	if revisionFailureResponse == nil {
+		return nil
+	}
+
+	rolledBack := revisionFailureResponse.Apply()
+	if err := txRepo.CreateFailureResponse(ctx, rolledBack); err != nil {
+		s.logger.Error("failed to create failure response for deployment", zap.Error(err), zap.String("deployment_id", deploymentID.String()))
+		return fmt.Errorf("failed to create failure response for deployment: %w", err)
+	}
+	return nil
+}
+
+func applyPatch(deployment *deploymentmodel.Deployment, cmd UpdateCommand) (*deploymentmodel.Deployment, []string, error) {
+	before := deployment.Snapshot()
+	candidate := *deployment
+
+	if cmd.AppVersionConstraint.Set {
+		if cmd.AppVersionConstraint.Value == nil {
+			return nil, nil, errors.New("app version constraint cannot be nil")
 		}
-
-		if bestVersion == nil || parsed.GreaterThan(bestVersion) {
-			best = version
-			bestVersion = parsed
+		candidate.AppVersionConstraint = *cmd.AppVersionConstraint.Value
+	}
+	if cmd.ExecutionPhase.Set {
+		if cmd.ExecutionPhase.Value == nil {
+			return nil, nil, errors.New("execution phase cannot be nil")
 		}
+		candidate.ExecutionPhase = *cmd.ExecutionPhase.Value
 	}
-
-	if best == nil {
-		return nil, serviceerrors.NewNotFoundError(fmt.Sprintf("no app version matches constraint %q", deployment.AppVersionConstraint))
+	if cmd.Order.Set {
+		if cmd.Order.Value == nil {
+			return nil, nil, errors.New("order cannot be nil")
+		}
+		candidate.Order = *cmd.Order.Value
 	}
-
-	return best, nil
+	if cmd.FailurePolicy.Set {
+		if cmd.FailurePolicy.Value == nil {
+			return nil, nil, errors.New("failure policy cannot be nil")
+		}
+		candidate.FailurePolicy = *cmd.FailurePolicy.Value
+	}
+	if cmd.Config.Set {
+		if cmd.Config.Value == nil {
+			candidate.Config = nil
+		}
+		candidate.Config = datatypes.JSON(*cmd.Config.Value)
+	}
+	return &candidate, diffDeployment(before, candidate.Snapshot()), nil
 }
 
-func (s *Service) getMappedApps(ctx context.Context, appIDs []uuid.UUID) (map[uuid.UUID]*appmodel.App, error) {
-	apps, err := s.appRepo.UnpaginatedList(ctx, apprepo.WithIDs(appIDs...), apprepo.WithStatuses(appmodel.StatusActive))
-	if err != nil {
-		s.logger.Error("failed to list apps by IDs", zap.Error(err))
-		return nil, fmt.Errorf("list apps by IDs: %w", err)
+func diffDeployment(before, after deploymentmodel.Snapshot) []string {
+	fields := make([]string, 0)
+	if before.AppVersionConstraint != after.AppVersionConstraint {
+		fields = append(fields, "app_version_constraint")
 	}
-	mappedApps := make(map[uuid.UUID]*appmodel.App, len(apps))
-	for _, a := range apps {
-		mappedApps[a.ID] = a
+	if before.ExecutionPhase != after.ExecutionPhase {
+		fields = append(fields, "execution_phase")
 	}
-	return mappedApps, nil
-}
-
-func (s *Service) getMappedVersions(ctx context.Context, versionIDs []uuid.UUID) (map[uuid.UUID]*versionmodel.AppVersion, error) {
-	versions, err := s.appVersionRepo.UnpaginatedList(ctx, versionrepo.WithIDs(versionIDs...))
-	if err != nil {
-		s.logger.Error("failed to list app versions by IDs", zap.Error(err))
-		return nil, fmt.Errorf("list app versions by IDs: %w", err)
+	if before.Order != after.Order {
+		fields = append(fields, "order")
 	}
-	mappedVersions := make(map[uuid.UUID]*versionmodel.AppVersion, len(versions))
-	for _, v := range versions {
-		mappedVersions[v.ID] = v
+	if before.FailurePolicy != after.FailurePolicy {
+		fields = append(fields, "failure_policy")
 	}
-	return mappedVersions, nil
-}
-
-func (s *Service) getMappedArtifacts(ctx context.Context, artifactIDs []uuid.UUID) (map[uuid.UUID]*artifactmodel.Artifact, error) {
-	artifacts, err := s.artifactRepo.UnpaginatedList(ctx, artifactrepo.WithIDs(artifactIDs...))
-	if err != nil {
-		s.logger.Error("failed to list artifacts by IDs", zap.Error(err))
-		return nil, fmt.Errorf("list artifacts by IDs: %w", err)
+	if before.Enabled != after.Enabled {
+		fields = append(fields, "enabled")
 	}
-	mappedArtifacts := make(map[uuid.UUID]*artifactmodel.Artifact, len(artifacts))
-	for _, a := range artifacts {
-		mappedArtifacts[a.ID] = a
+	if before.Config == nil && after.Config != nil || before.Config != nil && after.Config == nil {
+		fields = append(fields, "config")
 	}
-	return mappedArtifacts, nil
+	return fields
 }

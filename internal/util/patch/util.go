@@ -16,6 +16,8 @@
 
 package patch
 
+import "encoding/json"
+
 // UpdateIfChanged checks if new and cur are different. If they are, it adds the new value to the updates map under the dbField key.
 func UpdateIfChanged[T comparable](updates map[string]any, dbField string, new, cur *T) {
 	if new == nil {
@@ -28,4 +30,27 @@ func UpdateIfChanged[T comparable](updates map[string]any, dbField string, new, 
 	if *cur != *new {
 		updates[dbField] = *new
 	}
+}
+
+// Optional is a generic type that represents an optional value of type T.
+// It contains a pointer to the value and a boolean indicating whether the value has been set.
+type Optional[T any] struct {
+	Value *T
+	Set   bool
+}
+
+func (o *Optional[T]) UnmarshalJSON(data []byte) error {
+	o.Set = true
+
+	if string(data) == "null" {
+		o.Value = nil
+		return nil
+	}
+
+	var value T
+	if err := json.Unmarshal(data, &value); err != nil {
+		return err
+	}
+	o.Value = &value
+	return nil
 }

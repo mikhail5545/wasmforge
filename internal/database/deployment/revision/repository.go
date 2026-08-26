@@ -39,6 +39,10 @@ type Repository interface {
 	LockExecutionLimitsForUpdate(ctx context.Context, revisionID uuid.UUID) (*revisionmodel.ExecutionLimits, error)
 	UpdateFailureResponse(ctx context.Context, fields []string, model *revisionmodel.FailureResponse, revisionID uuid.UUID) error
 	UpdateExecutionLimits(ctx context.Context, fields []string, model *revisionmodel.ExecutionLimits, revisionID uuid.UUID) error
+	Create(ctx context.Context, revision *revisionmodel.DeploymentRevision) error
+	CreateExecutionLimits(ctx context.Context, executionLimits *revisionmodel.ExecutionLimits) error
+	CreateFailureResponse(ctx context.Context, failureResponse *revisionmodel.FailureResponse) error
+	LockForUpdate(ctx context.Context, revisionID uuid.UUID) (*revisionmodel.DeploymentRevision, error)
 }
 
 type repository struct {
@@ -137,4 +141,39 @@ func (r *repository) UpdateExecutionLimits(ctx context.Context, fields []string,
 		return database.MapGormError(err)
 	}
 	return nil
+}
+
+func (r *repository) Create(ctx context.Context, revision *revisionmodel.DeploymentRevision) error {
+	if err := r.db.WithContext(ctx).Create(revision).Error; err != nil {
+		return database.MapGormError(err)
+	}
+	return nil
+}
+
+func (r *repository) CreateExecutionLimits(ctx context.Context, executionLimits *revisionmodel.ExecutionLimits) error {
+	if err := r.db.WithContext(ctx).Create(executionLimits).Error; err != nil {
+		return database.MapGormError(err)
+	}
+	return nil
+}
+
+func (r *repository) CreateFailureResponse(ctx context.Context, failureResponse *revisionmodel.FailureResponse) error {
+	if err := r.db.WithContext(ctx).Create(failureResponse).Error; err != nil {
+		return database.MapGormError(err)
+	}
+	return nil
+}
+
+func (r *repository) LockForUpdate(ctx context.Context, revisionID uuid.UUID) (*revisionmodel.DeploymentRevision, error) {
+	var revision revisionmodel.DeploymentRevision
+
+	db := r.db.WithContext(ctx).
+		Model(&revisionmodel.DeploymentRevision{}).
+		Clauses(clause.Locking{Strength: "UPDATE"}).
+		Where("id = ?", revisionID)
+
+	if err := db.First(&revision).Error; err != nil {
+		return nil, database.MapGormError(err)
+	}
+	return &revision, nil
 }

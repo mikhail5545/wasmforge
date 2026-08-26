@@ -20,9 +20,11 @@ package version
 import (
 	"context"
 
+	"github.com/google/uuid"
 	"github.com/mikhail5545/wasmforge/internal/database"
 	versionmodel "github.com/mikhail5545/wasmforge/internal/models/app/version"
 	"gorm.io/gorm"
+	"gorm.io/gorm/clause"
 )
 
 type Repository interface {
@@ -32,6 +34,7 @@ type Repository interface {
 	Get(ctx context.Context, opt ...FilterOption) (*versionmodel.AppVersion, error)
 	List(ctx context.Context, opt ...FilterOption) ([]*versionmodel.AppVersion, string, error)
 	UnpaginatedList(ctx context.Context, opt ...FilterOption) ([]*versionmodel.AppVersion, error)
+	LockForUpdate(ctx context.Context, id uuid.UUID) (*versionmodel.AppVersion, error)
 }
 
 type repository struct {
@@ -66,4 +69,18 @@ func (r *repository) List(ctx context.Context, opt ...FilterOption) ([]*versionm
 
 func (r *repository) UnpaginatedList(ctx context.Context, opt ...FilterOption) ([]*versionmodel.AppVersion, error) {
 	return r.unpaginatedList(ctx, newFilter(opt...))
+}
+
+func (r *repository) LockForUpdate(ctx context.Context, id uuid.UUID) (*versionmodel.AppVersion, error) {
+	var version versionmodel.AppVersion
+
+	db := r.db.WithContext(ctx).
+		Model(&versionmodel.AppVersion{}).
+		Clauses(clause.Locking{Strength: "UPDATE"}).
+		Where("id = ?", id)
+
+	if err := db.First(&version).Error; err != nil {
+		return nil, database.MapGormError(err)
+	}
+	return &version, nil
 }

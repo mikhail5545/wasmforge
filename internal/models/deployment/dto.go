@@ -17,7 +17,11 @@
 
 package deployment
 
-import appmodel "github.com/mikhail5545/wasmforge/internal/models/app"
+import (
+	"encoding/json"
+
+	"github.com/mikhail5545/wasmforge/internal/util/patch"
+)
 
 type OrderField string
 
@@ -39,6 +43,50 @@ type GetRequest struct {
 	ID string `json:"id"`
 }
 
+type (
+	CreateRequest struct {
+		AppID                string         `json:"appId"`
+		RouteID              string         `json:"routeId"`
+		AppVersionID         *string        `json:"appVersionId,omitempty"`
+		AppVersionConstraint string         `json:"appVersionConstraint"`
+		ExecutionPhase       ExecutionPhase `json:"executionPhase"`
+		Order                int            `json:"order"`
+		FailurePolicy        FailurePolicy  `json:"failurePolicy"`
+
+		ExecutionLimits *CreateRequestExecutionLimits `json:"executionLimits,omitempty"`
+		FailureResponse *CreateRequestFailureResponse `json:"failureResponse,omitempty"`
+
+		Config *json.RawMessage `json:"config,omitempty"`
+	}
+
+	CreateRequestFailureResponse struct {
+		StatusCode *int                    `json:"statusCode,omitempty"`
+		Headers    *FailureResponseHeaders `json:"headers,omitempty"`
+		Body       *string                 `json:"body,omitempty"`
+	}
+
+	CreateRequestExecutionLimits struct {
+		MaxMemoryBytes       *uint64 `json:"maxMemoryBytes,omitempty"`
+		TimeoutMS            *uint64 `json:"timeoutMs,omitempty"`
+		Fuel                 *uint64 `json:"fuel,omitempty"`
+		MaxRequestBodyBytes  *uint64 `json:"maxRequestBodyBytes,omitempty"`
+		MaxResponseBodyBytes *uint64 `json:"maxResponseBodyBytes,omitempty"`
+		MaxHostCalls         *uint64 `json:"maxHostCalls,omitempty"`
+		MaxConcurrency       *uint32 `json:"maxConcurrency,omitempty"`
+	}
+
+	UpdateRequest struct {
+		ID string `json:"-" param:"id"`
+
+		AppVersionConstraint patch.Optional[string]         `json:"appVersionConstraint,omitempty"`
+		ExecutionPhase       patch.Optional[ExecutionPhase] `json:"executionPhase,omitempty"`
+		Order                patch.Optional[int]            `json:"order,omitempty"`
+		FailurePolicy        patch.Optional[FailurePolicy]  `json:"failurePolicy,omitempty"`
+
+		Config patch.Optional[json.RawMessage] `json:"config,omitempty"`
+	}
+)
+
 type ListRequest struct {
 	IDs           []string `query:"ids"`
 	AppIDs        []string `query:"app_ids"`
@@ -57,35 +105,19 @@ type ListRequest struct {
 	PageToken string `query:"page_token"`
 }
 
-type CreateRequest struct {
-	AppID                string         `json:"app_id"`
-	AppType              appmodel.Type  `json:"app_type"`
-	RouteID              string         `json:"route_id"`
-	AppVersionID         *string        `json:"app_version_id,omitempty"`
-	AppVersionConstraint string         `json:"app_version_constraint"`
-	ExecutionPhase       ExecutionPhase `json:"execution_phase"`
-	Order                int            `json:"order"`
-
-	FailurePolicy   FailurePolicy    `json:"failure_policy"`
-	FailureResponse *FailureResponse `json:"failure_response,omitempty"`
-
-	Limits *ExecutionLimits `json:"limits,omitempty"`
-	Config []byte           `json:"config,omitempty"`
-}
-
-type UpdateRequest struct {
-	ID                   string          `json:"id"`
-	AppType              appmodel.Type   `json:"app_type"`
-	AppVersionConstraint *string         `json:"app_version_constraint,omitempty"`
-	ExecutionPhase       *ExecutionPhase `json:"execution_phase,omitempty"`
-	Order                *int            `json:"order,omitempty"`
-
-	FailurePolicy   *FailurePolicy   `json:"failure_policy,omitempty"`
-	FailureResponse *FailureResponse `json:"failure_response,omitempty"`
-
-	Limits *ExecutionLimits `json:"limits,omitempty"`
-	Config []byte           `json:"config,omitempty"`
-}
+//type UpdateRequest struct {
+//	ID                   string          `json:"id"`
+//	AppType              appmodel.Type   `json:"app_type"`
+//	AppVersionConstraint *string         `json:"app_version_constraint,omitempty"`
+//	ExecutionPhase       *ExecutionPhase `json:"execution_phase,omitempty"`
+//	Order                *int            `json:"order,omitempty"`
+//
+//	FailurePolicy   *FailurePolicy   `json:"failure_policy,omitempty"`
+//	FailureResponse *FailureResponse `json:"failure_response,omitempty"`
+//
+//	Limits *ExecutionLimits `json:"limits,omitempty"`
+//	Config []byte           `json:"config,omitempty"`
+//}
 
 type EnableRequest struct {
 	ID string `param:"id"`

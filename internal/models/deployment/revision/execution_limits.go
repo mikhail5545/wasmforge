@@ -21,6 +21,7 @@ import (
 	"time"
 
 	"github.com/google/uuid"
+	"github.com/mikhail5545/wasmforge/internal/models/deployment"
 )
 
 type ExecutionLimits struct {
@@ -38,4 +39,36 @@ type ExecutionLimits struct {
 
 func (*ExecutionLimits) TableName() string {
 	return "deployment_revisions_execution_limits"
+}
+
+func ExecutionLimitsFromDeploymentLimits(l *deployment.ExecutionLimits, revisionID uuid.UUID) *ExecutionLimits {
+	if l == nil {
+		return nil
+	}
+
+	return &ExecutionLimits{
+		DeploymentRevisionID: revisionID,
+		MaxMemoryBytes:       l.MaxMemoryBytes,
+		TimeoutMS:            l.TimeoutMS,
+		Fuel:                 l.Fuel,
+		MaxRequestBodyBytes:  l.MaxRequestBodyBytes,
+		MaxResponseBodyBytes: l.MaxResponseBodyBytes,
+		MaxHostCalls:         l.MaxHostCalls,
+		MaxConcurrency:       l.MaxConcurrency,
+	}
+}
+
+func (l *ExecutionLimits) Apply() *deployment.ExecutionLimits {
+	if l == nil {
+		return nil
+	}
+	return &deployment.ExecutionLimits{
+		MaxMemoryBytes:       l.MaxMemoryBytes,
+		TimeoutMS:            l.TimeoutMS,
+		Fuel:                 l.Fuel,
+		MaxRequestBodyBytes:  l.MaxRequestBodyBytes,
+		MaxResponseBodyBytes: l.MaxResponseBodyBytes,
+		MaxHostCalls:         l.MaxHostCalls,
+		MaxConcurrency:       l.MaxConcurrency,
+	}
 }

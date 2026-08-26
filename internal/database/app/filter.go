@@ -19,8 +19,9 @@ package app
 
 import (
 	"github.com/google/uuid"
-	"github.com/mikhail5545/wasmforge/internal/database/util"
 	appmodel "github.com/mikhail5545/wasmforge/internal/models/app"
+	stringsutil "github.com/mikhail5545/wasmforge/internal/util/strings"
+	uuidutil "github.com/mikhail5545/wasmforge/internal/util/uuid"
 )
 
 type filter struct {
@@ -45,19 +46,19 @@ type FilterOption func(*filter)
 
 func WithIDs(ids ...uuid.UUID) FilterOption {
 	return func(f *filter) {
-		f.IDs = util.CleanUUIDs(ids)
+		f.IDs = uuidutil.Clean(ids)
 	}
 }
 
 func WithSlugs(slugs ...string) FilterOption {
 	return func(f *filter) {
-		f.Slugs = util.CleanStrings(slugs)
+		f.Slugs = stringsutil.Clean(slugs)
 	}
 }
 
 func WithProjectIDs(projectIDs ...uuid.UUID) FilterOption {
 	return func(f *filter) {
-		f.ProjectIDs = util.CleanUUIDs(projectIDs)
+		f.ProjectIDs = uuidutil.Clean(projectIDs)
 	}
 }
 
@@ -81,7 +82,7 @@ func WithForceBatch() FilterOption {
 
 func WithFields(fields ...string) FilterOption {
 	return func(f *filter) {
-		f.Fields = util.CleanStrings(fields)
+		f.Fields = stringsutil.Clean(fields)
 	}
 }
 
@@ -105,6 +106,10 @@ func newFilter(opts ...FilterOption) *filter {
 		opt(f)
 	}
 	return f
+}
+
+func (f *filter) hasSingleSlug() bool {
+	return len(f.Slugs) == 1
 }
 
 func (f *filter) hasSingleID() bool {

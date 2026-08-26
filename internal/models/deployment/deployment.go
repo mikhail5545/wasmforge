@@ -20,7 +20,10 @@ package deployment
 import (
 	"time"
 
+	validation "github.com/go-ozzo/ozzo-validation/v4"
 	"github.com/google/uuid"
+	"github.com/mikhail5545/wasmforge/internal/models/app"
+	validationutil "github.com/mikhail5545/wasmforge/internal/util/validation"
 	"gorm.io/datatypes"
 	"gorm.io/gorm"
 )
@@ -80,9 +83,8 @@ type Deployment struct {
 	ExecutionLimits *ExecutionLimits `gorm:"foreignKey:DeploymentID,references:ID;constraint:OnDelete:CASCADE" json:"executionLimits"`
 	FailureResponse *FailureResponse `gorm:"foreignKey:DeploymentID,references:ID;constraint:OnDelete:CASCADE" json:"failureResponse"`
 
-	Config   datatypes.JSON `gorm:"type:jsonb;default:'{}'" json:"config,omitempty"`
-	Enabled  bool           `gorm:"not null;default:false" json:"enabled"`
-	Revision uint64         `gorm:"not null;default:0" json:"revision"`
+	Config  datatypes.JSON `gorm:"type:jsonb;default:'{}'" json:"config,omitempty"`
+	Enabled bool           `gorm:"not null;default:false" json:"enabled"`
 }
 
 func (*Deployment) TableName() string {
@@ -97,4 +99,20 @@ func (d *Deployment) BeforeCreate(_ *gorm.DB) (err error) {
 		}
 	}
 	return nil
+}
+
+func (d *Deployment) Validate(appType app.Type) error {
+	return validation.ValidateStruct(d,
+		validation.Field(&d.AppID, validation.Required, validation.By(validationutil.ValidateUUIDv7)),
+		validation.Field(&d.RouteID, validation.Required, validation.By(validationutil.ValidateUUIDv7)),
+		validation.Field(&d.AppVersionConstraint, validation.Required, validation.By(validationutil.ValidateSemverConstraint)),
+		validation.Field(&d.AppVersionID, validation.By(validationutil.ValidateUUIDv7)),
+		validation.Field(&d.Order, validation.Required, validation.Min(0), validation.When(
+			appType == app.TypeApp, validation.In(0).Error("app deployment order must be zero"),
+		)),
+		validation.Field(&d.ExecutionPhase, validation.Required, validation.In(AllExecutionPhases), validation.When(
+			appType == app.TypeApp, validation.In(ExecutionPhaseTerminal).Error("app deployment execution phase must be terminal"),
+		)),
+		validation.Field(&d.FailurePolicy, validation.Required, validation.In(AllFailurePolicies)),
+	)
 }

@@ -22,6 +22,7 @@ import (
 	"time"
 
 	"github.com/google/uuid"
+	"github.com/mikhail5545/wasmforge/internal/models/deployment"
 	"gorm.io/datatypes"
 )
 
@@ -40,4 +41,27 @@ func (*FailureResponse) TableName() string {
 
 type FailureResponseHeaders struct {
 	Headers http.Header `json:"headers"`
+}
+
+func FailureResponseFromDeploymentFailureResponse(fr *deployment.FailureResponse, revisionID uuid.UUID) *FailureResponse {
+	if fr == nil {
+		return nil
+	}
+	return &FailureResponse{
+		DeploymentRevisionID: revisionID,
+		StatusCode:           fr.StatusCode,
+		Headers:              fr.Headers,
+		Body:                 fr.Body,
+	}
+}
+
+func (r *FailureResponse) Apply() *deployment.FailureResponse {
+	if r == nil {
+		return nil
+	}
+	return &deployment.FailureResponse{
+		StatusCode: r.StatusCode,
+		Headers:    r.Headers,
+		Body:       r.Body,
+	}
 }

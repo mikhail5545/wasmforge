@@ -67,6 +67,17 @@ func (s *Service) BuildPlan(ctx context.Context, params BuildParams) (*pipeline.
 	})
 }
 
-func (s *Service) CompileRoutePlan(ctx context.Context, routeID uuid.UUID, upstream http.Handler, authenticator pipeline.Authenticator, bodyLimit int64) (*pipeline.Pipeline, error) {
-	return s.BuildPlan(ctx, BuildParams{RouteID: routeID, Upstream: upstream, Authenticator: authenticator, BodyLimit: bodyLimit})
+func (s *Service) CompileRoutePlan(
+	ctx context.Context,
+	routeID uuid.UUID,
+	upstream http.Handler,
+	authenticator pipeline.Authenticator,
+	bodyLimit int64,
+) (*pipeline.Pipeline, error) {
+	return s.BuildPlan(ctx, BuildParams{
+		RouteID:       routeID,
+		Upstream:      upstream,
+		Authenticator: authenticator,
+		BodyLimit:     bodyLimit,
+	})
 }

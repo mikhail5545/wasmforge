@@ -177,7 +177,7 @@ func IsValidSemver(value any) error {
 	return nil
 }
 
-func IsValidSemverConstraint(value any) error {
+func ValidateSemverConstraint(value any) error {
 	if value == nil {
 		return nil
 	}
@@ -190,6 +190,23 @@ func IsValidSemverConstraint(value any) error {
 	}
 	if _, err := semver.NewConstraint(constraint); err != nil {
 		return fmt.Errorf("must be a valid semantic version constraint")
+	}
+	return nil
+}
+
+func ValidateUUIDv7(value any) error {
+	if value == nil {
+		return nil
+	}
+	var id *uuid.UUID
+	if err := ExtractValue(&id, value); err != nil {
+		return err
+	}
+	if id == nil || *id == uuid.Nil {
+		return nil
+	}
+	if id.Version() != uuid.Version(7) {
+		return fmt.Errorf("must be a valid UUIDv7")
 	}
 	return nil
 }
@@ -216,5 +233,5 @@ func SemverRule(required bool) []validation.Rule {
 }
 
 func SemverConstraintRule(required bool) []validation.Rule {
-	return composeRules(required, validation.By(IsValidSemverConstraint))
+	return composeRules(required, validation.By(ValidateSemverConstraint))
 }

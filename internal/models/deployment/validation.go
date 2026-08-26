@@ -102,31 +102,3 @@ func (req *RollbackRequest) Validate() error {
 		validation.Field(&req.RevisionNumber, validation.Required, validation.Min(1)),
 	)
 }
-
-func validateExecutionLimits(value any) error {
-	var limits ExecutionLimits
-	if err := validationutil.ExtractValue(&limits, value); err != nil {
-		return err
-	}
-
-	return validation.ValidateStruct(&limits,
-		validation.Field(&limits.MaxMemoryBytes, validation.Min(65536)),
-		validation.Field(&limits.TimeoutMS, validation.Min(0)),
-		validation.Field(&limits.Fuel, validation.Min(0)),
-		validation.Field(&limits.MaxRequestBodyBytes, validation.Min(0)),
-		validation.Field(&limits.MaxResponseBodyBytes, validation.Min(0)),
-		validation.Field(&limits.MaxHostCalls, validation.Min(0)),
-		validation.Field(&limits.MaxConcurrency, validation.Min(0)),
-	)
-}
-
-func validateFailureResponse(value any) error {
-	var response FailureResponse
-	if err := validationutil.ExtractValue(&response, value); err != nil {
-		return err
-	}
-
-	return validation.ValidateStruct(&response,
-		validation.Field(&response.StatusCode, validation.Min(100), validation.Max(599)),
-	)
-}

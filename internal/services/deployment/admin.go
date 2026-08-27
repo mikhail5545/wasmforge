@@ -1,7 +1,23 @@
+/*
+ * Copyright (c) 2026. Mikhail Kulik.
+ * Licensed under the Apache License, Version 2.0 (the "License");
+ * you may not use this file except in compliance with the License.
+ * You may obtain a copy of the License at
+ *
+ *     http://www.apache.org/licenses/LICENSE-2.0
+ *
+ * Unless required by applicable law or agreed to in writing, software
+ * distributed under the License is distributed on an "AS IS" BASIS,
+ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+ * See the License for the specific language governing permissions and
+ * limitations under the License.
+ */
+
 package deployment
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 
@@ -398,4 +414,131 @@ func (s *Service) Rollback(ctx context.Context, cmd RollbackCommand) (*deploymen
 		return nil, err
 	}
 	return applied, nil
+}
+
+func (s *Service) CreateOrReplaceExecutionLimits(ctx context.Context, cmd CreateOrReplaceExecutionLimitsCommand) (*deploymentmodel.Deployment, error) {
+	if err := cmd.Validate(); err != nil {
+		return nil, serviceerrors.NewValidationError("", err)
+	}
+
+	var updated *deploymentmodel.Deployment
+	err := s.deploymentRepo.Transaction(ctx, func(txRepo deploymentrepo.Repository) error {
+		txAppRepo := s.appRepo.WithTx(txRepo)
+		txRevisionRepo := s.revisionRepo.WithTx(txRepo)
+
+		deployment, err := s.lockDeployment(ctx, txRepo, cmd.ID)
+		if err != nil {
+			return err
+		}
+
+		app, err := s.lockApp(ctx, txAppRepo, deployment.AppID, apprepo.WithFields("id", "status", "type"))
+		if err != nil {
+			return err
+		}
+		if app.Status == appmodel.StatusArchived {
+			return serviceerrors.NewConflictError("Cannot update execution limits for archived app.")
+		}
+
+		limits := &deploymentmodel.ExecutionLimits{
+			DeploymentID:         deployment.ID,
+			MaxMemoryBytes:       cmd.MaxMemoryBytes,
+			TimeoutMS:            cmd.TimeoutMS,
+			Fuel:                 cmd.Fuel,
+			MaxRequestBodyBytes:  cmd.MaxRequestBodyBytes,
+			MaxResponseBodyBytes: cmd.MaxResponseBodyBytes,
+			MaxHostCalls:         cmd.MaxHostCalls,
+			MaxConcurrency:       cmd.MaxConcurrency,
+		}
+		if err := limits.Validate(); err != nil {
+			return serviceerrors.NewValidationError("Invalid execution limits data.", err)
+		}
+
+		if err := txRepo.UpsertExecutionLimits(ctx, limits); err != nil {
+			s.logger.Error("failed to create or replace execution limits", zap.Error(err), zap.String("deployment_id", deployment.ID.String()))
+			return fmt.Errorf("create or replace execution limits: %w", err)
+		}
+
+		revision := revisionmodel.FromDeployment(deployment, revisionmodel.ActionUpdated, nil)
+		if err := txRevisionRepo.Create(ctx, revision); err != nil {
+			s.logger.Error("failed to create deployment revision", zap.Error(err), zap.String("deployment_id", deployment.ID.String()))
+			return fmt.Errorf("create deployment revision: %w", err)
+		}
+		if err := s.copyDeploymentRelations(ctx, txRepo, txRevisionRepo, revision.ID, deployment.ID); err != nil {
+			return err
+		}
+
+		updated, err = s.refetchDeployment(ctx, txRepo, deployment.ID)
+		if err != nil {
+			return err
+		}
+		return s.rebuildOrCompensate(ctx, txRepo, txRevisionRepo, updated, deployment)
+	})
+	if err != nil {
+		return nil, err
+	}
+	return updated, nil
+}
+
+func (s *Service) CreateOrReplaceFailureResponse(ctx context.Context, cmd CreateOrReplaceFailureResponseCommand) (*deploymentmodel.Deployment, error) {
+	if err := cmd.Validate(); err != nil {
+		return nil, serviceerrors.NewValidationError("", err)
+	}
+
+	var updated *deploymentmodel.Deployment
+	err := s.deploymentRepo.Transaction(ctx, func(txRepo deploymentrepo.Repository) error {
+		txAppRepo := s.appRepo.WithTx(txRepo)
+		txRevisionRepo := s.revisionRepo.WithTx(txRepo)
+
+		deployment, err := s.lockDeployment(ctx, txRepo, cmd.ID)
+		if err != nil {
+			return err
+		}
+
+		app, err := s.lockApp(ctx, txAppRepo, deployment.AppID, apprepo.WithFields("id", "status", "type"))
+		if err != nil {
+			return err
+		}
+		if app.Status == appmodel.StatusArchived {
+			return serviceerrors.NewConflictError("Cannot update execution limits for archived app.")
+		}
+
+		headersJson, err := json.Marshal(cmd.Headers)
+		if err != nil {
+			s.logger.Error("failed to marshal headers", zap.Error(err), zap.String("deployment_id", deployment.ID.String()))
+			return fmt.Errorf("marshal headers: %w", err)
+		}
+		response := &deploymentmodel.FailureResponse{
+			DeploymentID: deployment.ID,
+			StatusCode:   cmd.StatusCode,
+			Headers:      headersJson,
+			Body:         cmd.Body,
+		}
+		if err := response.Validate(); err != nil {
+			return serviceerrors.NewValidationError("Invalid failure response data.", err)
+		}
+
+		if err := txRepo.UpsertFailureResponse(ctx, response); err != nil {
+			s.logger.Error("failed to create or replace failure response", zap.Error(err), zap.String("deployment_id", deployment.ID.String()))
+			return fmt.Errorf("create or replace failure response: %w", err)
+		}
+
+		revision := revisionmodel.FromDeployment(deployment, revisionmodel.ActionUpdated, nil)
+		if err := txRevisionRepo.Create(ctx, revision); err != nil {
+			s.logger.Error("failed to create deployment revision", zap.Error(err), zap.String("deployment_id", deployment.ID.String()))
+			return fmt.Errorf("create deployment revision: %w", err)
+		}
+		if err := s.copyDeploymentRelations(ctx, txRepo, txRevisionRepo, revision.ID, deployment.ID); err != nil {
+			return err
+		}
+
+		updated, err = s.refetchDeployment(ctx, txRepo, deployment.ID)
+		if err != nil {
+			return err
+		}
+		return s.rebuildOrCompensate(ctx, txRepo, txRevisionRepo, updated, deployment)
+	})
+	if err != nil {
+		return nil, err
+	}
+	return updated, nil
 }

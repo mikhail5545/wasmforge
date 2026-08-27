@@ -44,10 +44,10 @@ type Repository interface {
 	LockExecutionLimitsForUpdate(ctx context.Context, deploymentID uuid.UUID) (*deploymentmodel.ExecutionLimits, error)
 	UpdateFailureResponse(ctx context.Context, fields []string, model *deploymentmodel.FailureResponse, deploymentID uuid.UUID) error
 	UpdateExecutionLimits(ctx context.Context, fields []string, model *deploymentmodel.ExecutionLimits, deploymentID uuid.UUID) error
-	ExecutionLimitsExists(ctx context.Context, deploymentID uuid.UUID) (bool, error)
-	FailureResponseExists(ctx context.Context, deploymentID uuid.UUID) (bool, error)
 	DeleteExecutionLimits(ctx context.Context, deploymentID uuid.UUID) error
 	DeleteFailureResponse(ctx context.Context, deploymentID uuid.UUID) error
+	UpsertExecutionLimits(ctx context.Context, model *deploymentmodel.ExecutionLimits) error
+	UpsertFailureResponse(ctx context.Context, model *deploymentmodel.FailureResponse) error
 }
 
 type repository struct {
@@ -228,28 +228,6 @@ func (r *repository) UpdateExecutionLimits(ctx context.Context, fields []string,
 	return nil
 }
 
-func (r *repository) ExecutionLimitsExists(ctx context.Context, deploymentID uuid.UUID) (bool, error) {
-	var count int64
-	if err := r.db.WithContext(ctx).
-		Model(&deploymentmodel.ExecutionLimits{}).
-		Where("deployment_id = ?", deploymentID).
-		Count(&count).Error; err != nil {
-		return false, database.MapGormError(err)
-	}
-	return count > 0, nil
-}
-
-func (r *repository) FailureResponseExists(ctx context.Context, deploymentID uuid.UUID) (bool, error) {
-	var count int64
-	if err := r.db.WithContext(ctx).
-		Model(&deploymentmodel.FailureResponse{}).
-		Where("deployment_id = ?", deploymentID).
-		Count(&count).Error; err != nil {
-		return false, database.MapGormError(err)
-	}
-	return count > 0, nil
-}
-
 func (r *repository) DeleteExecutionLimits(ctx context.Context, deploymentID uuid.UUID) error {
 	if err := r.db.WithContext(ctx).
 		Where("deployment_id = ?", deploymentID).
@@ -263,6 +241,51 @@ func (r *repository) DeleteFailureResponse(ctx context.Context, deploymentID uui
 	if err := r.db.WithContext(ctx).
 		Where("deployment_id = ?", deploymentID).
 		Delete(&deploymentmodel.FailureResponse{}).Error; err != nil {
+		return database.MapGormError(err)
+	}
+	return nil
+}
+
+func (r *repository) UpsertExecutionLimits(ctx context.Context, model *deploymentmodel.ExecutionLimits) error {
+	err := r.db.WithContext(ctx).
+		Model(&deploymentmodel.ExecutionLimits{}).
+		Clauses(clause.OnConflict{
+			Columns: []clause.Column{
+				{Name: "deployment_id"},
+			},
+			DoUpdates: clause.AssignmentColumns([]string{
+				"max_memory_bytes",
+				"timeout_ms",
+				"fuel",
+				"max_request_body_bytes",
+				"max_response_body_bytes",
+				"max_host_calls",
+				"max_concurrency",
+				"updated_at",
+			}),
+		}).
+		Create(model).Error
+	if err != nil {
+		return database.MapGormError(err)
+	}
+	return nil
+}
+
+func (r *repository) UpsertFailureResponse(ctx context.Context, model *deploymentmodel.FailureResponse) error {
+	err := r.db.WithContext(ctx).
+		Model(&deploymentmodel.FailureResponse{}).
+		Clauses(clause.OnConflict{
+			Columns: []clause.Column{
+				{Name: "deployment_id"},
+			},
+			DoUpdates: clause.AssignmentColumns([]string{
+				"status_code",
+				"body",
+				"updated_at",
+			}),
+		}).
+		Create(model).Error
+	if err != nil {
 		return database.MapGormError(err)
 	}
 	return nil

@@ -44,16 +44,16 @@ type (
 
 	Metadata struct {
 		ABI        string             `json:"abi"`
-		ModuleName string             `json:"module_name"`
+		ModuleName string             `json:"moduleName"`
 		Imports    []FunctionMetadata `json:"imports"`
 		Exports    []FunctionMetadata `json:"exports"`
 	}
 
 	FunctionMetadata struct {
 		Name        string   `json:"name"`
-		ParamTypes  []string `json:"param_types"`
-		ParamNames  []string `json:"param_names"`
-		ReturnTypes []string `json:"return_types"`
+		ParamTypes  []string `json:"paramTypes"`
+		ParamNames  []string `json:"paramNames"`
+		ReturnTypes []string `json:"returnTypes"`
 	}
 )
 
@@ -69,7 +69,7 @@ type ModuleCompiler interface {
 func NewValidator(compiler ModuleCompiler, logger *zap.Logger) *Validator {
 	return &Validator{
 		compiler: compiler,
-		logger:   logger.With(zap.String("domain", "storage"), zap.String("component", "artifact_validator")),
+		logger:   logger.Named("storage-artefact-validator"),
 	}
 }
 

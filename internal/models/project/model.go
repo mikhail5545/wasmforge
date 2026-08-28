@@ -36,11 +36,12 @@ type Project struct {
 	ID        uuid.UUID      `gorm:"type:uuid;primaryKey" json:"id"`
 	CreatedAt time.Time      `json:"created_at"`
 	UpdatedAt time.Time      `json:"updated_at"`
-	DeletedAt gorm.DeletedAt `gorm:"index" json:"deleted_at,omitempty"`
+	DeletedAt gorm.DeletedAt `gorm:"index" json:"deleted_at"`
 
 	Name        string  `gorm:"type:varchar(128);not null" json:"name"`
-	Slug        string  `gorm:"type:varchar(128);not null;uniqueIndex" json:"slug"`
+	Slug        string  `gorm:"type:varchar(150);not null;uniqueIndex" json:"slug"`
 	Description *string `gorm:"type:text" json:"description,omitempty"`
+	Icon        *string `gorm:"type:varchar(256)" json:"icon,omitempty"`
 
 	Status Status `gorm:"type:varchar(32);not null;default:'active'" json:"status"`
 

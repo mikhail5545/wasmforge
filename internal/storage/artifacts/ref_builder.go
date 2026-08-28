@@ -53,20 +53,7 @@ func (b *RefBuilder) BuildTemp() (core.ObjectRef, error) {
 	}, nil
 }
 
-func (b *RefBuilder) Build(projectID, objectID uuid.UUID, appID *uuid.UUID) core.ObjectRef {
-	if appID != nil {
-		return core.ObjectRef{
-			Bucket: "artifacts",
-			Key: filepath.Join(
-				b.dataRoot,
-				"objects",
-				"artifacts",
-				projectID.String(),
-				appID.String(),
-				fmt.Sprintf("%s.wasm", objectID.String()),
-			),
-		}
-	}
+func (b *RefBuilder) Build(projectID, objectID uuid.UUID) core.ObjectRef {
 	return core.ObjectRef{
 		Bucket: "artifacts",
 		Key: filepath.Join(

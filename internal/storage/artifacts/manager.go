@@ -28,21 +28,17 @@ import (
 	"path/filepath"
 
 	"github.com/google/uuid"
-	artifactrepo "github.com/mikhail5545/wasmforge/internal/database/storage/artifact"
-	artifactmodel "github.com/mikhail5545/wasmforge/internal/models/storage/artifact"
+	"github.com/mikhail5545/wasmforge/internal/database"
+	objectrepo "github.com/mikhail5545/wasmforge/internal/database/storage/object"
+	objectmodel "github.com/mikhail5545/wasmforge/internal/models/storage/object"
 	"github.com/mikhail5545/wasmforge/internal/storage/core"
 	"go.uber.org/zap"
-	"gorm.io/gorm"
 )
 
 type (
 	UploadParams struct {
 		UploadName string
-		Version    string
-		Role       artifactmodel.Role
-		Entrypoint string
 
-		AppID     *uuid.UUID
 		ProjectID uuid.UUID
 		R         io.Reader
 		SizeBytes int64
@@ -50,11 +46,7 @@ type (
 
 	UploadFromPathParams struct {
 		UploadName string
-		Version    string
-		Role       artifactmodel.Role
-		Entrypoint string
 
-		AppID     *uuid.UUID
 		ProjectID uuid.UUID
 		Path      string
 		SizeBytes int64
@@ -62,11 +54,7 @@ type (
 
 	UploadFromMultipartParams struct {
 		UploadName string
-		Version    string
-		Role       artifactmodel.Role
-		Entrypoint string
 
-		AppID     *uuid.UUID
 		ProjectID uuid.UUID
 		File      *multipart.FileHeader
 		SizeBytes int64
@@ -74,27 +62,20 @@ type (
 
 	UploadFromBytesParams struct {
 		UploadName string
-		Version    string
-		Role       artifactmodel.Role
-		Entrypoint string
 
-		AppID     *uuid.UUID
 		ProjectID uuid.UUID
 		Data      []byte
 		SizeBytes int64
 	}
 
-	ArtifactInfo struct {
-		ID                uuid.UUID
-		Name              string
-		ProjectID         uuid.UUID
-		AppID             *uuid.UUID
-		Version           string
-		Role              artifactmodel.Role
-		Status            artifactmodel.Status
-		SizeBytes         int64
-		ChecksumSHA256Hex string
-		Metadata          Metadata
+	ObjectInfo struct {
+		ID        uuid.UUID
+		Name      string
+		ProjectID uuid.UUID
+		Status    objectmodel.Status
+		SizeBytes int64
+		Sha256    string
+		Metadata  Metadata
 	}
 
 	Config struct {
@@ -103,46 +84,46 @@ type (
 	}
 
 	ManagerParams struct {
-		ArtifactRepo artifactrepo.Repository
-		ObjectStore  core.ObjectStore
+		ObjectRepo  objectrepo.Repository
+		ObjectStore core.ObjectStore
 	}
 )
 
 type Manager interface {
-	UploadFromMultipart(ctx context.Context, params UploadFromMultipartParams) (ArtifactInfo, error)
-	UploadFromPath(ctx context.Context, params UploadFromPathParams) (ArtifactInfo, error)
-	UploadFromBytes(ctx context.Context, params UploadFromBytesParams) (ArtifactInfo, error)
-	Upload(ctx context.Context, params UploadParams) (ArtifactInfo, error)
+	UploadFromMultipart(ctx context.Context, params UploadFromMultipartParams) (ObjectInfo, error)
+	UploadFromPath(ctx context.Context, params UploadFromPathParams) (ObjectInfo, error)
+	UploadFromBytes(ctx context.Context, params UploadFromBytesParams) (ObjectInfo, error)
+	Upload(ctx context.Context, params UploadParams) (ObjectInfo, error)
 	Delete(ctx context.Context, id uuid.UUID) error
 }
 
 type manager struct {
-	cfg          Config
-	validator    *Validator
-	refBuilder   *RefBuilder
-	artifactRepo artifactrepo.Repository
-	objectStore  core.ObjectStore
-	logger       *zap.Logger
+	cfg         Config
+	validator   *Validator
+	refBuilder  *RefBuilder
+	objectRepo  objectrepo.Repository
+	objectStore core.ObjectStore
+	logger      *zap.Logger
 }
 
 func NewManager(cfg Config, params ManagerParams, compiler ModuleCompiler, logger *zap.Logger) Manager {
 	return &manager{
-		cfg:          cfg,
-		validator:    NewValidator(compiler, logger),
-		refBuilder:   NewRefBuilder(cfg.DataRoot),
-		objectStore:  params.ObjectStore,
-		artifactRepo: params.ArtifactRepo,
-		logger:       logger.With(zap.String("domain", "storage"), zap.String("component", "artifact_manager")),
+		cfg:         cfg,
+		validator:   NewValidator(compiler, logger),
+		refBuilder:  NewRefBuilder(cfg.DataRoot),
+		objectStore: params.ObjectStore,
+		objectRepo:  params.ObjectRepo,
+		logger:      logger.Named("storage-artefacts-manager"),
 	}
 }
 
-func (m *manager) UploadFromMultipart(ctx context.Context, params UploadFromMultipartParams) (ArtifactInfo, error) {
+func (m *manager) UploadFromMultipart(ctx context.Context, params UploadFromMultipartParams) (ObjectInfo, error) {
 	m.logger.Debug("uploading artifact from multipart file header", zap.String("name", params.UploadName))
 
 	r, err := params.File.Open()
 	if err != nil {
 		m.logger.Error("failed to open multipart file", zap.Error(err))
-		return ArtifactInfo{}, fmt.Errorf("failed to open multipart file: %w", err)
+		return ObjectInfo{}, fmt.Errorf("failed to open multipart file: %w", err)
 	}
 	defer func() {
 		if err := r.Close(); err != nil {
@@ -152,27 +133,23 @@ func (m *manager) UploadFromMultipart(ctx context.Context, params UploadFromMult
 
 	return m.Upload(ctx, UploadParams{
 		UploadName: params.UploadName,
-		Version:    params.Version,
-		Role:       params.Role,
-		Entrypoint: params.Entrypoint,
-		AppID:      params.AppID,
 		ProjectID:  params.ProjectID,
 		R:          r,
 		SizeBytes:  params.SizeBytes,
 	})
 }
 
-func (m *manager) UploadFromPath(ctx context.Context, params UploadFromPathParams) (ArtifactInfo, error) {
+func (m *manager) UploadFromPath(ctx context.Context, params UploadFromPathParams) (ObjectInfo, error) {
 	m.logger.Debug("uploading artifact from path header", zap.String("name", params.UploadName))
 
 	file, err := os.Open(params.Path)
 	if err != nil {
 		if errors.Is(err, os.ErrNotExist) {
 			m.logger.Error("provided source file does not exist", zap.String("name", params.UploadName), zap.String("path", params.Path), zap.Error(err))
-			return ArtifactInfo{}, fmt.Errorf("provided source file does not exist: %w", err)
+			return ObjectInfo{}, fmt.Errorf("provided source file does not exist: %w", err)
 		}
 		m.logger.Error("failed to open source file", zap.Error(err))
-		return ArtifactInfo{}, fmt.Errorf("failed to open source file: %w", err)
+		return ObjectInfo{}, fmt.Errorf("failed to open source file: %w", err)
 	}
 	defer func() {
 		if err := file.Close(); err != nil {
@@ -182,39 +159,31 @@ func (m *manager) UploadFromPath(ctx context.Context, params UploadFromPathParam
 
 	return m.Upload(ctx, UploadParams{
 		UploadName: params.UploadName,
-		Version:    params.Version,
-		Role:       params.Role,
-		Entrypoint: params.Entrypoint,
-		AppID:      params.AppID,
 		ProjectID:  params.ProjectID,
 		R:          file,
 	})
 }
 
-func (m *manager) UploadFromBytes(ctx context.Context, params UploadFromBytesParams) (ArtifactInfo, error) {
+func (m *manager) UploadFromBytes(ctx context.Context, params UploadFromBytesParams) (ObjectInfo, error) {
 	m.logger.Debug("uploading artifact from bytes header", zap.String("name", params.UploadName))
 
 	return m.Upload(ctx, UploadParams{
 		UploadName: params.UploadName,
-		Version:    params.Version,
-		Role:       params.Role,
-		Entrypoint: params.Entrypoint,
-		AppID:      params.AppID,
 		ProjectID:  params.ProjectID,
 		R:          bytes.NewReader(params.Data),
 	})
 }
 
-func (m *manager) Upload(ctx context.Context, params UploadParams) (ArtifactInfo, error) {
+func (m *manager) Upload(ctx context.Context, params UploadParams) (ObjectInfo, error) {
 	m.logger.Debug("uploading artifact", zap.String("name", params.UploadName))
 
 	if params.SizeBytes > m.cfg.MaxUploadSizeBytes {
-		return ArtifactInfo{}, core.NewSizeLimitExceededError(fmt.Sprintf("file size %d exceeds the maximum allowed size of %d bytes", params.SizeBytes, m.cfg.MaxUploadSizeBytes))
+		return ObjectInfo{}, core.NewSizeLimitExceededError(fmt.Sprintf("file size %d exceeds the maximum allowed size of %d bytes", params.SizeBytes, m.cfg.MaxUploadSizeBytes))
 	}
 
 	tempRef, err := m.refBuilder.BuildTemp()
 	if err != nil {
-		return ArtifactInfo{}, err
+		return ObjectInfo{}, err
 	}
 	defer func() {
 		if err := os.Remove(tempRef.Key); err != nil && !errors.Is(err, os.ErrNotExist) {
@@ -222,13 +191,13 @@ func (m *manager) Upload(ctx context.Context, params UploadParams) (ArtifactInfo
 		}
 	}()
 	if err := os.MkdirAll(filepath.Dir(tempRef.Key), 0755); err != nil {
-		return ArtifactInfo{}, fmt.Errorf("create temporary artifact directory: %w", err)
+		return ObjectInfo{}, fmt.Errorf("create temporary artifact directory: %w", err)
 	}
 
 	dest, err := os.Create(tempRef.Key)
 	if err != nil {
 		m.logger.Error("failed to create temp file", zap.Error(err))
-		return ArtifactInfo{}, fmt.Errorf("failed to create temp file: %w", err)
+		return ObjectInfo{}, fmt.Errorf("failed to create temp file: %w", err)
 	}
 	defer func() {
 		if err := dest.Close(); err != nil {
@@ -241,22 +210,22 @@ func (m *manager) Upload(ctx context.Context, params UploadParams) (ArtifactInfo
 		if err := dest.Close(); err != nil {
 			m.logger.Error("failed to close temp file", zap.Error(err))
 		}
-		return ArtifactInfo{}, fmt.Errorf("failed to write to temp file: %w", err)
+		return ObjectInfo{}, fmt.Errorf("failed to write to temp file: %w", err)
 	}
 	if written > m.cfg.MaxUploadSizeBytes {
-		return ArtifactInfo{}, core.NewSizeLimitExceededError(fmt.Sprintf("file exceeds maximum size of %d bytes", m.cfg.MaxUploadSizeBytes))
+		return ObjectInfo{}, core.NewSizeLimitExceededError(fmt.Sprintf("file exceeds maximum size of %d bytes", m.cfg.MaxUploadSizeBytes))
 	}
 	m.logger.Debug("saved file to temporary storage", zap.String("key", tempRef.Key))
 	if err := dest.Close(); err != nil {
 		m.logger.Error("failed to close temp file", zap.Error(err))
-		return ArtifactInfo{}, fmt.Errorf("failed to close temp file: %w", err)
+		return ObjectInfo{}, fmt.Errorf("failed to close temp file: %w", err)
 	}
 
 	// Reopen for reading
 	readDest, err := os.Open(tempRef.Key)
 	if err != nil {
 		m.logger.Error("failed to open temp file", zap.Error(err))
-		return ArtifactInfo{}, fmt.Errorf("failed to open temp file: %w", err)
+		return ObjectInfo{}, fmt.Errorf("failed to open temp file: %w", err)
 	}
 	defer func() {
 		if err := readDest.Close(); err != nil {
@@ -273,7 +242,7 @@ func (m *manager) Upload(ctx context.Context, params UploadParams) (ArtifactInfo
 	validationRes, err := m.validator.Validate(ctx, validationInput)
 	if err != nil {
 		m.logger.Error("validation returned an error", zap.Error(err))
-		return ArtifactInfo{}, err
+		return ObjectInfo{}, err
 	}
 
 	m.logger.Debug("validation successful, proceeding to moving file to final location")
@@ -281,26 +250,26 @@ func (m *manager) Upload(ctx context.Context, params UploadParams) (ArtifactInfo
 	return m.saveArtifact(ctx, validationRes, params, tempRef)
 }
 
-func (m *manager) saveArtifact(ctx context.Context, validationRes ValidationResult, params UploadParams, tempRef core.ObjectRef) (ArtifactInfo, error) {
+func (m *manager) saveArtifact(ctx context.Context, validationRes ValidationResult, params UploadParams, tempRef core.ObjectRef) (ObjectInfo, error) {
 	artifactID, err := uuid.NewV7()
 	if err != nil {
 		m.logger.Error("failed to generate artifact ID", zap.Error(err))
-		return ArtifactInfo{}, fmt.Errorf("failed to generate artifact ID: %w", err)
+		return ObjectInfo{}, fmt.Errorf("failed to generate artifact ID: %w", err)
 	}
 
 	metadata, err := json.Marshal(validationRes.Metadata)
 	if err != nil {
 		m.logger.Error("failed to marshal artifact metadata", zap.Error(err))
-		return ArtifactInfo{}, fmt.Errorf("failed to marshal artifact metadata: %w", err)
+		return ObjectInfo{}, fmt.Errorf("failed to marshal artifact metadata: %w", err)
 	}
 
-	savedRef := m.refBuilder.Build(params.ProjectID, artifactID, params.AppID)
+	savedRef := m.refBuilder.Build(params.ProjectID, artifactID)
 
 	// Reopen for reading
 	file, err := os.Open(tempRef.Key)
 	if err != nil {
 		m.logger.Error("failed to open temp file", zap.Error(err))
-		return ArtifactInfo{}, fmt.Errorf("failed to open temp file: %w", err)
+		return ObjectInfo{}, fmt.Errorf("failed to open temp file: %w", err)
 	}
 	defer func() {
 		if err := file.Close(); err != nil {
@@ -311,40 +280,30 @@ func (m *manager) saveArtifact(ctx context.Context, validationRes ValidationResu
 	info, err := m.objectStore.Put(ctx, savedRef, file)
 	if err != nil {
 		m.logger.Error("failed to save artifact", zap.Error(err))
-		return ArtifactInfo{}, fmt.Errorf("failed to save artifact: %w", err)
+		return ObjectInfo{}, fmt.Errorf("failed to save artifact: %w", err)
 	}
 
-	artifact := &artifactmodel.Artifact{
-		ID:                artifactID,
-		Name:              params.UploadName,
-		AppID:             params.AppID,
-		ProjectID:         params.ProjectID,
-		ChecksumSHA256Hex: validationRes.ChecksumSHA256Hex,
-		ObjectRefBucket:   savedRef.Bucket.String(),
-		ObjectRefKey:      savedRef.Key,
-		SizeBytes:         info.SizeBytes,
-		Role:              params.Role,
-		Version:           params.Version,
-		Status:            artifactmodel.StatusValidated,
-		Metadata:          string(metadata),
-	}
-	if params.Entrypoint != "" {
-		artifact.Entrypoint = &params.Entrypoint
+	object := &objectmodel.ArtifactObject{
+		ID:        artifactID,
+		ProjectID: params.ProjectID,
+		Bucket:    savedRef.Bucket.String(),
+		Key:       savedRef.Key,
+		Name:      params.UploadName,
+		Sha256:    validationRes.ChecksumSHA256Hex,
+		SizeBytes: info.SizeBytes,
+		Status:    objectmodel.StatusValidated,
+		Metadata:  metadata,
 	}
 
 	m.logger.Debug("saving artifact info to the database", zap.String("name", params.UploadName))
-	err = m.artifactRepo.DB().Transaction(func(tx *gorm.DB) error {
-		txRepo := m.artifactRepo.WithTx(tx)
-
-		if err := txRepo.Create(ctx, artifact); err != nil {
-			if errors.Is(err, gorm.ErrDuplicatedKey) {
-				m.logger.Debug("artifact already exists", zap.String("key", savedRef.Key))
-				return core.NewDuplicateInputError("artifact with the same version, project and name already exists")
+	err = m.objectRepo.Transaction(ctx, func(txRepo objectrepo.Repository) error {
+		if err := txRepo.Create(ctx, object); err != nil {
+			if errors.Is(err, database.ErrDuplicatedKey) {
+				return core.NewDuplicateInputError("same file with the same checksum already exists")
 			}
-			m.logger.Error("failed to create artifact", zap.Error(err))
-			return fmt.Errorf("failed to create artifact: %w", err)
+			m.logger.Error("failed to create artifact object", zap.Error(err))
+			return fmt.Errorf("failed to create artifact object: %w", err)
 		}
-
 		return nil
 	})
 	if err != nil {
@@ -352,40 +311,45 @@ func (m *manager) saveArtifact(ctx context.Context, validationRes ValidationResu
 		if savedRef.Key != "" {
 			_ = m.objectStore.Delete(ctx, savedRef)
 		}
-		return ArtifactInfo{}, err
+		return ObjectInfo{}, err
 	}
-	return ArtifactInfo{
-		ID:                artifactID,
-		Name:              artifact.Name,
-		ProjectID:         artifact.ProjectID,
-		AppID:             artifact.AppID,
-		Version:           artifact.Version,
-		Status:            artifact.Status,
-		SizeBytes:         artifact.SizeBytes,
-		ChecksumSHA256Hex: artifact.ChecksumSHA256Hex,
-		Role:              artifact.Role,
-		Metadata:          validationRes.Metadata,
+	return ObjectInfo{
+		ID:        artifactID,
+		Name:      object.Name,
+		ProjectID: object.ProjectID,
+		Status:    object.Status,
+		SizeBytes: object.SizeBytes,
+		Sha256:    object.Sha256,
+		Metadata:  validationRes.Metadata,
 	}, nil
 }
 
 func (m *manager) Delete(ctx context.Context, id uuid.UUID) error {
-	artifact, err := m.artifactRepo.Get(ctx, artifactrepo.WithIDs(id))
-	if err != nil {
-		return fmt.Errorf("load artifact for deletion: %w", err)
-	}
-	ref := core.ObjectRef{Bucket: core.BucketType(artifact.ObjectRefBucket), Key: artifact.ObjectRefKey}
-	return m.artifactRepo.DB().WithContext(ctx).Transaction(func(tx *gorm.DB) error {
-		txRepo := m.artifactRepo.WithTx(tx)
-		rows, err := txRepo.Delete(ctx, artifactrepo.WithIDs(id))
+	return m.objectRepo.Transaction(ctx, func(txRepo objectrepo.Repository) error {
+		object, err := txRepo.LockForUpdate(ctx, id)
 		if err != nil {
-			return err
+			if errors.Is(err, database.ErrNotFound) {
+				return core.NewObjectNotFoundError("Artifact not found.")
+			}
+			m.logger.Error("failed to lock artifact object for deletion", zap.Error(err))
+			return fmt.Errorf("failed to lock artifact object for deletion: %w", err)
 		}
-		if rows != 1 {
-			return fmt.Errorf("artifact %s is active or no longer exists", id)
+
+		ref := core.ObjectRef{
+			Bucket: core.BucketType(object.Bucket),
+			Key:    object.Key,
 		}
+
+		if err := txRepo.Delete(ctx, objectrepo.WithIDs(id)); err != nil {
+			m.logger.Error("failed to delete artifact object from database", zap.Error(err))
+			return fmt.Errorf("failed to delete artifact object from database: %w", err)
+		}
+
 		if err := m.objectStore.Delete(ctx, ref); err != nil {
-			return fmt.Errorf("delete artifact object: %w", err)
+			m.logger.Error("failed to delete artifact object from storage", zap.Error(err))
+			return fmt.Errorf("failed to delete artifact object from storage: %w", err)
 		}
+
 		return nil
 	})
 }

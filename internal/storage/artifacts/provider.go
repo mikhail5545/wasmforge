@@ -25,8 +25,8 @@ import (
 
 	validation "github.com/go-ozzo/ozzo-validation/v4"
 	"github.com/google/uuid"
-	artifactrepo "github.com/mikhail5545/wasmforge/internal/database/storage/artifact"
-	artifactmodel "github.com/mikhail5545/wasmforge/internal/models/storage/artifact"
+	objectrepo "github.com/mikhail5545/wasmforge/internal/database/storage/object"
+	objectmodel "github.com/mikhail5545/wasmforge/internal/models/storage/object"
 	"github.com/mikhail5545/wasmforge/internal/storage/core"
 	validationutil "github.com/mikhail5545/wasmforge/internal/util/validation"
 	"go.uber.org/zap"
@@ -38,26 +38,22 @@ type (
 	// Must specify one of the following identifiers, otherwise validation will fail:
 	//
 	//	- ID
-	//	- Name, Version and ProjectID
 	// 	- Ref
 	LoadOptions struct {
-		ID        *uuid.UUID
-		ProjectID *uuid.UUID
-		Name      *string
-		Version   *string
-		Ref       *core.ObjectRef
+		ID  *uuid.UUID
+		Ref *core.ObjectRef
 	}
 
-	LoadedArtifact struct {
-		R        io.ReadCloser
-		Artifact ArtifactInfo
-		Ref      core.ObjectRef
+	LoadedArtifactObject struct {
+		R              io.ReadCloser
+		ArtifactObject ObjectInfo
+		Ref            core.ObjectRef
 	}
 
 	ProviderParams struct {
-		DataRoot     string
-		ArtifactRepo artifactrepo.Repository
-		ObjectStore  core.ObjectStore
+		DataRoot    string
+		ObjectRepo  objectrepo.Repository
+		ObjectStore core.ObjectStore
 	}
 )
 
@@ -65,34 +61,34 @@ type (
 // It uses artifact repository to get artifact metadata and object store to get artifact content.
 // It is used by the runtime engine to load artifacts for execution.
 type Provider interface {
-	LoadArtifact(ctx context.Context, options LoadOptions) (LoadedArtifact, error)
-	LoadArtifacts(ctx context.Context, appID, projectID *uuid.UUID, ids uuid.UUIDs) ([]LoadedArtifact, error)
+	LoadArtifact(ctx context.Context, options LoadOptions) (LoadedArtifactObject, error)
+	LoadArtifacts(ctx context.Context, appID, projectID *uuid.UUID, ids uuid.UUIDs) ([]LoadedArtifactObject, error)
 }
 
 type provider struct {
-	dataRoot     string
-	artifactRepo artifactrepo.Repository
-	objectStore  core.ObjectStore
-	logger       *zap.Logger
+	dataRoot    string
+	objectRepo  objectrepo.Repository
+	objectStore core.ObjectStore
+	logger      *zap.Logger
 }
 
 func NewProvider(params ProviderParams, logger *zap.Logger) Provider {
 	return &provider{
-		dataRoot:     params.DataRoot,
-		artifactRepo: params.ArtifactRepo,
-		objectStore:  params.ObjectStore,
-		logger:       logger.With(zap.String("domain", "storage"), zap.String("component", "artifact_provider")),
+		dataRoot:    params.DataRoot,
+		objectRepo:  params.ObjectRepo,
+		objectStore: params.ObjectStore,
+		logger:      logger.Named("storage-artefact-provider"),
 	}
 }
 
-func (p *provider) LoadArtifact(ctx context.Context, options LoadOptions) (LoadedArtifact, error) {
+func (p *provider) LoadArtifact(ctx context.Context, options LoadOptions) (LoadedArtifactObject, error) {
 	if err := options.Validate(); err != nil {
-		return LoadedArtifact{}, fmt.Errorf("invalid options: %w", err)
+		return LoadedArtifactObject{}, fmt.Errorf("invalid options: %w", err)
 	}
 
-	artifact, err := p.getArtifact(ctx, options)
+	object, err := p.getArtifact(ctx, options)
 	if err != nil {
-		return LoadedArtifact{}, err
+		return LoadedArtifactObject{}, err
 	}
 
 	var ref core.ObjectRef
@@ -100,58 +96,56 @@ func (p *provider) LoadArtifact(ctx context.Context, options LoadOptions) (Loade
 		ref = *options.Ref
 	} else {
 		ref = core.ObjectRef{
-			Bucket: core.BucketType(artifact.ObjectRefBucket),
-			Key:    artifact.ObjectRefKey,
+			Bucket: core.BucketType(object.Bucket),
+			Key:    object.Key,
 		}
 	}
 
 	r, _, err := p.objectStore.Get(ctx, ref)
 	if err != nil {
 		p.logger.Error("failed to get artifact from object store", zap.Error(err), zap.Any("object_ref", ref))
-		return LoadedArtifact{}, fmt.Errorf("failed to get artifact from object store: %w", err)
+		return LoadedArtifactObject{}, fmt.Errorf("failed to get artifact from object store: %w", err)
 	}
 
 	var metadata Metadata
-	if err := json.Unmarshal([]byte(artifact.Metadata), &metadata); err != nil {
-		return LoadedArtifact{}, fmt.Errorf("failed to unmarshal artifact metadata: %w", err)
+	if err := json.Unmarshal(object.Metadata, &metadata); err != nil {
+		return LoadedArtifactObject{}, fmt.Errorf("failed to unmarshal artifact metadata: %w", err)
 	}
 
-	return LoadedArtifact{
-		Artifact: ArtifactInfo{
-			ID:                artifact.ID,
-			ProjectID:         artifact.ProjectID,
-			AppID:             artifact.AppID,
-			Name:              artifact.Name,
-			Version:           artifact.Version,
-			Role:              artifact.Role,
-			Status:            artifact.Status,
-			SizeBytes:         artifact.SizeBytes,
-			ChecksumSHA256Hex: artifact.ChecksumSHA256Hex,
-			Metadata:          metadata,
+	return LoadedArtifactObject{
+		ArtifactObject: ObjectInfo{
+			ID:        object.ID,
+			ProjectID: object.ProjectID,
+			Name:      object.Name,
+			Status:    object.Status,
+			SizeBytes: object.SizeBytes,
+			Sha256:    object.Sha256,
+			Metadata:  metadata,
 		},
 		Ref: ref,
 		R:   r,
 	}, nil
 }
 
-func (p *provider) LoadArtifacts(ctx context.Context, appID, projectID *uuid.UUID, ids uuid.UUIDs) ([]LoadedArtifact, error) {
+func (p *provider) LoadArtifacts(ctx context.Context, appID, projectID *uuid.UUID, ids uuid.UUIDs) ([]LoadedArtifactObject, error) {
 	if appID == nil && projectID == nil && len(ids) == 0 {
 		return nil, fmt.Errorf("at least one of appID, projectID or ids must be provided")
 	}
 
-	artifacts, err := p.listArtifacts(ctx, appID, projectID, ids)
+	objects, err := p.objectRepo.UnpaginatedList(ctx, objectrepo.WithIDs(ids...))
 	if err != nil {
-		return nil, err
+		p.logger.Error("failed to get artifacts from object repository", zap.Error(err))
+		return nil, fmt.Errorf("failed to get artifacts from object repository: %w", err)
 	}
-	if len(artifacts) == 0 {
+	if len(objects) == 0 {
 		return nil, nil
 	}
 
-	loaded := make([]LoadedArtifact, 0, len(artifacts))
-	for _, artifact := range artifacts {
+	loaded := make([]LoadedArtifactObject, 0, len(objects))
+	for _, obj := range objects {
 		ref := core.ObjectRef{
-			Bucket: core.BucketType(artifact.ObjectRefBucket),
-			Key:    artifact.ObjectRefKey,
+			Bucket: core.BucketType(obj.Bucket),
+			Key:    obj.Key,
 		}
 		r, _, err := p.objectStore.Get(ctx, ref)
 		if err != nil {
@@ -159,22 +153,19 @@ func (p *provider) LoadArtifacts(ctx context.Context, appID, projectID *uuid.UUI
 			continue
 		}
 		var metadata Metadata
-		if err := json.Unmarshal([]byte(artifact.Metadata), &metadata); err != nil {
+		if err := json.Unmarshal(obj.Metadata, &metadata); err != nil {
 			p.logger.Error("failed to unmarshal artifact metadata", zap.Error(err))
 			continue
 		}
-		loaded = append(loaded, LoadedArtifact{
-			Artifact: ArtifactInfo{
-				ID:                artifact.ID,
-				ProjectID:         artifact.ProjectID,
-				AppID:             artifact.AppID,
-				Name:              artifact.Name,
-				Version:           artifact.Version,
-				Role:              artifact.Role,
-				Status:            artifact.Status,
-				SizeBytes:         artifact.SizeBytes,
-				ChecksumSHA256Hex: artifact.ChecksumSHA256Hex,
-				Metadata:          metadata,
+		loaded = append(loaded, LoadedArtifactObject{
+			ArtifactObject: ObjectInfo{
+				ID:        obj.ID,
+				ProjectID: obj.ProjectID,
+				Name:      obj.Name,
+				Status:    obj.Status,
+				SizeBytes: obj.SizeBytes,
+				Sha256:    obj.Sha256,
+				Metadata:  metadata,
 			},
 			Ref: ref,
 			R:   r,
@@ -183,19 +174,17 @@ func (p *provider) LoadArtifacts(ctx context.Context, appID, projectID *uuid.UUI
 	return loaded, nil
 }
 
-func (p *provider) getArtifact(ctx context.Context, options LoadOptions) (*artifactmodel.Artifact, error) {
-	var filterOpt []artifactrepo.FilterOption
+func (p *provider) getArtifact(ctx context.Context, options LoadOptions) (*objectmodel.ArtifactObject, error) {
+	var filterOpt []objectrepo.FilterOption
 	if options.ID != nil {
-		filterOpt = append(filterOpt, artifactrepo.WithIDs(*options.ID))
-	} else if options.ProjectID != nil && options.Name != nil && options.Version != nil {
-		filterOpt = append(filterOpt, artifactrepo.WithProjectIDs(*options.ProjectID), artifactrepo.WithVersions(*options.Version), artifactrepo.WithNames(*options.Name))
+		filterOpt = append(filterOpt, objectrepo.WithIDs(*options.ID))
 	} else if options.Ref != nil {
-		filterOpt = append(filterOpt, artifactrepo.WithObjectRef(*options.Ref))
+		filterOpt = append(filterOpt, objectrepo.WithObjectRef(*options.Ref))
 	}
-	artifact, err := p.artifactRepo.Get(ctx, filterOpt...)
+	artifact, err := p.objectRepo.Get(ctx, filterOpt...)
 	if err != nil {
 		if errors.Is(err, gorm.ErrRecordNotFound) {
-			return nil, core.NewObjectNotFoundError("artifact not found")
+			return nil, core.NewObjectNotFoundError("Artifact not found.")
 		}
 		p.logger.Error("failed to get artifact", zap.Error(err))
 		return nil, fmt.Errorf("failed to get artifact: %w", err)
@@ -203,42 +192,13 @@ func (p *provider) getArtifact(ctx context.Context, options LoadOptions) (*artif
 	return artifact, nil
 }
 
-func (p *provider) listArtifacts(ctx context.Context, appID, projectID *uuid.UUID, ids uuid.UUIDs) ([]*artifactmodel.Artifact, error) {
-	var filterOpt []artifactrepo.FilterOption
-	if appID != nil {
-		filterOpt = append(filterOpt, artifactrepo.WithAppIDs(*appID))
-	}
-	if projectID != nil {
-		filterOpt = append(filterOpt, artifactrepo.WithProjectIDs(*projectID))
-	}
-	if len(ids) > 0 {
-		filterOpt = append(filterOpt, artifactrepo.WithIDs(ids...))
-	}
-	artifacts, err := p.artifactRepo.UnpaginatedList(ctx, filterOpt...)
-	if err != nil {
-		p.logger.Error("failed to get artifacts", zap.Error(err))
-		return nil, fmt.Errorf("failed to get artifacts: %w", err)
-	}
-	return artifacts, nil
-}
-
-// Validate validates [LoadOptions]. Either ID or ProjectID, Name or Version must be provided.
 func (opt LoadOptions) Validate() error {
 	return validation.ValidateStruct(&opt,
 		validation.Field(&opt.ID, validation.By(validationutil.IsValidUUIDv7), validation.When(
-			(opt.ProjectID == nil || opt.Name == nil || opt.Version == nil) && opt.Ref == nil, validation.Required,
-		)),
-		validation.Field(&opt.ProjectID, validation.By(validationutil.IsValidUUIDv7), validation.When(
-			opt.ID == nil && opt.Ref == nil, validation.Required,
-		)),
-		validation.Field(&opt.Name, validation.Length(1, 128), validation.When(
-			opt.ID == nil && opt.Ref == nil, validation.Required,
-		)),
-		validation.Field(&opt.Version, validation.Length(1, 64), validation.By(validationutil.IsValidSemver), validation.When(
-			opt.ID == nil && opt.Ref == nil, validation.Required,
+			opt.Ref == nil, validation.Required,
 		)),
 		validation.Field(&opt.Ref, validation.When(
-			opt.ID == nil && (opt.ProjectID == nil || opt.Name == nil || opt.Version == nil), validation.Required,
+			opt.ID == nil, validation.Required,
 		)),
 	)
 }

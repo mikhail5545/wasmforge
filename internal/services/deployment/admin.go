@@ -36,7 +36,7 @@ func (s *Service) Get(ctx context.Context, cmd GetCommand) (*deploymentmodel.Dep
 		return nil, serviceerrors.NewValidationError("", err)
 	}
 
-	deployment, err := s.deploymentRepo.Get(ctx, deploymentrepo.WithIDs(cmd.ID))
+	deployment, err := s.deploymentRepo.Get(ctx, deploymentrepo.WithIDs(cmd.ID), deploymentrepo.WithPreloads(deploymentrepo.PreloadExecutionLimits, deploymentrepo.PreloadFailureResponse))
 	if err != nil {
 		if errors.Is(err, database.ErrNotFound) {
 			return nil, serviceerrors.NewNotFoundError("Deployment not found.")
@@ -61,6 +61,7 @@ func (s *Service) List(ctx context.Context, cmd ListCommand) ([]*deploymentmodel
 		deploymentrepo.WithFailurePolicies(cmd.FailurePolicies...),
 		deploymentrepo.WithOrder(cmd.OrderField, cmd.OrderDirection),
 		deploymentrepo.WithPagination(cmd.PageSize, cmd.PageToken),
+		deploymentrepo.WithPreloads(deploymentrepo.PreloadExecutionLimits, deploymentrepo.PreloadFailureResponse),
 	}
 	if cmd.Enabled != nil {
 		opts = append(opts, deploymentrepo.WithEnabled(*cmd.Enabled))

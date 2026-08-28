@@ -30,7 +30,6 @@ const (
 	OrderFieldExecutionPhase OrderField = "execution_phase"
 	OrderFieldFailurePolicy  OrderField = "failure_policy"
 	OrderFieldOrder          OrderField = "order"
-	OrderFieldRevision       OrderField = "revision"
 )
 
 func (o OrderField) String() string {

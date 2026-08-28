@@ -24,6 +24,7 @@ import (
 	semver "github.com/Masterminds/semver/v3"
 	validation "github.com/go-ozzo/ozzo-validation/v4"
 	"github.com/google/uuid"
+	"github.com/gosimple/slug"
 )
 
 var (
@@ -160,7 +161,7 @@ func IsValidPluginName(value any) error {
 	return nil
 }
 
-func IsValidSemver(value any) error {
+func ValidateSemver(value any) error {
 	if value == nil {
 		return nil
 	}
@@ -171,7 +172,7 @@ func IsValidSemver(value any) error {
 	if version == "" {
 		return nil
 	}
-	if !semverRegexp.MatchString(version) {
+	if _, err := semver.StrictNewVersion(version); err != nil {
 		return fmt.Errorf("must be a valid semantic version")
 	}
 	return nil
@@ -211,6 +212,20 @@ func ValidateUUIDv7(value any) error {
 	return nil
 }
 
+func ValidateSlug(value any) error {
+	var s string
+	if err := ExtractValue(&s, value); err != nil {
+		return err
+	}
+	if s == "" {
+		return nil
+	}
+	if !slug.IsSlug(s) {
+		return fmt.Errorf("must be a valid slug")
+	}
+	return nil
+}
+
 // UUIDRule returns the ozzo-validation rules for a UUID.
 func UUIDRule(required bool) []validation.Rule {
 	return composeRules(required, validation.By(IsValidUUIDv7))
@@ -228,10 +243,10 @@ func PluginNameRule(required bool) []validation.Rule {
 	return composeRules(required, validation.By(IsValidPluginName))
 }
 
-func SemverRule(required bool) []validation.Rule {
-	return composeRules(required, validation.By(IsValidSemver))
-}
-
 func SemverConstraintRule(required bool) []validation.Rule {
 	return composeRules(required, validation.By(ValidateSemverConstraint))
+}
+
+func SlugRule(required bool) []validation.Rule {
+	return composeRules(required, validation.Length(2, 150), validation.By(ValidateSlug))
 }

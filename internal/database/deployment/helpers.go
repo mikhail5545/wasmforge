@@ -32,6 +32,7 @@ func (r *repository) get(ctx context.Context, f *filter) (*deployment.Deployment
 	}
 
 	db := r.db.WithContext(ctx).Model(&deployment.Deployment{})
+	db = applyPreloads(db, f)
 	db = applyFilters(db, f)
 
 	var d deployment.Deployment
@@ -43,6 +44,7 @@ func (r *repository) get(ctx context.Context, f *filter) (*deployment.Deployment
 
 func (r *repository) list(ctx context.Context, f *filter) ([]*deployment.Deployment, string, error) {
 	db := r.db.WithContext(ctx).Model(&deployment.Deployment{})
+	db = applyPreloads(db, f)
 	db = applyFilters(db, f)
 
 	db, err := pagination.ApplyCursor(db, pagination.ApplyCursorParams{
@@ -74,6 +76,7 @@ func (r *repository) list(ctx context.Context, f *filter) ([]*deployment.Deploym
 
 func (r *repository) unpaginatedList(ctx context.Context, f *filter) ([]*deployment.Deployment, error) {
 	db := r.db.WithContext(ctx).Model(&deployment.Deployment{})
+	db = applyPreloads(db, f)
 	db = applyFilters(db, f)
 
 	if f.OrderBy != "" {
@@ -85,6 +88,18 @@ func (r *repository) unpaginatedList(ctx context.Context, f *filter) ([]*deploym
 		return nil, database.MapGormError(err)
 	}
 	return deployments, nil
+}
+
+func (r *repository) count(ctx context.Context, f *filter) (int64, error) {
+	var count int64
+
+	db := r.db.WithContext(ctx).Model(&deployment.Deployment{})
+	db = applyFilters(db, f)
+
+	if err := db.Count(&count).Error; err != nil {
+		return 0, database.MapGormError(err)
+	}
+	return count, nil
 }
 
 func (r *repository) updates(ctx context.Context, updates map[string]any, f *filter) (int64, error) {

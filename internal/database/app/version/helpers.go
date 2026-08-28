@@ -19,6 +19,7 @@ package version
 
 import (
 	"context"
+	"fmt"
 
 	"github.com/mikhail5545/wasmforge/internal/database"
 	"github.com/mikhail5545/wasmforge/internal/database/pagination"
@@ -26,10 +27,17 @@ import (
 )
 
 func (r *repository) get(ctx context.Context, f *filter) (*versionmodel.AppVersion, error) {
+	if !f.hasSingleID() || !f.hasAppIDAndVersion() {
+		return nil, fmt.Errorf("get operation requires either a single ID or both AppID and Version to be specified")
+	}
+
 	var version versionmodel.AppVersion
 
 	db := r.db.WithContext(ctx).Model(&versionmodel.AppVersion{})
+	db = applyPreloads(db, f)
 	db = applyFilters(db, f)
+	db = applyRequiredJoins(db, f)
+	db = applyJoinFilters(db, f)
 
 	if err := db.First(&version).Error; err != nil {
 		return nil, database.MapGormError(err)
@@ -39,7 +47,10 @@ func (r *repository) get(ctx context.Context, f *filter) (*versionmodel.AppVersi
 
 func (r *repository) list(ctx context.Context, f *filter) ([]*versionmodel.AppVersion, string, error) {
 	db := r.db.WithContext(ctx).Model(&versionmodel.AppVersion{})
+	db = applyPreloads(db, f)
 	db = applyFilters(db, f)
+	db = applyRequiredJoins(db, f)
+	db = applyJoinFilters(db, f)
 
 	db, err := pagination.ApplyCursor(db, pagination.ApplyCursorParams{
 		PageSize:       f.PageSize,
@@ -67,16 +78,42 @@ func (r *repository) list(ctx context.Context, f *filter) ([]*versionmodel.AppVe
 }
 
 func (r *repository) unpaginatedList(ctx context.Context, f *filter) ([]*versionmodel.AppVersion, error) {
-	if !f.hasIdentifiers() {
+	if !f.hasAnyID() {
 		return []*versionmodel.AppVersion{}, nil
 	}
 
 	db := r.db.WithContext(ctx).Model(&versionmodel.AppVersion{})
+	db = applyPreloads(db, f)
 	db = applyFilters(db, f)
+	db = applyRequiredJoins(db, f)
+	db = applyJoinFilters(db, f)
 
 	var versions []*versionmodel.AppVersion
 	if err := db.Find(&versions).Error; err != nil {
 		return nil, database.MapGormError(err)
 	}
 	return versions, nil
+}
+
+func (r *repository) delete(ctx context.Context, f *filter) error {
+	if !f.ForceBatch && !f.hasSingleID() {
+		return fmt.Errorf("exactly one identifying filter must be specified")
+	}
+	if f.ForceBatch && !f.hasAnyID() {
+		return fmt.Errorf("at least one identifying filter must be specified for batch operations")
+	}
+
+	db := r.db.WithContext(ctx).Model(&versionmodel.AppVersion{})
+	db = applyFilters(db, f)
+	db = applyRequiredJoins(db, f)
+	db = applyJoinFilters(db, f)
+
+	if err := db.Delete(&versionmodel.AppVersion{}).Error; err != nil {
+		return database.MapGormError(err)
+	}
+
+	if db.RowsAffected == 0 {
+		return fmt.Errorf("no app versions found matching the specified filter")
+	}
+	return nil
 }

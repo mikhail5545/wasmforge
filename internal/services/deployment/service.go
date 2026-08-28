@@ -48,8 +48,25 @@ type Rebuilder interface {
 
 func (s *Service) ConfigureRebuilder(rebuilder Rebuilder) { s.rebuilder = rebuilder }
 
-func New(repository deploymentrepo.Repository, runtime core.Runtime) *Service {
-	return &Service{deploymentRepo: repository, compiler: pipeline.Compiler{Runtime: runtime}}
+type ServiceParams struct {
+	DeploymentRepo deploymentrepo.Repository
+	AppRepo        apprepo.Repository
+	RevisionRepo   revisionrepo.Repository
+	ArtifactRepo   artifactrepo.Repository
+	AppVersionRepo versionrepo.Repository
+	Runtime        core.Runtime
+}
+
+func New(params ServiceParams, logger *zap.Logger) *Service {
+	return &Service{
+		deploymentRepo: params.DeploymentRepo,
+		appRepo:        params.AppRepo,
+		revisionRepo:   params.RevisionRepo,
+		artifactRepo:   params.ArtifactRepo,
+		appVersionRepo: params.AppVersionRepo,
+		compiler:       pipeline.Compiler{Runtime: params.Runtime},
+		logger:         logger.Named("deployment-service"),
+	}
 }
 
 type BuildParams struct {

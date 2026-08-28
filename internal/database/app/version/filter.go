@@ -25,23 +25,23 @@ import (
 )
 
 type filter struct {
-	IDs         uuid.UUIDs
-	AppIDs      uuid.UUIDs
-	ArtifactIDs uuid.UUIDs
-	Versions    []string
+	IDs               uuid.UUIDs
+	AppIDs            uuid.UUIDs
+	ArtifactObjectIDs uuid.UUIDs
+	Versions          []string
+
+	Entrypoints []versionmodel.Entrypoint
+	Kinds       []versionmodel.Kind
+
+	Preloads []Preload
+
+	ForceBatch bool
 
 	OrderField     versionmodel.OrderField
 	OrderDirection string
 
 	PageSize  int
 	PageToken string
-}
-
-func (f *filter) hasIdentifiers() bool {
-	return len(f.IDs) > 0 ||
-		len(f.AppIDs) > 0 ||
-		len(f.ArtifactIDs) > 0 ||
-		len(f.Versions) > 0
 }
 
 type FilterOption func(*filter)
@@ -52,21 +52,45 @@ func WithIDs(ids ...uuid.UUID) FilterOption {
 	}
 }
 
-func WithAppIDs(appIDs ...uuid.UUID) FilterOption {
+func WithAppIDs(ids ...uuid.UUID) FilterOption {
 	return func(f *filter) {
-		f.AppIDs = uuidutil.Clean(appIDs)
+		f.AppIDs = uuidutil.Clean(ids)
 	}
 }
 
-func WithArtifactIDs(artifactIDs ...uuid.UUID) FilterOption {
+func WithArtifactObjectIDs(ids ...uuid.UUID) FilterOption {
 	return func(f *filter) {
-		f.ArtifactIDs = uuidutil.Clean(artifactIDs)
+		f.ArtifactObjectIDs = uuidutil.Clean(ids)
+	}
+}
+
+func WithPreloads(preloads ...Preload) FilterOption {
+	return func(f *filter) {
+		f.Preloads = preloads
 	}
 }
 
 func WithVersions(versions ...string) FilterOption {
 	return func(f *filter) {
 		f.Versions = stringsutil.Clean(versions)
+	}
+}
+
+func WithKinds(kinds ...versionmodel.Kind) FilterOption {
+	return func(f *filter) {
+		f.Kinds = kinds
+	}
+}
+
+func WithForceBatch() FilterOption {
+	return func(f *filter) {
+		f.ForceBatch = true
+	}
+}
+
+func WithEntrypoints(entrypoints ...versionmodel.Entrypoint) FilterOption {
+	return func(f *filter) {
+		f.Entrypoints = entrypoints
 	}
 }
 
@@ -90,4 +114,16 @@ func newFilter(opts ...FilterOption) *filter {
 		opt(f)
 	}
 	return f
+}
+
+func (f *filter) hasSingleID() bool {
+	return len(f.IDs) == 1
+}
+
+func (f *filter) hasAppIDAndVersion() bool {
+	return len(f.AppIDs) == 1 && len(f.Versions) == 1
+}
+
+func (f *filter) hasAnyID() bool {
+	return len(f.IDs) > 0 || len(f.AppIDs) > 0 || len(f.ArtifactObjectIDs) > 0
 }

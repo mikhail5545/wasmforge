@@ -100,31 +100,12 @@ func (r *repository) count(ctx context.Context, f *filter) (int64, error) {
 	return count, nil
 }
 
-func (r *repository) updates(ctx context.Context, updates map[string]any, f *filter) (int64, error) {
+func (r *repository) archive(ctx context.Context, f *filter) error {
 	if !f.ForceBatch && !f.hasSingleID() {
-		return 0, fmt.Errorf("exactly one identifying filter must be specified")
+		return fmt.Errorf("exactly one identifying filter must be specified")
 	}
 	if f.ForceBatch && !f.hasAnyID() {
-		return 0, fmt.Errorf("at least one identifying filter must be specified for batch operations")
-	}
-
-	db := r.db.WithContext(ctx)
-	db = applyStatuses(db, f)
-	db = applyFilters(db, f)
-
-	result := db.Model(&appmodel.App{}).Updates(updates)
-	if result.Error != nil {
-		return 0, database.MapGormError(result.Error)
-	}
-	return result.RowsAffected, nil
-}
-
-func (r *repository) archive(ctx context.Context, f *filter) (int64, error) {
-	if !f.ForceBatch && !f.hasSingleID() {
-		return 0, fmt.Errorf("exactly one identifying filter must be specified")
-	}
-	if f.ForceBatch && !f.hasAnyID() {
-		return 0, fmt.Errorf("at least one identifying filter must be specified for batch operations")
+		return fmt.Errorf("at least one identifying filter must be specified for batch operations")
 	}
 
 	db := r.db.WithContext(ctx)
@@ -134,17 +115,22 @@ func (r *repository) archive(ctx context.Context, f *filter) (int64, error) {
 		Where("status <> ? AND deleted_at IS NULL", appmodel.StatusArchived).
 		Delete(&appmodel.App{})
 	if result.Error != nil {
-		return 0, database.MapGormError(result.Error)
+		return database.MapGormError(result.Error)
 	}
-	return result.RowsAffected, nil
+
+	if result.RowsAffected == 0 {
+		return fmt.Errorf("no apps were archived; ensure the specified filters match existing apps that are not already archived")
+	}
+
+	return nil
 }
 
-func (r *repository) restore(ctx context.Context, f *filter) (int64, error) {
+func (r *repository) restore(ctx context.Context, f *filter) error {
 	if !f.ForceBatch && !f.hasSingleID() {
-		return 0, fmt.Errorf("exactly one identifying filter must be specified")
+		return fmt.Errorf("exactly one identifying filter must be specified")
 	}
 	if f.ForceBatch && !f.hasAnyID() {
-		return 0, fmt.Errorf("at least one identifying filter must be specified for batch operations")
+		return fmt.Errorf("at least one identifying filter must be specified for batch operations")
 	}
 
 	db := r.db.WithContext(ctx)
@@ -154,17 +140,22 @@ func (r *repository) restore(ctx context.Context, f *filter) (int64, error) {
 		Where("status = ? AND deleted_at IS NOT NULL", appmodel.StatusArchived).
 		Update("deleted_at", nil)
 	if result.Error != nil {
-		return 0, database.MapGormError(result.Error)
+		return database.MapGormError(result.Error)
 	}
-	return result.RowsAffected, nil
+
+	if result.RowsAffected == 0 {
+		return fmt.Errorf("no apps were restored; ensure the specified filters match existing archived apps")
+	}
+
+	return nil
 }
 
-func (r *repository) delete(ctx context.Context, f *filter) (int64, error) {
+func (r *repository) delete(ctx context.Context, f *filter) error {
 	if !f.ForceBatch && !f.hasSingleID() {
-		return 0, fmt.Errorf("exactly one identifying filter must be specified")
+		return fmt.Errorf("exactly one identifying filter must be specified")
 	}
 	if f.ForceBatch && !f.hasAnyID() {
-		return 0, fmt.Errorf("at least one identifying filter must be specified for batch operations")
+		return fmt.Errorf("at least one identifying filter must be specified for batch operations")
 	}
 
 	db := r.db.WithContext(ctx)
@@ -174,7 +165,12 @@ func (r *repository) delete(ctx context.Context, f *filter) (int64, error) {
 		Where("status = ? AND deleted_at IS NOT NULL", appmodel.StatusArchived).
 		Delete(&appmodel.App{})
 	if result.Error != nil {
-		return 0, database.MapGormError(result.Error)
+		return database.MapGormError(result.Error)
 	}
-	return result.RowsAffected, nil
+
+	if result.RowsAffected == 0 {
+		return fmt.Errorf("no apps were deleted; ensure the specified filters match existing archived apps")
+	}
+
+	return nil
 }

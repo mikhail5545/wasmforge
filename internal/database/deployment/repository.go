@@ -32,6 +32,7 @@ type Repository interface {
 	List(ctx context.Context, opt ...FilterOption) ([]*deploymentmodel.Deployment, string, error)
 	UnpaginatedList(ctx context.Context, opt ...FilterOption) ([]*deploymentmodel.Deployment, error)
 	Updates(ctx context.Context, updates map[string]any, opt ...FilterOption) (int64, error)
+	Count(ctx context.Context, opt ...FilterOption) (int64, error)
 	Enable(ctx context.Context, opt ...FilterOption) error
 	Disable(ctx context.Context, opt ...FilterOption) error
 	Delete(ctx context.Context, opt ...FilterOption) error
@@ -48,6 +49,17 @@ type Repository interface {
 	DeleteFailureResponse(ctx context.Context, deploymentID uuid.UUID) error
 	UpsertExecutionLimits(ctx context.Context, model *deploymentmodel.ExecutionLimits) error
 	UpsertFailureResponse(ctx context.Context, model *deploymentmodel.FailureResponse) error
+}
+
+type Preload string
+
+const (
+	PreloadExecutionLimits Preload = "ExecutionLimits"
+	PreloadFailureResponse Preload = "FailureResponse"
+)
+
+func (p Preload) String() string {
+	return string(p)
 }
 
 type repository struct {
@@ -289,4 +301,8 @@ func (r *repository) UpsertFailureResponse(ctx context.Context, model *deploymen
 		return database.MapGormError(err)
 	}
 	return nil
+}
+
+func (r *repository) Count(ctx context.Context, opt ...FilterOption) (int64, error) {
+	return r.count(ctx, newFilter(opt...))
 }

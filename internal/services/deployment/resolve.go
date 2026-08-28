@@ -46,6 +46,7 @@ func (s *Service) listResolvedByRoute(ctx context.Context, routeID uuid.UUID) ([
 	deployments, err := s.deploymentRepo.UnpaginatedList(ctx,
 		deploymentrepo.WithRouteIDs(routeID),
 		deploymentrepo.WithEnabled(true),
+		deploymentrepo.WithPreloads(deploymentrepo.PreloadExecutionLimits, deploymentrepo.PreloadFailureResponse),
 		deploymentrepo.WithOrderBy("execution_phase ASC, `order` ASC"))
 	if err != nil {
 		s.logger.Error("failed to list deployments by route", zap.Error(err), zap.String("route_id", routeID.String()))

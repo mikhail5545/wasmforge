@@ -22,6 +22,15 @@ import (
 	"gorm.io/gorm"
 )
 
+func applyPreloads(db *gorm.DB, f *filter) *gorm.DB {
+	if len(f.Preloads) > 0 {
+		for _, p := range f.Preloads {
+			db = db.Preload(p.String())
+		}
+	}
+	return db
+}
+
 func applyFilters(db *gorm.DB, f *filter) *gorm.DB {
 	if len(f.IDs) > 0 {
 		db = db.Where("id IN ?", f.IDs)
@@ -59,8 +68,6 @@ func getCursorValue(d *deployment.Deployment, field deployment.OrderField) any {
 		return d.ExecutionPhase
 	case deployment.OrderFieldFailurePolicy:
 		return d.FailurePolicy
-	case deployment.OrderFieldRevision:
-		return d.Revision
 	case deployment.OrderFieldOrder:
 		fallthrough
 	default:

@@ -38,6 +38,8 @@ type filter struct {
 
 	Enabled *bool
 
+	Preloads []Preload
+
 	OrderField     deployment.OrderField
 	OrderDirection string
 
@@ -76,6 +78,12 @@ func WithAppVersionIDs(appVersionIDs ...uuid.UUID) FilterOption {
 func WithExecutionPhases(phases ...deployment.ExecutionPhase) FilterOption {
 	return func(f *filter) {
 		f.ExecutionPhases = phases
+	}
+}
+
+func WithPreloads(preloads ...Preload) FilterOption {
+	return func(f *filter) {
+		f.Preloads = preloads
 	}
 }
 

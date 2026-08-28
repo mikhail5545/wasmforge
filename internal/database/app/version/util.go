@@ -22,6 +22,17 @@ import (
 	"gorm.io/gorm"
 )
 
+func applyPreloads(db *gorm.DB, f *filter) *gorm.DB {
+	if len(f.Preloads) == 0 {
+		return db
+	}
+
+	for _, p := range f.Preloads {
+		db = db.Preload(string(p))
+	}
+	return db
+}
+
 func applyFilters(db *gorm.DB, f *filter) *gorm.DB {
 	if len(f.IDs) > 0 {
 		db = db.Where("id IN ?", f.IDs)
@@ -29,11 +40,28 @@ func applyFilters(db *gorm.DB, f *filter) *gorm.DB {
 	if len(f.AppIDs) > 0 {
 		db = db.Where("app_id IN ?", f.AppIDs)
 	}
-	if len(f.ArtifactIDs) > 0 {
-		db = db.Where("artifact_id IN ?", f.ArtifactIDs)
-	}
 	if len(f.Versions) > 0 {
 		db = db.Where("version IN ?", f.Versions)
+	}
+	return db
+}
+
+func applyRequiredJoins(db *gorm.DB, f *filter) *gorm.DB {
+	if len(f.ArtifactObjectIDs) > 0 || len(f.Kinds) > 0 || len(f.Entrypoints) > 0 {
+		db = db.Joins("JOIN app_version_artifacts ON app_versions.id = app_version_artifacts.app_version_id")
+	}
+	return db
+}
+
+func applyJoinFilters(db *gorm.DB, f *filter) *gorm.DB {
+	if len(f.ArtifactObjectIDs) > 0 {
+		db = db.Where("app_version_artifacts.artifact_object_id IN ?", f.ArtifactObjectIDs)
+	}
+	if len(f.Kinds) > 0 {
+		db = db.Where("app_version_artifacts.kind IN ?", f.Kinds)
+	}
+	if len(f.Entrypoints) > 0 {
+		db = db.Where("app_version_artifacts.entrypoint IN ?", f.Entrypoints)
 	}
 	return db
 }

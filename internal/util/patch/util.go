@@ -16,7 +16,12 @@
 
 package patch
 
-import "encoding/json"
+import (
+	"encoding/json"
+	"strings"
+
+	"github.com/gosimple/slug"
+)
 
 // UpdateIfChanged checks if new and cur are different. If they are, it adds the new value to the updates map under the dbField key.
 func UpdateIfChanged[T comparable](updates map[string]any, dbField string, new, cur *T) {
@@ -53,4 +58,25 @@ func (o *Optional[T]) UnmarshalJSON(data []byte) error {
 	}
 	o.Value = &value
 	return nil
+}
+
+// GenerateSlug generates a slug based on the provided slugStr or titles. If slugStr is provided and not empty, it uses that to create the slug.
+// Otherwise, it concatenates the non-empty titles with hyphens and generates a slug from that.
+// If all titles are empty, it returns an empty string.
+func GenerateSlug(slugStr *string, titles ...string) string {
+	if slugStr != nil && *slugStr != "" {
+		return *slugStr
+	}
+
+	var validParts []string
+	for _, title := range titles {
+		if title != "" {
+			validParts = append(validParts, title)
+		}
+	}
+	if len(validParts) == 0 {
+		return ""
+	}
+
+	return slug.Make(strings.Join(validParts, "-"))
 }

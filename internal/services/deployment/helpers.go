@@ -87,7 +87,7 @@ func (s *Service) checkAppVersion(ctx context.Context, txAppVersionRepo versionr
 }
 
 func (s *Service) refetchDeployment(ctx context.Context, txRepo deploymentrepo.Repository, id uuid.UUID) (*deploymentmodel.Deployment, error) {
-	deployment, err := txRepo.Get(ctx, deploymentrepo.WithIDs(id))
+	deployment, err := txRepo.Get(ctx, deploymentrepo.WithIDs(id), deploymentrepo.WithPreloads(deploymentrepo.PreloadExecutionLimits, deploymentrepo.PreloadFailureResponse))
 	if err != nil {
 		s.logger.Error("failed to refetch deployment", zap.Error(err), zap.String("deployment_id", id.String()))
 		return nil, fmt.Errorf("refetch deployment: %w", err)

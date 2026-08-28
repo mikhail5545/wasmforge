@@ -20,7 +20,9 @@ package app
 import (
 	"time"
 
+	validation "github.com/go-ozzo/ozzo-validation/v4"
 	"github.com/google/uuid"
+	validationutil "github.com/mikhail5545/wasmforge/internal/util/validation"
 	"gorm.io/datatypes"
 	"gorm.io/gorm"
 )
@@ -40,16 +42,16 @@ const (
 
 type App struct {
 	ID        uuid.UUID      `gorm:"type:uuid;primaryKey" json:"id"`
-	CreatedAt time.Time      `json:"created_at"`
-	UpdatedAt time.Time      `json:"updated_at"`
-	DeletedAt gorm.DeletedAt `gorm:"index" json:"deleted_at"`
+	CreatedAt time.Time      `json:"createdAt"`
+	UpdatedAt time.Time      `json:"updatedAt"`
+	DeletedAt gorm.DeletedAt `gorm:"index" json:"deletedAt"`
 
 	Name        string  `gorm:"type:varchar(128);not null" json:"name"`
 	Slug        string  `gorm:"type:varchar(128);not null;uniqueIndex:idx_apps_project_slug,priority:2" json:"slug"`
 	Description *string `gorm:"type:text" json:"description,omitempty"`
 	Icon        *string `gorm:"type:varchar(256)" json:"icon,omitempty"`
 
-	ProjectID uuid.UUID `gorm:"type:uuid;not null;index;uniqueIndex:idx_apps_project_slug,priority:1" json:"project_id"`
+	ProjectID uuid.UUID `gorm:"type:uuid;not null;index;uniqueIndex:idx_apps_project_slug,priority:1" json:"projectId"`
 
 	Status Status `gorm:"type:varchar(32);not null;default:'active'" json:"status"`
 	Type   Type   `gorm:"type:varchar(32);not null;default:'plugin'" json:"type"`
@@ -69,6 +71,16 @@ func (a *App) BeforeCreate(_ *gorm.DB) (err error) {
 		}
 	}
 	return nil
+}
+
+func (a *App) Validate() error {
+	return validation.ValidateStruct(a,
+		validation.Field(&a.Name, validation.Required, validation.Length(1, 128)),
+		validation.Field(&a.Slug, validationutil.SlugRule(true)...),
+		validation.Field(&a.Description, validation.Length(0, 3000)),
+		validation.Field(&a.Icon, validation.Length(0, 256)),
+		validation.Field(&a.Type, validation.In(TypePlugin, TypeApp)),
+	)
 }
 
 func (s Status) String() string {

@@ -156,7 +156,6 @@ func (c ListCommand) Validate() error {
 			deploymentmodel.OrderFieldExecutionPhase,
 			deploymentmodel.OrderFieldFailurePolicy,
 			deploymentmodel.OrderFieldOrder,
-			deploymentmodel.OrderFieldRevision,
 		)),
 		validation.Field(&c.OrderDirection, validation.Required, validation.In("asc", "desc", "ASC", "DESC")),
 		validation.Field(&c.PageSize, validation.Min(1), validation.Max(100)),

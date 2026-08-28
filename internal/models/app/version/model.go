@@ -27,13 +27,13 @@ import (
 
 type AppVersion struct {
 	ID        uuid.UUID `gorm:"type:uuid;primaryKey" json:"id"`
-	CreatedAt time.Time `json:"created_at"`
-	UpdatedAt time.Time `json:"updated_at"`
+	CreatedAt time.Time `json:"createdAt"`
+	UpdatedAt time.Time `json:"updatedAt"`
 
-	AppID   uuid.UUID `gorm:"type:uuid;not null;uniqueIndex:idx_app_version,priority:1" json:"app_id"`
+	AppID   uuid.UUID `gorm:"type:uuid;not null;uniqueIndex:idx_app_version,priority:1" json:"appId"`
 	Version string    `gorm:"type:varchar(64);not null;uniqueIndex:idx_app_version,priority:2" json:"version"`
 
-	ArtifactID uuid.UUID `gorm:"type:uuid;not null;uniqueIndex" json:"artifact_id"`
+	Artifact *AppVersionArtifact `gorm:"foreignKey:AppVersionID;references:ID;constraint:OnDelete:CASCADE" json:"artifact,omitempty"`
 
 	Manifest     datatypes.JSON `gorm:"type:jsonb;default:'{}'" json:"manifest,omitempty"`
 	Capabilities datatypes.JSON `gorm:"type:jsonb;default:'{}'" json:"capabilities,omitempty"`

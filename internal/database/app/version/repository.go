@@ -35,7 +35,17 @@ type Repository interface {
 	List(ctx context.Context, opt ...FilterOption) ([]*versionmodel.AppVersion, string, error)
 	UnpaginatedList(ctx context.Context, opt ...FilterOption) ([]*versionmodel.AppVersion, error)
 	LockForUpdate(ctx context.Context, id uuid.UUID) (*versionmodel.AppVersion, error)
+	CreateArtifact(ctx context.Context, artifact *versionmodel.AppVersionArtifact) error
+	GetArtifact(ctx context.Context, versionID uuid.UUID) (*versionmodel.AppVersionArtifact, error)
+	Delete(ctx context.Context, opt ...FilterOption) error
+	Create(ctx context.Context, version *versionmodel.AppVersion) error
 }
+
+type Preload string
+
+const (
+	PreloadArtifact Preload = "Artifact"
+)
 
 type repository struct {
 	db *gorm.DB
@@ -71,6 +81,17 @@ func (r *repository) UnpaginatedList(ctx context.Context, opt ...FilterOption) (
 	return r.unpaginatedList(ctx, newFilter(opt...))
 }
 
+func (r *repository) Delete(ctx context.Context, opt ...FilterOption) error {
+	return r.delete(ctx, newFilter(opt...))
+}
+
+func (r *repository) Create(ctx context.Context, version *versionmodel.AppVersion) error {
+	if err := r.db.WithContext(ctx).Create(version).Error; err != nil {
+		return database.MapGormError(err)
+	}
+	return nil
+}
+
 func (r *repository) LockForUpdate(ctx context.Context, id uuid.UUID) (*versionmodel.AppVersion, error) {
 	var version versionmodel.AppVersion
 
@@ -83,4 +104,23 @@ func (r *repository) LockForUpdate(ctx context.Context, id uuid.UUID) (*versionm
 		return nil, database.MapGormError(err)
 	}
 	return &version, nil
+}
+
+func (r *repository) CreateArtifact(ctx context.Context, artifact *versionmodel.AppVersionArtifact) error {
+	if err := r.db.WithContext(ctx).Create(artifact).Error; err != nil {
+		return database.MapGormError(err)
+	}
+	return nil
+}
+
+func (r *repository) GetArtifact(ctx context.Context, versionID uuid.UUID) (*versionmodel.AppVersionArtifact, error) {
+	db := r.db.WithContext(ctx).
+		Model(&versionmodel.AppVersionArtifact{}).
+		Where("app_version_id = ?", versionID)
+
+	var artifact versionmodel.AppVersionArtifact
+	if err := db.First(&artifact).Error; err != nil {
+		return nil, database.MapGormError(err)
+	}
+	return &artifact, nil
 }

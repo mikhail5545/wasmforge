@@ -33,6 +33,7 @@ type Repository interface {
 	Transaction(ctx context.Context, fn func(Repository) error) error
 	Get(ctx context.Context, opt ...FilterOption) (*versionmodel.AppVersion, error)
 	List(ctx context.Context, opt ...FilterOption) ([]*versionmodel.AppVersion, string, error)
+	Count(ctx context.Context, opt ...FilterOption) (int64, error)
 	UnpaginatedList(ctx context.Context, opt ...FilterOption) ([]*versionmodel.AppVersion, error)
 	LockForUpdate(ctx context.Context, id uuid.UUID) (*versionmodel.AppVersion, error)
 	CreateArtifact(ctx context.Context, artifact *versionmodel.AppVersionArtifact) error
@@ -79,6 +80,10 @@ func (r *repository) List(ctx context.Context, opt ...FilterOption) ([]*versionm
 
 func (r *repository) UnpaginatedList(ctx context.Context, opt ...FilterOption) ([]*versionmodel.AppVersion, error) {
 	return r.unpaginatedList(ctx, newFilter(opt...))
+}
+
+func (r *repository) Count(ctx context.Context, opt ...FilterOption) (int64, error) {
+	return r.count(ctx, newFilter(opt...))
 }
 
 func (r *repository) Delete(ctx context.Context, opt ...FilterOption) error {

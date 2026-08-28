@@ -39,6 +39,23 @@ type Service struct {
 	logger         *zap.Logger
 }
 
+type ServiceParams struct {
+	ProjectRepo    projectrepo.Repository
+	DeploymentRepo deploymentrepo.Repository
+	AppRepo        apprepo.Repository
+	AppVersionRepo versionrepo.Repository
+}
+
+func New(params ServiceParams, logger *zap.Logger) *Service {
+	return &Service{
+		projectRepo:    params.ProjectRepo,
+		deploymentRepo: params.DeploymentRepo,
+		appRepo:        params.AppRepo,
+		appVersionRepo: params.AppVersionRepo,
+		logger:         logger.Named("project-service"),
+	}
+}
+
 func (s *Service) Get(ctx context.Context, cmd GetCommand) (*projectmodel.Project, error) {
 	if err := cmd.Validate(); err != nil {
 		return nil, serviceerrors.NewValidationError("", err)

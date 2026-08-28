@@ -95,6 +95,19 @@ func (r *repository) unpaginatedList(ctx context.Context, f *filter) ([]*version
 	return versions, nil
 }
 
+func (r *repository) count(ctx context.Context, f *filter) (int64, error) {
+	db := r.db.WithContext(ctx).Model(&versionmodel.AppVersion{})
+	db = applyFilters(db, f)
+	db = applyRequiredJoins(db, f)
+	db = applyJoinFilters(db, f)
+
+	var count int64
+	if err := db.Count(&count).Error; err != nil {
+		return 0, database.MapGormError(err)
+	}
+	return count, nil
+}
+
 func (r *repository) delete(ctx context.Context, f *filter) error {
 	if !f.ForceBatch && !f.hasSingleID() {
 		return fmt.Errorf("exactly one identifying filter must be specified")

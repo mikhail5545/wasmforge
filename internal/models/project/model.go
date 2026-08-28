@@ -20,7 +20,9 @@ package project
 import (
 	"time"
 
+	validation "github.com/go-ozzo/ozzo-validation/v4"
 	"github.com/google/uuid"
+	validationutil "github.com/mikhail5545/wasmforge/internal/util/validation"
 	"gorm.io/datatypes"
 	"gorm.io/gorm"
 )
@@ -34,9 +36,9 @@ const (
 
 type Project struct {
 	ID        uuid.UUID      `gorm:"type:uuid;primaryKey" json:"id"`
-	CreatedAt time.Time      `json:"created_at"`
-	UpdatedAt time.Time      `json:"updated_at"`
-	DeletedAt gorm.DeletedAt `gorm:"index" json:"deleted_at"`
+	CreatedAt time.Time      `json:"createdAt"`
+	UpdatedAt time.Time      `json:"updatedAt"`
+	DeletedAt gorm.DeletedAt `gorm:"index" json:"deletedAt"`
 
 	Name        string  `gorm:"type:varchar(128);not null" json:"name"`
 	Slug        string  `gorm:"type:varchar(150);not null;uniqueIndex" json:"slug"`
@@ -64,4 +66,13 @@ func (p *Project) BeforeCreate(_ *gorm.DB) (err error) {
 
 func (s Status) String() string {
 	return string(s)
+}
+
+func (p *Project) Validate() error {
+	return validation.ValidateStruct(p,
+		validation.Field(&p.Name, validation.Required, validation.Length(1, 128)),
+		validation.Field(&p.Slug, validationutil.SlugRule(true)...),
+		validation.Field(&p.Description, validation.Length(0, 3000)),
+		validation.Field(&p.Icon, validation.Length(0, 256)),
+	)
 }

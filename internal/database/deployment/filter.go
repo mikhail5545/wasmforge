@@ -30,6 +30,7 @@ type filter struct {
 	AppIDs        uuid.UUIDs
 	RouteIDs      uuid.UUIDs
 	AppVersionIDs uuid.UUIDs
+	ProjectIDs    uuid.UUIDs
 
 	ExecutionPhases []deployment.ExecutionPhase
 	FailurePolicies []deployment.FailurePolicy
@@ -66,6 +67,12 @@ func WithAppIDs(appIDs ...uuid.UUID) FilterOption {
 func WithRouteIDs(routeIDs ...uuid.UUID) FilterOption {
 	return func(f *filter) {
 		f.RouteIDs = uuidutil.Clean(routeIDs)
+	}
+}
+
+func WithProjectIDs(projectIDs ...uuid.UUID) FilterOption {
+	return func(f *filter) {
+		f.ProjectIDs = uuidutil.Clean(projectIDs)
 	}
 }
 
@@ -137,7 +144,7 @@ func newFilter(opts ...FilterOption) *filter {
 }
 
 func (f *filter) hasAnyID() bool {
-	return len(f.IDs) > 0 || len(f.AppIDs) > 0 || len(f.RouteIDs) > 0 || len(f.AppVersionIDs) > 0
+	return len(f.IDs) > 0 || len(f.AppIDs) > 0 || len(f.RouteIDs) > 0 || len(f.AppVersionIDs) > 0 || len(f.ProjectIDs) > 0
 }
 
 func (f *filter) hasSingleID() bool {

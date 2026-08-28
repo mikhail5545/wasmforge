@@ -53,6 +53,9 @@ func applyFilters(db *gorm.DB, f *filter) *gorm.DB {
 	if f.Enabled != nil {
 		db = db.Where("enabled = ?", *f.Enabled)
 	}
+	if len(f.ProjectIDs) > 0 {
+		db = db.Joins("JOIN apps ON deployments.app_id = apps.id").Where("apps.project_id IN ?", f.ProjectIDs)
+	}
 	return db
 }
 

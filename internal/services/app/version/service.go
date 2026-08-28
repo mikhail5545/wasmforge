@@ -38,6 +38,21 @@ type Service struct {
 	logger         *zap.Logger
 }
 
+type ServiceParams struct {
+	AppVersionRepo versionrepo.Repository
+	AppRepo        apprepo.Repository
+	ObjectRepo     objectrepo.Repository
+}
+
+func New(params ServiceParams, logger *zap.Logger) *Service {
+	return &Service{
+		appVersionRepo: params.AppVersionRepo,
+		appRepo:        params.AppRepo,
+		objectRepo:     params.ObjectRepo,
+		logger:         logger.Named("app-version-service"),
+	}
+}
+
 func (s *Service) Get(ctx context.Context, cmd GetCommand) (*versionmodel.AppVersion, error) {
 	if err := cmd.Validate(); err != nil {
 		return nil, serviceerrors.NewValidationError("", err)

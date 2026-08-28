@@ -29,6 +29,7 @@ type filter struct {
 	AppIDs            uuid.UUIDs
 	ArtifactObjectIDs uuid.UUIDs
 	Versions          []string
+	ProjectIDs        uuid.UUIDs
 
 	Entrypoints []versionmodel.Entrypoint
 	Kinds       []versionmodel.Kind
@@ -67,6 +68,12 @@ func WithArtifactObjectIDs(ids ...uuid.UUID) FilterOption {
 func WithPreloads(preloads ...Preload) FilterOption {
 	return func(f *filter) {
 		f.Preloads = preloads
+	}
+}
+
+func WithProjectIDs(ids ...uuid.UUID) FilterOption {
+	return func(f *filter) {
+		f.ProjectIDs = uuidutil.Clean(ids)
 	}
 }
 
@@ -125,5 +132,5 @@ func (f *filter) hasAppIDAndVersion() bool {
 }
 
 func (f *filter) hasAnyID() bool {
-	return len(f.IDs) > 0 || len(f.AppIDs) > 0 || len(f.ArtifactObjectIDs) > 0
+	return len(f.IDs) > 0 || len(f.AppIDs) > 0 || len(f.ArtifactObjectIDs) > 0 || len(f.ProjectIDs) > 0
 }

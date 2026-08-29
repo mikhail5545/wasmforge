@@ -65,7 +65,7 @@ func (s *Service) Overview(ctx context.Context, req *statsmodel.OverviewRequest)
 		return nil, inerrors.NewValidationErrorUndetailed(err)
 	}
 	if req.RoutePath != nil {
-		if err := validationutil.IsValidPath(req.RoutePath); err != nil {
+		if err := validationutil.ValidatePath(req.RoutePath); err != nil {
 			return nil, inerrors.NewValidationErrorUndetailed(fmt.Errorf("route path is invalid: %w", err))
 		}
 	}
@@ -255,7 +255,7 @@ func (s *Service) Timeseries(ctx context.Context, req *statsmodel.TimeseriesRequ
 		return nil, inerrors.NewValidationErrorUndetailed(err)
 	}
 	if req.RoutePath != nil {
-		if err := validationutil.IsValidPath(req.RoutePath); err != nil {
+		if err := validationutil.ValidatePath(req.RoutePath); err != nil {
 			return nil, inerrors.NewValidationErrorUndetailed(fmt.Errorf("route path is invalid: %w", err))
 		}
 	}

@@ -76,26 +76,26 @@ func applyPatch(app *appmodel.App, projectName string, cmd UpdateCommand) (*appm
 	return &candidate, fields, nil
 }
 
-func (s *Service) lockApp(ctx context.Context, txRepo apprepo.Repository, id uuid.UUID) (*appmodel.App, error) {
-	app, err := txRepo.LockForUpdate(ctx, id)
+func (s *Service) getApp(ctx context.Context, txRepo apprepo.Repository, id uuid.UUID) (*appmodel.App, error) {
+	app, err := txRepo.Get(ctx, apprepo.WithIDs(id), apprepo.WithStatuses(appmodel.StatusActive, appmodel.StatusArchived))
 	if err != nil {
 		if errors.Is(err, database.ErrNotFound) {
 			return nil, serviceerrors.NewNotFoundError("App not found.")
 		}
-		s.logger.Error("failed to lock app for update", zap.Error(err), zap.String("app_id", id.String()))
-		return nil, fmt.Errorf("failed to lock app for update: %w", err)
+		s.logger.Error("failed to get app", zap.Error(err), zap.String("app_id", id.String()))
+		return nil, fmt.Errorf("failed to get app: %w", err)
 	}
 	return app, nil
 }
 
-func (s *Service) lockProject(ctx context.Context, txRepo projectrepo.Repository, id uuid.UUID) (*projectmodel.Project, error) {
-	project, err := txRepo.LockForUpdate(ctx, id)
+func (s *Service) getProject(ctx context.Context, txRepo projectrepo.Repository, id uuid.UUID) (*projectmodel.Project, error) {
+	project, err := txRepo.Get(ctx, projectrepo.WithIDs(id), projectrepo.WithStatuses(projectmodel.StatusActive, projectmodel.StatusArchived))
 	if err != nil {
 		if errors.Is(err, database.ErrNotFound) {
 			return nil, serviceerrors.NewNotFoundError("Project not found.")
 		}
-		s.logger.Error("failed to lock project for update", zap.Error(err), zap.String("project_id", id.String()))
-		return nil, fmt.Errorf("failed to lock project for update: %w", err)
+		s.logger.Error("failed to get project", zap.Error(err), zap.String("project_id", id.String()))
+		return nil, fmt.Errorf("failed to get project: %w", err)
 	}
 	return project, nil
 }

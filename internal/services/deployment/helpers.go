@@ -35,50 +35,50 @@ import (
 	"gorm.io/datatypes"
 )
 
-func (s *Service) lockDeployment(ctx context.Context, txRepo deploymentrepo.Repository, id uuid.UUID) (*deploymentmodel.Deployment, error) {
-	deployment, err := txRepo.LockForUpdate(ctx, id)
+func (s *Service) getDeployment(ctx context.Context, txRepo deploymentrepo.Repository, id uuid.UUID) (*deploymentmodel.Deployment, error) {
+	deployment, err := txRepo.Get(ctx, deploymentrepo.WithIDs(id))
 	if err != nil {
 		if errors.Is(err, database.ErrNotFound) {
 			return nil, serviceerrors.NewNotFoundError("Deployment not found.")
 		}
-		s.logger.Error("failed to lock deployment for update", zap.Error(err), zap.String("deployment_id", id.String()))
-		return nil, fmt.Errorf("lock deployment for update: %w", err)
+		s.logger.Error("failed to get deployment", zap.Error(err), zap.String("deployment_id", id.String()))
+		return nil, fmt.Errorf("failed to get deployment: %w", err)
 	}
 	return deployment, nil
 }
 
-func (s *Service) lockApp(ctx context.Context, txRepo apprepo.Repository, id uuid.UUID, opt ...apprepo.FilterOption) (*appmodel.App, error) {
-	app, err := txRepo.LockForUpdate(ctx, id, opt...)
+func (s *Service) getApp(ctx context.Context, txRepo apprepo.Repository, id uuid.UUID, opt ...apprepo.FilterOption) (*appmodel.App, error) {
+	app, err := txRepo.Get(ctx, append(opt, apprepo.WithIDs(id), apprepo.WithStatuses(appmodel.StatusActive, appmodel.StatusArchived))...)
 	if err != nil {
 		if errors.Is(err, database.ErrNotFound) {
 			return nil, serviceerrors.NewNotFoundError("App not found.")
 		}
-		s.logger.Error("failed to lock app for update", zap.Error(err), zap.String("app_id", id.String()))
-		return nil, fmt.Errorf("lock app for update: %w", err)
+		s.logger.Error("failed to get app", zap.String("app_id", id.String()), zap.Error(err))
+		return nil, fmt.Errorf("failed to get app: %w", err)
 	}
 	return app, nil
 }
 
-func (s *Service) lockRevision(ctx context.Context, txRepo revisionrepo.Repository, id uuid.UUID) (*revisionmodel.DeploymentRevision, error) {
-	revision, err := txRepo.LockForUpdate(ctx, id)
+func (s *Service) getRevision(ctx context.Context, txRepo revisionrepo.Repository, id uuid.UUID) (*revisionmodel.DeploymentRevision, error) {
+	revision, err := txRepo.Get(ctx, revisionrepo.WithIDs(id))
 	if err != nil {
 		if errors.Is(err, database.ErrNotFound) {
 			return nil, serviceerrors.NewNotFoundError("Deployment revision not found.")
 		}
-		s.logger.Error("failed to lock deployment revision for update", zap.Error(err), zap.String("revision_id", id.String()))
-		return nil, fmt.Errorf("lock deployment revision for update: %w", err)
+		s.logger.Error("failed to get deployment revision", zap.Error(err), zap.String("revision_id", id.String()))
+		return nil, fmt.Errorf("failed to get deployment revision: %w", err)
 	}
 	return revision, nil
 }
 
 func (s *Service) checkAppVersion(ctx context.Context, txAppVersionRepo versionrepo.Repository, appID, versionID uuid.UUID) error {
-	version, err := txAppVersionRepo.LockForUpdate(ctx, versionID)
+	version, err := txAppVersionRepo.Get(ctx, versionrepo.WithIDs(versionID))
 	if err != nil {
 		if errors.Is(err, database.ErrNotFound) {
 			return serviceerrors.NewNotFoundError("App version not found.")
 		}
-		s.logger.Error("failed to lock app version for update", zap.Error(err), zap.String("app_version_id", versionID.String()))
-		return fmt.Errorf("lock app version for update: %w", err)
+		s.logger.Error("failed to get app version", zap.Error(err), zap.String("app_version_id", versionID.String()))
+		return fmt.Errorf("failed to get app version: %w", err)
 	}
 	if version.AppID != appID {
 		return serviceerrors.NewConflictError("App version does not belong to the specified app.")
@@ -185,7 +185,10 @@ func (s *Service) rebuildOrCompensate(ctx context.Context, txRepo deploymentrepo
 		return nil
 	}
 	if err := s.rebuilder.RebuildRoute(ctx, applied.RouteID); err != nil {
-		if err := txRepo.Update(ctx, diffDeployment(applied.Snapshot(), previous.Snapshot()), previous, previous.ID); err != nil {
+		if err := txRepo.Update(ctx, diffDeployment(applied.Snapshot(), previous.Snapshot()), previous, previous.ID, previous.Version); err != nil {
+			if errors.Is(err, database.ErrOptimisticLockConflict) {
+				return serviceerrors.NewConflictError("Failed to rollback deployment after rebuild failure due to concurrent modification.")
+			}
 			s.logger.Error("failed to rollback deployment after rebuild failure", zap.Error(err), zap.String("deployment_id", previous.ID.String()))
 			return fmt.Errorf("failed to rollback deployment after rebuild failure: %w", err)
 		}
@@ -207,13 +210,13 @@ func (s *Service) checkFailureResponse(ctx context.Context, txRepo deploymentrep
 		return nil
 	}
 
-	failureResponse, err := txRepo.LockFailureResponseForUpdate(ctx, deployment.ID)
+	failureResponse, err := txRepo.GetFailureResponse(ctx, deployment.ID)
 	if err != nil {
 		if errors.Is(err, database.ErrNotFound) {
 			return serviceerrors.NewConflictError("Deployment with failure policy 'return_response' must have a failure response defined.")
 		}
-		s.logger.Error("failed to lock failure response for update", zap.Error(err), zap.String("deployment_id", deployment.ID.String()))
-		return fmt.Errorf("lock failure response for update: %w", err)
+		s.logger.Error("failed to get failure response", zap.Error(err), zap.String("deployment_id", deployment.ID.String()))
+		return fmt.Errorf("get failure response: %w", err)
 	}
 	if err := failureResponse.Validate(); err != nil {
 		return serviceerrors.NewValidationError("Invalid failure response for deployment.", err)
@@ -238,10 +241,10 @@ func (s *Service) copyDeploymentRelations(ctx context.Context, txRepo deployment
 }
 
 func (s *Service) copyExecutionLimits(ctx context.Context, txRepo deploymentrepo.Repository, txRevisionRepo revisionrepo.Repository, revisionID, deploymentID uuid.UUID) error {
-	executionLimits, err := txRepo.LockExecutionLimitsForUpdate(ctx, deploymentID)
+	executionLimits, err := txRepo.GetExecutionLimits(ctx, deploymentID)
 	if err != nil && !errors.Is(err, database.ErrNotFound) {
-		s.logger.Error("failed to lock execution limits for update", zap.Error(err), zap.String("deployment_id", deploymentID.String()))
-		return fmt.Errorf("lock execution limits for update: %w", err)
+		s.logger.Error("failed to get execution limits", zap.Error(err), zap.String("deployment_id", deploymentID.String()))
+		return fmt.Errorf("get execution limits: %w", err)
 	}
 	if executionLimits == nil {
 		return nil
@@ -256,10 +259,10 @@ func (s *Service) copyExecutionLimits(ctx context.Context, txRepo deploymentrepo
 }
 
 func (s *Service) copyFailureResponse(ctx context.Context, txRepo deploymentrepo.Repository, txRevisionRepo revisionrepo.Repository, revisionID, deploymentID uuid.UUID) error {
-	failureResponse, err := txRepo.LockFailureResponseForUpdate(ctx, deploymentID)
+	failureResponse, err := txRepo.GetFailureResponse(ctx, deploymentID)
 	if err != nil && !errors.Is(err, database.ErrNotFound) {
-		s.logger.Error("failed to lock failure response for update", zap.Error(err), zap.String("deployment_id", deploymentID.String()))
-		return fmt.Errorf("lock failure response for update: %w", err)
+		s.logger.Error("failed to get failure response", zap.Error(err), zap.String("deployment_id", deploymentID.String()))
+		return fmt.Errorf("get failure response: %w", err)
 	}
 	if failureResponse == nil {
 		return nil
@@ -285,10 +288,10 @@ func (s *Service) rollbackRelations(ctx context.Context, txRepo deploymentrepo.R
 }
 
 func (s *Service) rollbackExecutionLimits(ctx context.Context, txRepo deploymentrepo.Repository, txRevisionRepo revisionrepo.Repository, deploymentID, revisionID uuid.UUID) error {
-	revisionExecutionLimits, err := txRevisionRepo.LockExecutionLimitsForUpdate(ctx, revisionID)
+	revisionExecutionLimits, err := txRevisionRepo.GetExecutionLimits(ctx, revisionID)
 	if err != nil && !errors.Is(err, database.ErrNotFound) {
-		s.logger.Error("failed to lock execution limits for update", zap.Error(err), zap.String("revision_id", revisionID.String()))
-		return fmt.Errorf("lock execution limits for update: %w", err)
+		s.logger.Error("failed to get execution limits", zap.Error(err), zap.String("revision_id", revisionID.String()))
+		return fmt.Errorf("get execution limits: %w", err)
 	}
 
 	if err := txRepo.DeleteExecutionLimits(ctx, deploymentID); err != nil {
@@ -309,10 +312,10 @@ func (s *Service) rollbackExecutionLimits(ctx context.Context, txRepo deployment
 }
 
 func (s *Service) rollbackFailureResponse(ctx context.Context, txRepo deploymentrepo.Repository, txRevisionRepo revisionrepo.Repository, deploymentID, revisionID uuid.UUID) error {
-	revisionFailureResponse, err := txRevisionRepo.LockFailureResponseForUpdate(ctx, revisionID)
+	revisionFailureResponse, err := txRevisionRepo.GetFailureResponse(ctx, revisionID)
 	if err != nil && !errors.Is(err, database.ErrNotFound) {
-		s.logger.Error("failed to lock failure response for update", zap.Error(err), zap.String("revision_id", revisionID.String()))
-		return fmt.Errorf("lock failure response for update: %w", err)
+		s.logger.Error("failed to get failure response", zap.Error(err), zap.String("revision_id", revisionID.String()))
+		return fmt.Errorf("failed to get failure response: %w", err)
 	}
 
 	if err := txRepo.DeleteFailureResponse(ctx, deploymentID); err != nil {

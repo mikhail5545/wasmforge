@@ -113,7 +113,7 @@ func IsValidUUIDv7(value any) error {
 	return nil
 }
 
-func IsValidPath(value any) error {
+func ValidatePath(value any) error {
 	if value == nil {
 		return nil
 	}
@@ -232,7 +232,7 @@ func UUIDRule(required bool) []validation.Rule {
 }
 
 func PathRule(required bool) []validation.Rule {
-	return composeRules(required, validation.By(IsValidPath))
+	return composeRules(required, validation.By(ValidatePath))
 }
 
 func WasmFilenameRule(required bool) []validation.Rule {

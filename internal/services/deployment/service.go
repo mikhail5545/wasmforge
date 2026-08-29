@@ -26,6 +26,7 @@ import (
 	deploymentrepo "github.com/mikhail5545/wasmforge/internal/database/deployment"
 	revisionrepo "github.com/mikhail5545/wasmforge/internal/database/deployment/revision"
 	artifactrepo "github.com/mikhail5545/wasmforge/internal/database/storage/artifact"
+	"github.com/mikhail5545/wasmforge/internal/proxy"
 	"github.com/mikhail5545/wasmforge/internal/proxy/pipeline"
 	"github.com/mikhail5545/wasmforge/internal/runtime/core"
 	"go.uber.org/zap"
@@ -38,15 +39,11 @@ type Service struct {
 	artifactRepo   artifactrepo.Repository
 	appVersionRepo versionrepo.Repository
 	compiler       pipeline.Compiler
-	rebuilder      Rebuilder
+	rebuilder      proxy.Rebuilder
 	logger         *zap.Logger
 }
 
-type Rebuilder interface {
-	RebuildRoute(context.Context, uuid.UUID) error
-}
-
-func (s *Service) ConfigureRebuilder(rebuilder Rebuilder) { s.rebuilder = rebuilder }
+func (s *Service) ConfigureRebuilder(rebuilder proxy.Rebuilder) { s.rebuilder = rebuilder }
 
 type ServiceParams struct {
 	DeploymentRepo deploymentrepo.Repository

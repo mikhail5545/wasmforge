@@ -68,6 +68,9 @@ type Deployment struct {
 	CreatedAt time.Time `json:"createdAt"`
 	UpdatedAt time.Time `json:"updatedAt"`
 
+	// Version is used for optimistic locking. It is automatically incremented by GORM on each update.
+	Version int64 `gorm:"not null;default:0" json:"-"`
+
 	AppID   uuid.UUID `gorm:"type:uuid;not null;index" json:"appId"`
 	RouteID uuid.UUID `gorm:"type:uuid;not null;index;uniqueIndex:idx_deployments_route_phase_order,priority:1" json:"routeId"`
 

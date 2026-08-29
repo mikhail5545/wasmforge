@@ -32,38 +32,38 @@ import (
 	"go.uber.org/zap"
 )
 
-func (s *Service) lockApp(ctx context.Context, txRepo apprepo.Repository, id uuid.UUID, opt ...apprepo.FilterOption) (*appmodel.App, error) {
-	app, err := txRepo.LockForUpdate(ctx, id, opt...)
+func (s *Service) getApp(ctx context.Context, txRepo apprepo.Repository, id uuid.UUID, opt ...apprepo.FilterOption) (*appmodel.App, error) {
+	app, err := txRepo.Get(ctx, append(opt, apprepo.WithIDs(id), apprepo.WithStatuses(appmodel.StatusActive, appmodel.StatusArchived))...)
 	if err != nil {
 		if errors.Is(err, database.ErrNotFound) {
 			return nil, serviceerrors.NewNotFoundError("App not found.")
 		}
-		s.logger.Error("failed to lock app for update", zap.Error(err), zap.String("app_id", id.String()))
-		return nil, fmt.Errorf("failed to lock app for update: %w", err)
+		s.logger.Error("failed to get app", zap.Error(err), zap.String("app_id", id.String()))
+		return nil, fmt.Errorf("failed to get app: %w", err)
 	}
 	return app, nil
 }
 
-func (s *Service) lockObject(ctx context.Context, txRepo objectrepo.Repository, id uuid.UUID) (*objectmodel.ArtifactObject, error) {
-	object, err := txRepo.LockForUpdate(ctx, id)
+func (s *Service) getObject(ctx context.Context, txRepo objectrepo.Repository, id uuid.UUID) (*objectmodel.ArtifactObject, error) {
+	object, err := txRepo.Get(ctx, objectrepo.WithIDs(id))
 	if err != nil {
 		if errors.Is(err, database.ErrNotFound) {
 			return nil, serviceerrors.NewNotFoundError("Artifact object not found.")
 		}
-		s.logger.Error("failed to lock artifact object for update", zap.Error(err), zap.String("object_id", id.String()))
-		return nil, fmt.Errorf("failed to lock artifact object for update: %w", err)
+		s.logger.Error("failed to get artifact object", zap.Error(err), zap.String("object_id", id.String()))
+		return nil, fmt.Errorf("failed to get artifact object: %w", err)
 	}
 	return object, nil
 }
 
-func (s *Service) lockVersion(ctx context.Context, txRepo versionrepo.Repository, id uuid.UUID) (*versionmodel.AppVersion, error) {
-	version, err := txRepo.LockForUpdate(ctx, id)
+func (s *Service) getVersion(ctx context.Context, txRepo versionrepo.Repository, id uuid.UUID) (*versionmodel.AppVersion, error) {
+	version, err := txRepo.Get(ctx, versionrepo.WithIDs(id))
 	if err != nil {
 		if errors.Is(err, database.ErrNotFound) {
 			return nil, serviceerrors.NewNotFoundError("App version not found.")
 		}
-		s.logger.Error("failed to lock app version for update", zap.Error(err), zap.String("version_id", id.String()))
-		return nil, fmt.Errorf("failed to lock app version for update: %w", err)
+		s.logger.Error("failed to get app version", zap.Error(err), zap.String("version_id", id.String()))
+		return nil, fmt.Errorf("failed to get app version: %w", err)
 	}
 	return version, nil
 }

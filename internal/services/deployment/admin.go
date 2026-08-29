@@ -85,7 +85,7 @@ func (s *Service) Create(ctx context.Context, cmd CreateCommand) (*deploymentmod
 		txRevisionRepo := s.revisionRepo.WithTx(txRepo)
 		txAppVersionRepo := s.appVersionRepo.WithTx(txRepo)
 
-		app, err := s.lockApp(ctx, txAppRepo, cmd.AppID)
+		app, err := s.getApp(ctx, txAppRepo, cmd.AppID)
 		if err != nil {
 			return err
 		}
@@ -161,7 +161,7 @@ func (s *Service) Update(ctx context.Context, cmd UpdateCommand) (*deploymentmod
 	err := s.deploymentRepo.Transaction(ctx, func(txRepo deploymentrepo.Repository) error {
 		txRevisionRepo := s.revisionRepo.WithTx(txRepo)
 
-		deployment, err := s.lockDeployment(ctx, txRepo, cmd.ID)
+		deployment, err := s.getDeployment(ctx, txRepo, cmd.ID)
 		if err != nil {
 			return err
 		}
@@ -169,7 +169,7 @@ func (s *Service) Update(ctx context.Context, cmd UpdateCommand) (*deploymentmod
 			return serviceerrors.NewConflictError("Deployment must be disabled before updating")
 		}
 
-		app, err := s.lockApp(ctx, s.appRepo.WithTx(txRepo), deployment.AppID, apprepo.WithFields("id", "status", "type"))
+		app, err := s.getApp(ctx, s.appRepo.WithTx(txRepo), deployment.AppID, apprepo.WithFields("id", "status", "type"))
 		if err != nil {
 			return err
 		}
@@ -185,7 +185,10 @@ func (s *Service) Update(ctx context.Context, cmd UpdateCommand) (*deploymentmod
 			return serviceerrors.NewValidationError("Invalid deployment data.", err)
 		}
 
-		if err := txRepo.Update(ctx, fields, candidate, deployment.ID); err != nil {
+		if err := txRepo.Update(ctx, fields, candidate, deployment.ID, deployment.Version); err != nil {
+			if errors.Is(err, database.ErrOptimisticLockConflict) {
+				return serviceerrors.NewConflictError("Deployment has been modified by another process. Please refresh and try again.")
+			}
 			s.logger.Error("failed to update deployment", zap.Error(err), zap.String("deployment_id", deployment.ID.String()))
 			return fmt.Errorf("update deployment: %w", err)
 		}
@@ -219,7 +222,7 @@ func (s *Service) Enable(ctx context.Context, cmd EnableCommand) (*deploymentmod
 		txAppRepo := s.appRepo.WithTx(txRepo)
 		txRevisionRepo := s.revisionRepo.WithTx(txRepo)
 
-		deployment, err := s.lockDeployment(ctx, txRepo, cmd.ID)
+		deployment, err := s.getDeployment(ctx, txRepo, cmd.ID)
 		if err != nil {
 			return err
 		}
@@ -227,7 +230,7 @@ func (s *Service) Enable(ctx context.Context, cmd EnableCommand) (*deploymentmod
 			return serviceerrors.NewConflictError("Deployment is already enabled.")
 		}
 
-		app, err := s.lockApp(ctx, txAppRepo, deployment.AppID, apprepo.WithFields("id", "status"))
+		app, err := s.getApp(ctx, txAppRepo, deployment.AppID, apprepo.WithFields("id", "status"))
 		if err != nil {
 			return err
 		}
@@ -239,7 +242,10 @@ func (s *Service) Enable(ctx context.Context, cmd EnableCommand) (*deploymentmod
 			return err
 		}
 
-		if err := txRepo.Enable(ctx, deploymentrepo.WithIDs(deployment.ID)); err != nil {
+		if err := txRepo.Enable(ctx, deployment.ID, deployment.Version); err != nil {
+			if errors.Is(err, database.ErrOptimisticLockConflict) {
+				return serviceerrors.NewConflictError("Deployment has been modified by another process. Please refresh and try again.")
+			}
 			s.logger.Error("failed to enable deployment", zap.Error(err),
 				zap.String("deployment_id", deployment.ID.String()))
 			return fmt.Errorf("enable deployment: %w", err)
@@ -276,7 +282,7 @@ func (s *Service) Disable(ctx context.Context, cmd DisableCommand) (*deploymentm
 	err := s.deploymentRepo.Transaction(ctx, func(txRepo deploymentrepo.Repository) error {
 		txRevisionRepo := s.revisionRepo.WithTx(txRepo)
 
-		deployment, err := s.lockDeployment(ctx, txRepo, cmd.ID)
+		deployment, err := s.getDeployment(ctx, txRepo, cmd.ID)
 		if err != nil {
 			return err
 		}
@@ -284,7 +290,10 @@ func (s *Service) Disable(ctx context.Context, cmd DisableCommand) (*deploymentm
 			return serviceerrors.NewConflictError("Deployment is already disabled.")
 		}
 
-		if err := txRepo.Disable(ctx, deploymentrepo.WithIDs(deployment.ID)); err != nil {
+		if err := txRepo.Disable(ctx, deployment.ID, deployment.Version); err != nil {
+			if errors.Is(err, database.ErrOptimisticLockConflict) {
+				return serviceerrors.NewConflictError("Deployment has been modified by another process. Please refresh and try again.")
+			}
 			s.logger.Error("failed to disable deployment", zap.Error(err), zap.String("deployment_id", deployment.ID.String()))
 			return fmt.Errorf("failed to disable deployment: %w", err)
 		}
@@ -319,7 +328,7 @@ func (s *Service) Delete(ctx context.Context, cmd DeleteCommand) error {
 	return s.deploymentRepo.Transaction(ctx, func(txRepo deploymentrepo.Repository) error {
 		txRevisionRepo := s.revisionRepo.WithTx(txRepo)
 
-		deployment, err := s.lockDeployment(ctx, txRepo, cmd.ID)
+		deployment, err := s.getDeployment(ctx, txRepo, cmd.ID)
 		if err != nil {
 			return err
 		}
@@ -336,7 +345,10 @@ func (s *Service) Delete(ctx context.Context, cmd DeleteCommand) error {
 			return err
 		}
 
-		if err := txRepo.Delete(ctx, deploymentrepo.WithIDs(deployment.ID)); err != nil {
+		if err := txRepo.Delete(ctx, deployment.ID, deployment.Version); err != nil {
+			if errors.Is(err, database.ErrOptimisticLockConflict) {
+				return serviceerrors.NewConflictError("Deployment has been modified by another process. Please refresh and try again.")
+			}
 			s.logger.Error("failed to delete deployment", zap.Error(err), zap.String("deployment_id", deployment.ID.String()))
 			return fmt.Errorf("delete deployment: %w", err)
 		}
@@ -355,12 +367,12 @@ func (s *Service) Rollback(ctx context.Context, cmd RollbackCommand) (*deploymen
 		txAppRepo := s.appRepo.WithTx(txRepo)
 		txAppVersionRepo := s.appVersionRepo.WithTx(txRepo)
 
-		deployment, err := s.lockDeployment(ctx, txRepo, cmd.ID)
+		deployment, err := s.getDeployment(ctx, txRepo, cmd.ID)
 		if err != nil {
 			return err
 		}
 
-		revision, err := s.lockRevision(ctx, txRevisionRepo, cmd.RevisionID)
+		revision, err := s.getRevision(ctx, txRevisionRepo, cmd.RevisionID)
 		if err != nil {
 			return err
 		}
@@ -368,7 +380,7 @@ func (s *Service) Rollback(ctx context.Context, cmd RollbackCommand) (*deploymen
 			return serviceerrors.NewValidationError("Revision does not belong to the specified deployment.", nil)
 		}
 
-		app, err := s.lockApp(ctx, txAppRepo, deployment.AppID, apprepo.WithFields("id", "status", "type"))
+		app, err := s.getApp(ctx, txAppRepo, deployment.AppID, apprepo.WithFields("id", "status", "type"))
 		if err != nil {
 			return err
 		}
@@ -387,7 +399,10 @@ func (s *Service) Rollback(ctx context.Context, cmd RollbackCommand) (*deploymen
 		}
 
 		fields := diffDeployment(deployment.Snapshot(), rollback.Snapshot())
-		if err := txRepo.Update(ctx, fields, rollback, deployment.ID); err != nil {
+		if err := txRepo.Update(ctx, fields, rollback, deployment.ID, deployment.Version); err != nil {
+			if errors.Is(err, database.ErrOptimisticLockConflict) {
+				return serviceerrors.NewConflictError("Deployment has been modified by another process. Please refresh and try again.")
+			}
 			s.logger.Error("failed to rollback deployment", zap.Error(err), zap.String("deployment_id", deployment.ID.String()))
 			return fmt.Errorf("failed to rollback deployment: %w", err)
 		}
@@ -427,12 +442,12 @@ func (s *Service) CreateOrReplaceExecutionLimits(ctx context.Context, cmd Create
 		txAppRepo := s.appRepo.WithTx(txRepo)
 		txRevisionRepo := s.revisionRepo.WithTx(txRepo)
 
-		deployment, err := s.lockDeployment(ctx, txRepo, cmd.ID)
+		deployment, err := s.getDeployment(ctx, txRepo, cmd.ID)
 		if err != nil {
 			return err
 		}
 
-		app, err := s.lockApp(ctx, txAppRepo, deployment.AppID, apprepo.WithFields("id", "status", "type"))
+		app, err := s.getApp(ctx, txAppRepo, deployment.AppID, apprepo.WithFields("id", "status", "type"))
 		if err != nil {
 			return err
 		}
@@ -490,12 +505,12 @@ func (s *Service) CreateOrReplaceFailureResponse(ctx context.Context, cmd Create
 		txAppRepo := s.appRepo.WithTx(txRepo)
 		txRevisionRepo := s.revisionRepo.WithTx(txRepo)
 
-		deployment, err := s.lockDeployment(ctx, txRepo, cmd.ID)
+		deployment, err := s.getDeployment(ctx, txRepo, cmd.ID)
 		if err != nil {
 			return err
 		}
 
-		app, err := s.lockApp(ctx, txAppRepo, deployment.AppID, apprepo.WithFields("id", "status", "type"))
+		app, err := s.getApp(ctx, txAppRepo, deployment.AppID, apprepo.WithFields("id", "status", "type"))
 		if err != nil {
 			return err
 		}

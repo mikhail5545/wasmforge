@@ -21,57 +21,68 @@ import (
 	"errors"
 	"fmt"
 
-	"github.com/google/uuid"
+	"github.com/mikhail5545/wasmforge/internal/database"
+	deploymentrepo "github.com/mikhail5545/wasmforge/internal/database/deployment"
 	routerepo "github.com/mikhail5545/wasmforge/internal/database/route"
-	routepluginrepo "github.com/mikhail5545/wasmforge/internal/database/route/plugin"
+	methodrepo "github.com/mikhail5545/wasmforge/internal/database/route/method"
 	inerrors "github.com/mikhail5545/wasmforge/internal/errors"
 	routemodel "github.com/mikhail5545/wasmforge/internal/models/route"
 	"github.com/mikhail5545/wasmforge/internal/proxy"
-	uuidutil "github.com/mikhail5545/wasmforge/internal/util/uuid"
 	"go.uber.org/zap"
-	"gorm.io/gorm"
 )
 
 type Service struct {
-	routeRepo       routerepo.Repository
-	routePluginRepo routepluginrepo.Repository
-	routeFactory    proxy.Factory
-	logger          *zap.Logger
+	routeRepo      routerepo.Repository
+	methodRepo     methodrepo.Repository
+	deploymentRepo deploymentrepo.Repository
+	rebuilder      proxy.Rebuilder
+	logger         *zap.Logger
 }
 
-func New(routeRepo routerepo.Repository, routePluginRepo routepluginrepo.Repository, factory proxy.Factory, logger *zap.Logger) *Service {
+type ServiceParams struct {
+	RouteRepo      routerepo.Repository
+	MethodRepo     methodrepo.Repository
+	DeploymentRepo deploymentrepo.Repository
+	Rebuilder      proxy.Rebuilder
+}
+
+func New(params ServiceParams, logger *zap.Logger) *Service {
 	return &Service{
-		routeRepo:       routeRepo,
-		routePluginRepo: routePluginRepo,
-		routeFactory:    factory,
-		logger:          logger.With(zap.String("service", "route")),
+		routeRepo:      params.RouteRepo,
+		methodRepo:     params.MethodRepo,
+		deploymentRepo: params.DeploymentRepo,
+		rebuilder:      params.Rebuilder,
+		logger:         logger.Named("route-service"),
 	}
 }
 
-func (s *Service) Get(ctx context.Context, req *routemodel.GetRequest) (*routemodel.Route, error) {
-	opt, err := extractIdentifier(req)
+func (s *Service) Get(ctx context.Context, cmd GetCommand) (*routemodel.Route, error) {
+	id, err := disambiguateIdentifier(cmd)
 	if err != nil {
 		return nil, err
 	}
-	route, err := s.routeRepo.Get(ctx, opt)
+	route, err := s.routeRepo.Get(ctx, id)
 	if err != nil {
-		if errors.Is(err, gorm.ErrRecordNotFound) {
-			return nil, inerrors.NewNotFoundErrorUndetailed(err)
+		if errors.Is(err, database.ErrNotFound) {
+			return nil, inerrors.NewNotFoundError("Route not found.")
 		}
-		s.logger.Error("failed to retrieve route", zap.Error(err))
+		s.logger.Error("failed to get route", zap.Error(err))
 		return nil, fmt.Errorf("failed to retrieve route: %w", err)
 	}
 	return route, nil
 }
 
-func (s *Service) List(ctx context.Context, req *routemodel.ListRequest) ([]*routemodel.Route, string, error) {
-	if err := req.Validate(); err != nil {
-		return nil, "", inerrors.NewValidationErrorUndetailed(err)
+func (s *Service) List(ctx context.Context, cmd ListCommand) ([]*routemodel.Route, string, error) {
+	if err := cmd.Validate(); err != nil {
+		return nil, "", inerrors.NewValidationError("", err)
 	}
 	routes, token, err := s.routeRepo.List(ctx,
-		routerepo.WithIDs(uuidutil.MustParseSlice(req.IDs)...), routerepo.WithPluginIDs(uuidutil.MustParseSlice(req.PluginIDs)...),
-		routerepo.WithPaths(req.Paths...), routerepo.WithTargetURLs(req.TargetURLs...), routerepo.WithEnabled(req.Enabled),
-		routerepo.WithOrder(req.OrderField, req.OrderDirection), routerepo.WithPagination(req.PageSize, req.PageToken),
+		routerepo.WithIDs(cmd.IDs...),
+		routerepo.WithPaths(cmd.Paths...),
+		routerepo.WithTargetURLs(cmd.TargetURLs...),
+		routerepo.WithEnabled(cmd.Enabled),
+		routerepo.WithOrder(cmd.OrderField, cmd.OrderDirection),
+		routerepo.WithPagination(cmd.PageSize, cmd.PageToken),
 	)
 	if err != nil {
 		s.logger.Error("failed to list routes", zap.Error(err))
@@ -80,155 +91,212 @@ func (s *Service) List(ctx context.Context, req *routemodel.ListRequest) ([]*rou
 	return routes, token, nil
 }
 
-func (s *Service) Create(ctx context.Context, req *routemodel.CreateRequest) (*routemodel.Route, error) {
-	if err := req.Validate(); err != nil {
-		return nil, inerrors.NewValidationErrorUndetailed(err)
+func (s *Service) Create(ctx context.Context, cmd CreateCommand) (*routemodel.Route, error) {
+	if err := cmd.Validate(); err != nil {
+		return nil, inerrors.NewValidationError("", err)
 	}
-	var route *routemodel.Route
-	err := s.routeRepo.DB().Transaction(func(tx *gorm.DB) error {
-		txRepo := s.routeRepo.WithTx(tx)
 
-		s.logger.Debug("creating a new route", zap.String("path", req.Path))
+	var created *routemodel.Route
+	err := s.routeRepo.Transaction(ctx, func(txRepo routerepo.Repository) error {
+		txMethodRepo := s.methodRepo.WithTx(txRepo)
 
-		route = &routemodel.Route{
-			Path:                  req.Path,
-			TargetURL:             req.TargetURL,
-			IdleConnTimeout:       req.IdleConnTimeout,
-			TLSHandshakeTimeout:   req.TLSHandshakeTimeout,
-			ExpectContinueTimeout: req.ExpectContinueTimeout,
-			MaxIdleCons:           req.MaxIdleCons,
-			MaxIdleConsPerHost:    req.MaxIdleConsPerHost,
-			MaxConsPerHost:        req.MaxConsPerHost,
-			ResponseHeaderTimeout: req.ResponseHeaderTimeout,
-			Enabled:               false,
+		route := &routemodel.Route{
+			Path:                  cmd.Path,
+			TargetURL:             cmd.TargetURL,
+			IdleConnTimeout:       cmd.IdleConnTimeout,
+			ExpectContinueTimeout: cmd.ExpectContinueTimeout,
+			TLSHandshakeTimeout:   cmd.TLSHandshakeTimeout,
+			MaxIdleCons:           cmd.MaxIdleCons,
+			MaxIdleConsPerHost:    cmd.MaxIdleConsPerHost,
+			MaxConsPerHost:        cmd.MaxConsPerHost,
+			ResponseHeaderTimeout: cmd.ResponseHeaderTimeout,
 		}
 
 		if err := txRepo.Create(ctx, route); err != nil {
-			if errors.Is(err, gorm.ErrDuplicatedKey) {
-				return inerrors.NewAlreadyExistsErrorUndetailed("route with the same path already exists")
+			if errors.Is(err, database.ErrDuplicatedKey) {
+				return inerrors.NewAlreadyExistsError("Route with the same path already exists.")
 			}
-			s.logger.Error("failed to create route", zap.Error(err))
+			s.logger.Error("failed to create route", zap.String("path", cmd.Path), zap.Error(err))
 			return fmt.Errorf("failed to create route: %w", err)
 		}
+
+		if err := s.createMethods(ctx, txMethodRepo, route.ID, cmd); err != nil {
+			return err
+		}
+
+		refetched, err := s.refetchRoute(ctx, txRepo, route.ID)
+		if err != nil {
+			return err
+		}
+		created = refetched
 		return nil
 	})
 	if err != nil {
 		return nil, err
 	}
-	return route, nil
+	return created, nil
 }
 
-func (s *Service) Update(ctx context.Context, req *routemodel.UpdateRequest) (map[string]any, error) {
-	if err := req.Validate(); err != nil {
-		return nil, inerrors.NewValidationErrorUndetailed(err)
+func (s *Service) Update(ctx context.Context, cmd UpdateCommand) (*routemodel.Route, error) {
+	if err := cmd.Validate(); err != nil {
+		return nil, inerrors.NewValidationError("", err)
 	}
-	var updates map[string]any
-	err := s.routeRepo.DB().Transaction(func(tx *gorm.DB) error {
-		txRepo := s.routeRepo.WithTx(tx)
 
-		s.logger.Debug("updating route", zap.String("route_id", req.ID))
-		route, err := s.getInTx(ctx, txRepo, uuid.MustParse(req.ID))
+	var updated *routemodel.Route
+	err := s.routeRepo.Transaction(ctx, func(txRepo routerepo.Repository) error {
+		route, err := s.getRoute(ctx, txRepo, cmd.ID)
 		if err != nil {
 			return err
 		}
 		if route.Enabled {
-			return inerrors.NewConflictErrorUndetailed("cannot update an enabled route, please disable it first")
+			return inerrors.NewConflictError("Cannot update an enabled route, please disable it first.")
 		}
 
-		updates = buildUpdates(route, req)
-		return s.update(ctx, txRepo, route.ID, updates)
+		candidate, fields, err := applyPatch(route, cmd)
+		if err != nil {
+			return inerrors.NewValidationError("Failed to apply update.", err)
+		}
+		if err := candidate.Validate(); err != nil {
+			return inerrors.NewValidationError("Invalid route data.", err)
+		}
+
+		if err := txRepo.Update(ctx, fields, candidate, route.ID, route.Version); err != nil {
+			if errors.Is(err, database.ErrDuplicatedKey) {
+				return inerrors.NewAlreadyExistsError("Route with the same path already exists.")
+			}
+			if errors.Is(err, database.ErrOptimisticLockConflict) {
+				return inerrors.NewConflictError("Route has been modified by another process, please retry.")
+			}
+			s.logger.Error("failed to update route", zap.String("route_id", route.ID.String()), zap.Error(err))
+			return fmt.Errorf("failed to update route: %w", err)
+		}
+
+		updated, err = s.refetchRoute(ctx, txRepo, route.ID)
+		return err
 	})
 	if err != nil {
 		return nil, err
 	}
-	return updates, nil
+	return updated, nil
 }
 
-func (s *Service) Enable(ctx context.Context, req *routemodel.IDRequest) error {
-	if err := req.Validate(); err != nil {
-		return inerrors.NewValidationErrorUndetailed(err)
+func (s *Service) Enable(ctx context.Context, cmd EnableCommand) (*routemodel.Route, error) {
+	if err := cmd.Validate(); err != nil {
+		return nil, inerrors.NewValidationError("", err)
 	}
-	return s.routeRepo.DB().Transaction(func(tx *gorm.DB) error {
-		txRepo := s.routeRepo.WithTx(tx)
-		txRoutePluginRepo := s.routePluginRepo.WithTx(tx)
 
-		s.logger.Debug("enabling route", zap.String("route_id", req.ID))
-		route, err := s.getInTx(ctx, txRepo, uuid.MustParse(req.ID))
+	var enabled *routemodel.Route
+	err := s.routeRepo.Transaction(ctx, func(txRepo routerepo.Repository) error {
+		route, err := s.getRoute(ctx, txRepo, cmd.ID)
 		if err != nil {
 			return err
 		}
 		if route.Enabled {
-			return inerrors.NewConflictErrorUndetailed("route is already enabled")
+			return inerrors.NewConflictError("Route is already enabled.")
 		}
 
-		plugins, err := txRoutePluginRepo.UnpaginatedList(ctx, routepluginrepo.WithRouteIDs(route.ID), routepluginrepo.WithPreloads(routepluginrepo.PreloadPlugin))
-		if err != nil {
-			s.logger.Error("failed to retrieve route plugins for enabling", zap.String("route_id", route.ID.String()), zap.Error(err))
-			return fmt.Errorf("failed to retrieve route plugins for enabling: %w", err)
-		}
-
-		s.logger.Debug("retrieved route plugins for enabling", zap.String("route_id", route.ID.String()), zap.Int("plugin_count", len(plugins)))
-		if err := s.routeFactory.Assemble(ctx, route, plugins); err != nil {
-			s.logger.Error("failed to assemble route for enabling", zap.String("route_id", route.ID.String()), zap.Error(err))
-			return fmt.Errorf("failed to assemble route for enabling: %w", err)
-		}
-
-		s.logger.Debug("successfully assembled middleware chain for route", zap.String("route_id", route.ID.String()))
-		if _, err := txRepo.Updates(ctx, map[string]any{"enabled": true}, routerepo.WithIDs(route.ID)); err != nil {
+		if err := txRepo.Enable(ctx, route.ID, route.Version); err != nil {
+			if errors.Is(err, database.ErrOptimisticLockConflict) {
+				return inerrors.NewConflictError("Route has been modified by another process, please retry.")
+			}
 			s.logger.Error("failed to mark route as enabled", zap.String("route_id", route.ID.String()), zap.Error(err))
 			return fmt.Errorf("failed to mark route as enabled: %w", err)
 		}
 
+		refetched, err := s.refetchRoute(ctx, txRepo, route.ID)
+		if err != nil {
+			return err
+		}
+
+		if err := s.rebuilder.AssembleRoute(ctx, refetched); err != nil {
+			s.logger.Error("failed to assemble route for enabling", zap.String("route_id", route.ID.String()), zap.Error(err))
+			return fmt.Errorf("failed to assemble route for enabling: %w", err)
+		}
+
+		enabled = refetched
 		return nil
 	})
+	if err != nil {
+		return nil, err
+	}
+	return enabled, nil
 }
 
-func (s *Service) Disable(ctx context.Context, req *routemodel.IDRequest) error {
-	if err := req.Validate(); err != nil {
-		return inerrors.NewValidationErrorUndetailed(err)
+func (s *Service) Disable(ctx context.Context, cmd DisableCommand) (*routemodel.Route, error) {
+	if err := cmd.Validate(); err != nil {
+		return nil, inerrors.NewValidationError("", err)
 	}
-	return s.routeRepo.DB().Transaction(func(tx *gorm.DB) error {
-		txRepo := s.routeRepo.WithTx(tx)
 
-		s.logger.Debug("disabling route", zap.String("route_id", req.ID))
-		route, err := s.getInTx(ctx, txRepo, uuid.MustParse(req.ID))
+	var disabled *routemodel.Route
+	err := s.routeRepo.Transaction(ctx, func(txRepo routerepo.Repository) error {
+		route, err := s.getRoute(ctx, txRepo, cmd.ID)
 		if err != nil {
 			return err
 		}
 		if !route.Enabled {
-			return inerrors.NewConflictErrorUndetailed("route is already disabled")
+			return inerrors.NewConflictError("Route is already disabled.")
 		}
 
-		if err := s.routeFactory.Disassemble(route.Path); err != nil {
+		if err := s.rebuilder.DisassembleRoute(route.Path); err != nil {
+			s.logger.Error("failed to disassemble route for disabling", zap.String("route_id", route.ID.String()), zap.Error(err))
 			return fmt.Errorf("failed to disassemble route for disabling: %w", err)
 		}
-		s.logger.Debug("successfully disassembled middleware chain for route", zap.String("route_id", route.ID.String()))
 
-		if _, err := txRepo.Updates(ctx, map[string]any{"enabled": false}, routerepo.WithIDs(route.ID)); err != nil {
+		if err := txRepo.Disable(ctx, route.ID, route.Version); err != nil {
+			if errors.Is(err, database.ErrOptimisticLockConflict) {
+				return inerrors.NewConflictError("Route has been modified by another process, please retry.")
+			}
 			s.logger.Error("failed to mark route as disabled", zap.String("route_id", route.ID.String()), zap.Error(err))
 			return fmt.Errorf("failed to mark route as disabled: %w", err)
 		}
+
+		refetched, err := s.refetchRoute(ctx, txRepo, route.ID)
+		if err != nil {
+			return err
+		}
+		disabled = refetched
 		return nil
 	})
+	if err != nil {
+		return nil, err
+	}
+	return disabled, nil
 }
 
-func (s *Service) Delete(ctx context.Context, req *routemodel.IDRequest) error {
-	if err := req.Validate(); err != nil {
-		return inerrors.NewValidationErrorUndetailed(err)
+func (s *Service) Delete(ctx context.Context, cmd DeleteCommand) error {
+	if err := cmd.Validate(); err != nil {
+		return inerrors.NewValidationError("", err)
 	}
-	return s.routeRepo.DB().Transaction(func(tx *gorm.DB) error {
-		txRepo := s.routeRepo.WithTx(tx)
+	return s.routeRepo.Transaction(ctx, func(txRepo routerepo.Repository) error {
+		txDeploymentRepo := s.deploymentRepo.WithTx(txRepo)
 
-		s.logger.Debug("deleting route", zap.String("route_id", req.ID))
-
-		route, err := s.getInTx(ctx, txRepo, uuid.MustParse(req.ID))
+		route, err := s.getRoute(ctx, txRepo, cmd.ID)
 		if err != nil {
 			return err
 		}
 		if route.Enabled {
-			return inerrors.NewConflictErrorUndetailed("cannot delete an enabled route, please disable it first")
+			return inerrors.NewConflictError("Cannot delete an enabled route, please disable it first.")
 		}
-		if _, err := txRepo.Delete(ctx, routerepo.WithIDs(route.ID)); err != nil {
+
+		activeDeployments, err := txDeploymentRepo.Count(ctx, deploymentrepo.WithRouteIDs(route.ID), deploymentrepo.WithEnabled(true))
+		if err != nil {
+			s.logger.Error("failed to count active deployments for route", zap.String("route_id", route.ID.String()), zap.Error(err))
+			return fmt.Errorf("failed to count active deployments for route: %w", err)
+		}
+		if activeDeployments > 0 {
+			return inerrors.NewConflictError("Cannot delete route with active deployments.")
+		}
+
+		if err := txDeploymentRepo.Delete(ctx, deploymentrepo.WithRouteIDs(route.ID), deploymentrepo.WithForceBatch()); err != nil {
+			s.logger.Error("failed to delete deployments for route", zap.String("route_id", route.ID.String()), zap.Error(err))
+			return fmt.Errorf("failed to delete deployments for route: %w", err)
+		}
+
+		if err := txRepo.Delete(ctx, route.ID, route.Version); err != nil {
+			if errors.Is(err, database.ErrOptimisticLockConflict) {
+				return inerrors.NewConflictError("Route has been modified by another process, please retry.")
+			}
+			s.logger.Error("failed to delete route", zap.String("route_id", route.ID.String()), zap.Error(err))
 			return fmt.Errorf("failed to delete route: %w", err)
 		}
 		return nil

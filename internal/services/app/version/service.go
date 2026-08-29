@@ -105,7 +105,7 @@ func (s *Service) Create(ctx context.Context, cmd CreateCommand) (*versionmodel.
 		txAppRepo := s.appRepo.WithTx(txRepo)
 		txObjectRepo := s.objectRepo.WithTx(txRepo)
 
-		app, err := s.lockApp(ctx, txAppRepo, cmd.AppID, apprepo.WithFields("id", "status"))
+		app, err := s.getApp(ctx, txAppRepo, cmd.AppID, apprepo.WithFields("id", "status"))
 		if err != nil {
 			return err
 		}
@@ -113,7 +113,7 @@ func (s *Service) Create(ctx context.Context, cmd CreateCommand) (*versionmodel.
 			return serviceerrors.NewConflictError("Cannot create version for archived app.")
 		}
 
-		object, err := s.lockObject(ctx, txObjectRepo, cmd.ArtifactObjectID)
+		object, err := s.getObject(ctx, txObjectRepo, cmd.ArtifactObjectID)
 		if err != nil {
 			return err
 		}
@@ -163,12 +163,12 @@ func (s *Service) Delete(ctx context.Context, cmd DeleteCommand) error {
 	return s.appVersionRepo.Transaction(ctx, func(txRepo versionrepo.Repository) error {
 		txAppRepo := s.appRepo.WithTx(txRepo)
 
-		version, err := s.lockVersion(ctx, txRepo, cmd.ID)
+		version, err := s.getVersion(ctx, txRepo, cmd.ID)
 		if err != nil {
 			return err
 		}
 
-		app, err := s.lockApp(ctx, txAppRepo, version.AppID, apprepo.WithFields("id", "status"))
+		app, err := s.getApp(ctx, txAppRepo, version.AppID, apprepo.WithFields("id", "status"))
 		if err != nil {
 			return err
 		}

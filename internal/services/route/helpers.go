@@ -22,13 +22,141 @@ import (
 	"fmt"
 
 	"github.com/google/uuid"
+	"github.com/mikhail5545/wasmforge/internal/database"
 	routerepo "github.com/mikhail5545/wasmforge/internal/database/route"
+	methodrepo "github.com/mikhail5545/wasmforge/internal/database/route/method"
 	inerrors "github.com/mikhail5545/wasmforge/internal/errors"
 	routemodel "github.com/mikhail5545/wasmforge/internal/models/route"
-	"github.com/mikhail5545/wasmforge/internal/util/patch"
+	methodmodel "github.com/mikhail5545/wasmforge/internal/models/route/method"
 	"go.uber.org/zap"
-	"gorm.io/gorm"
+	"gorm.io/datatypes"
 )
+
+func disambiguateIdentifier(cmd GetCommand) (routerepo.FilterOption, error) {
+	if cmd.ID != nil {
+		return routerepo.WithIDs(*cmd.ID), nil
+	}
+	if cmd.Path != nil {
+		return routerepo.WithPaths(*cmd.Path), nil
+	}
+	return nil, inerrors.NewInvalidArgumentError("Either ID or Path must be provided.")
+}
+
+func (s *Service) createMethods(ctx context.Context, txRepo methodrepo.Repository, routeID uuid.UUID, cmd CreateCommand) error {
+	if len(cmd.Methods) == 0 {
+		return nil
+	}
+
+	seen := make(map[string]struct{})
+	methods := make([]*methodmodel.RouteMethod, 0, len(cmd.Methods))
+	for _, spec := range cmd.Methods {
+		if _, exists := seen[spec.Method]; exists {
+			return inerrors.NewValidationError("Duplicated route method: " + spec.Method)
+		}
+		seen[spec.Method] = struct{}{}
+
+		method := &methodmodel.RouteMethod{
+			RouteID:                routeID,
+			Method:                 spec.Method,
+			MaxRequestPayloadBytes: spec.MaxRequestPayloadBytes,
+			RequestTimeoutMs:       spec.RequestTimeoutMs,
+			ResponseTimeoutMs:      spec.ResponseTimeoutMs,
+			RateLimitPerMinute:     spec.RateLimitPerMinute,
+			RequireAuthentication:  spec.RequireAuthentication,
+			AllowedAuthSchemes:     datatypes.JSON(spec.AllowedAuthSchemes),
+			Metadata:               datatypes.JSON(spec.Metadata),
+		}
+		methods = append(methods, method)
+	}
+	if err := txRepo.Create(ctx, methods...); err != nil {
+		if errors.Is(err, database.ErrDuplicatedKey) {
+			return inerrors.NewAlreadyExistsError("Route method with the same http method already exists for this route.")
+		}
+		s.logger.Error("failed to create route methods", zap.String("route_id", routeID.String()), zap.Error(err))
+		return fmt.Errorf("failed to create route methods: %w", err)
+	}
+	return nil
+}
+
+func (s *Service) getRoute(ctx context.Context, txRepo routerepo.Repository, id uuid.UUID) (*routemodel.Route, error) {
+	route, err := txRepo.Get(ctx, routerepo.WithIDs(id))
+	if err != nil {
+		if errors.Is(err, database.ErrNotFound) {
+			return nil, inerrors.NewNotFoundError("Route not found.")
+		}
+		s.logger.Error("failed to lock route", zap.String("route_id", id.String()), zap.Error(err))
+		return nil, fmt.Errorf("failed to lock route: %w", err)
+	}
+	return route, nil
+}
+
+func (s *Service) refetchRoute(ctx context.Context, txRepo routerepo.Repository, id uuid.UUID) (*routemodel.Route, error) {
+	route, err := txRepo.Get(ctx, routerepo.WithIDs(id), routerepo.WithPreloads(routerepo.PreloadMethods))
+	if err != nil {
+		s.logger.Error("failed to refetch route", zap.String("route_id", id.String()), zap.Error(err))
+		return nil, fmt.Errorf("failed to refetch route: %w", err)
+	}
+	return route, nil
+}
+
+func applyPatch(route *routemodel.Route, cmd UpdateCommand) (*routemodel.Route, []string, error) {
+	fields := make([]string, 0)
+	candidate := *route
+
+	if cmd.Path.Set {
+		if cmd.Path.Value == nil {
+			return nil, nil, fmt.Errorf("path cannot be set to nil")
+		}
+		candidate.Path = *cmd.Path.Value
+		fields = append(fields, "path")
+	}
+	if cmd.TargetURL.Set {
+		if cmd.TargetURL.Value == nil {
+			return nil, nil, fmt.Errorf("target_url cannot be set to nil")
+		}
+		candidate.TargetURL = *cmd.TargetURL.Value
+		fields = append(fields, "target_url")
+	}
+	if cmd.IdleConnTimeout.Set {
+		if cmd.IdleConnTimeout.Value == nil {
+			return nil, nil, fmt.Errorf("idle_conn_timeout cannot be set to nil")
+		}
+		candidate.IdleConnTimeout = *cmd.IdleConnTimeout.Value
+		fields = append(fields, "idle_conn_timeout")
+	}
+	if cmd.TLSHandshakeTimeout.Set {
+		if cmd.TLSHandshakeTimeout.Value == nil {
+			return nil, nil, fmt.Errorf("tls_handshake_timeout cannot be set to nil")
+		}
+		candidate.TLSHandshakeTimeout = *cmd.TLSHandshakeTimeout.Value
+		fields = append(fields, "tls_handshake_timeout")
+	}
+	if cmd.ExpectContinueTimeout.Set {
+		if cmd.ExpectContinueTimeout.Value == nil {
+			return nil, nil, fmt.Errorf("expect_continue_timeout cannot be set to nil")
+		}
+		candidate.ExpectContinueTimeout = *cmd.ExpectContinueTimeout.Value
+		fields = append(fields, "expect_continue_timeout")
+	}
+	if cmd.MaxIdleCons.Set {
+		candidate.MaxIdleCons = cmd.MaxIdleCons.Value
+		fields = append(fields, "max_idle_cons")
+	}
+	if cmd.MaxIdleConsPerHost.Set {
+		candidate.MaxIdleConsPerHost = cmd.MaxIdleConsPerHost.Value
+		fields = append(fields, "max_idle_cons_per_host")
+	}
+	if cmd.MaxConsPerHost.Set {
+		candidate.MaxConsPerHost = cmd.MaxConsPerHost.Value
+		fields = append(fields, "max_cons_per_host")
+	}
+	if cmd.ResponseHeaderTimeout.Set {
+		candidate.ResponseHeaderTimeout = cmd.ResponseHeaderTimeout.Value
+		fields = append(fields, "response_header_timeout")
+	}
+
+	return &candidate, fields, nil
+}
 
 func extractIdentifier(req *routemodel.GetRequest) (opt routerepo.FilterOption, err error) {
 	if err := req.Validate(); err != nil {
@@ -46,46 +174,4 @@ func extractIdentifier(req *routemodel.GetRequest) (opt routerepo.FilterOption, 
 	default:
 		return nil, inerrors.NewInvalidArgumentErrorUndetailed("either id or path must be provided")
 	}
-}
-
-func (s *Service) getInTx(ctx context.Context, txRepo routerepo.Repository, id uuid.UUID) (*routemodel.Route, error) {
-	route, err := txRepo.Get(ctx, routerepo.WithIDs(id))
-	if err != nil {
-		if errors.Is(err, gorm.ErrRecordNotFound) {
-			return nil, inerrors.NewNotFoundErrorUndetailed("route does not exist")
-		}
-		s.logger.Error("failed to retrieve route", zap.String("route_id", id.String()), zap.Error(err))
-		return nil, fmt.Errorf("failed to retrieve route: %w", err)
-	}
-	return route, nil
-}
-
-func (s *Service) update(ctx context.Context, txRepo routerepo.Repository, id uuid.UUID, updates map[string]any) error {
-	if len(updates) == 0 {
-		return nil
-	}
-	if _, err := txRepo.Updates(ctx, updates, routerepo.WithIDs(id)); err != nil {
-		if errors.Is(err, gorm.ErrDuplicatedKey) {
-			return inerrors.NewAlreadyExistsErrorUndetailed("route with the same path already exists")
-		}
-		s.logger.Error("failed to update route", zap.String("route_id", id.String()), zap.Any("updates", updates), zap.Error(err))
-		return fmt.Errorf("failed to update route: %w", err)
-	}
-	return nil
-}
-
-func buildUpdates(existing *routemodel.Route, req *routemodel.UpdateRequest) map[string]any {
-	updates := make(map[string]any)
-
-	patch.UpdateIfChanged(updates, "path", req.Path, &existing.Path)
-	patch.UpdateIfChanged(updates, "target_url", req.TargetURL, &existing.TargetURL)
-	patch.UpdateIfChanged(updates, "idle_conn_timeout", req.IdleConnTimeout, &existing.IdleConnTimeout)
-	patch.UpdateIfChanged(updates, "tls_handshake_timeout", req.TLSHandshakeTimeout, &existing.TLSHandshakeTimeout)
-	patch.UpdateIfChanged(updates, "expect_continue_timeout", req.ExpectContinueTimeout, &existing.ExpectContinueTimeout)
-	patch.UpdateIfChanged(updates, "max_idle_cons", req.MaxIdleCons, existing.MaxIdleCons)
-	patch.UpdateIfChanged(updates, "max_idle_cons_per_host", req.MaxIdleConsPerHost, existing.MaxIdleConsPerHost)
-	patch.UpdateIfChanged(updates, "max_cons_per_host", req.MaxConsPerHost, existing.MaxConsPerHost)
-	patch.UpdateIfChanged(updates, "response_header_timeout", req.ResponseHeaderTimeout, existing.ResponseHeaderTimeout)
-
-	return updates
 }

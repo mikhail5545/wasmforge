@@ -49,7 +49,7 @@ func (h *Handler) Get(c *echo.Context) error {
 	req := &routemodel.GetRequest{}
 	if err := validationutil.IsValidUUIDv7(decoded); err == nil {
 		req.ID = &decoded
-	} else if err := validationutil.IsValidPath(decoded); err == nil {
+	} else if err := validationutil.ValidatePath(decoded); err == nil {
 		req.Path = &decoded
 	} else {
 		return echo.NewHTTPError(http.StatusBadRequest, "invalid route identifier format")

@@ -1,6 +1,5 @@
 /*
  * Copyright (c) 2026. Mikhail Kulik.
- *
  * Licensed under the Apache License, Version 2.0 (the "License");
  * you may not use this file except in compliance with the License.
  * You may obtain a copy of the License at
@@ -20,23 +19,24 @@ import (
 	"time"
 
 	"github.com/google/uuid"
+	"gorm.io/datatypes"
 	"gorm.io/gorm"
 )
 
 type RouteMethod struct {
 	ID        uuid.UUID `gorm:"primaryKey;type:uuid" json:"id"`
-	CreatedAt time.Time `json:"created_at"`
-	UpdatedAt time.Time `json:"updated_at"`
+	CreatedAt time.Time `json:"createdAt"`
+	UpdatedAt time.Time `json:"updatedAt"`
 
-	RouteID                uuid.UUID `gorm:"type:uuid;not null;index;uniqueIndex:idx_route_method" json:"route_id"`
-	Method                 string    `gorm:"type:varchar(16);not null;index;uniqueIndex:idx_route_method" json:"method"`
-	MaxRequestPayloadBytes *int64    `json:"max_request_payload_bytes,omitempty"`
-	RequestTimeoutMs       *int      `json:"request_timeout_ms,omitempty"`
-	ResponseTimeoutMs      *int      `json:"response_timeout_ms,omitempty"`
-	RateLimitPerMinute     *int      `json:"rate_limit_per_minute,omitempty"`
-	RequireAuthentication  bool      `gorm:"default:false" json:"require_authentication"`
-	AllowedAuthSchemes     string    `gorm:"type:jsonb" json:"allowed_auth_schemes,omitempty"`
-	Metadata               string    `gorm:"type:jsonb" json:"metadata,omitempty"`
+	RouteID                uuid.UUID      `gorm:"type:uuid;not null;index;uniqueIndex:idx_route_method,priority:1" json:"routeId"`
+	Method                 string         `gorm:"type:varchar(16);not null;index;uniqueIndex:idx_route_method,priority:2" json:"method"`
+	MaxRequestPayloadBytes *int64         `json:"maxRequestPayloadBytes,omitempty"`
+	RequestTimeoutMs       *int           `json:"requestTimeoutMs,omitempty"`
+	ResponseTimeoutMs      *int           `json:"responseTimeoutMs,omitempty"`
+	RateLimitPerMinute     *int           `json:"rateLimitPerMinute,omitempty"`
+	RequireAuthentication  bool           `gorm:"default:false" json:"requireAuthentication"`
+	AllowedAuthSchemes     datatypes.JSON `gorm:"type:jsonb" json:"allowedAuthSchemes,omitempty"`
+	Metadata               datatypes.JSON `gorm:"type:jsonb" json:"metadata,omitempty"`
 }
 
 func (*RouteMethod) TableName() string {

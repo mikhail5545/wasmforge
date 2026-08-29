@@ -46,6 +46,9 @@ type App struct {
 	UpdatedAt time.Time      `json:"updatedAt"`
 	DeletedAt gorm.DeletedAt `gorm:"index" json:"deletedAt"`
 
+	// Version is used for optimistic locking. It is automatically incremented by GORM on each update.
+	Version int64 `gorm:"not null;default:0" json:"-"`
+
 	Name        string  `gorm:"type:varchar(128);not null" json:"name"`
 	Slug        string  `gorm:"type:varchar(128);not null;uniqueIndex:idx_apps_project_slug,priority:2" json:"slug"`
 	Description *string `gorm:"type:text" json:"description,omitempty"`

@@ -95,7 +95,7 @@ func (s *Service) Create(ctx context.Context, cmd CreateCommand) (*appmodel.App,
 	err := s.appRepo.Transaction(ctx, func(txRepo apprepo.Repository) error {
 		txProjectRepo := s.projectRepo.WithTx(txRepo)
 
-		project, err := s.lockProject(ctx, txProjectRepo, cmd.ProjectID)
+		project, err := s.getProject(ctx, txProjectRepo, cmd.ProjectID)
 		if err != nil {
 			return err
 		}
@@ -139,7 +139,7 @@ func (s *Service) Update(ctx context.Context, cmd UpdateCommand) (*appmodel.App,
 	err := s.appRepo.Transaction(ctx, func(txRepo apprepo.Repository) error {
 		txProjectRepo := s.projectRepo.WithTx(txRepo)
 
-		app, err := s.lockApp(ctx, txRepo, cmd.ID)
+		app, err := s.getApp(ctx, txRepo, cmd.ID)
 		if err != nil {
 			return err
 		}
@@ -147,7 +147,7 @@ func (s *Service) Update(ctx context.Context, cmd UpdateCommand) (*appmodel.App,
 			return serviceerrors.NewConflictError("App is archived and cannot be modified.")
 		}
 
-		project, err := s.lockProject(ctx, txProjectRepo, app.ProjectID)
+		project, err := s.getProject(ctx, txProjectRepo, app.ProjectID)
 		if err != nil {
 			return err
 		}
@@ -163,9 +163,12 @@ func (s *Service) Update(ctx context.Context, cmd UpdateCommand) (*appmodel.App,
 			return serviceerrors.NewValidationError("Failed to validate updated app.", err)
 		}
 
-		if err := txRepo.Update(ctx, fields, candidate, app.ID); err != nil {
+		if err := txRepo.Update(ctx, fields, candidate, app.ID, app.Version); err != nil {
 			if errors.Is(err, database.ErrDuplicatedKey) {
 				return serviceerrors.NewAlreadyExistsError("App with the same slug already exists in the project.")
+			}
+			if errors.Is(err, database.ErrOptimisticLockConflict) {
+				return serviceerrors.NewConflictError("App has been modified by another process. Please refresh and retry.")
 			}
 			s.logger.Error("failed to update app", zap.Error(err), zap.String("app_id", app.ID.String()))
 			return fmt.Errorf("failed to update app: %w", err)
@@ -189,7 +192,7 @@ func (s *Service) Archive(ctx context.Context, cmd ArchiveCommand) (*appmodel.Ap
 	err := s.appRepo.Transaction(ctx, func(txRepo apprepo.Repository) error {
 		txDeploymentRepo := s.deploymentRepo.WithTx(txRepo)
 
-		app, err := s.lockApp(ctx, txRepo, cmd.ID)
+		app, err := s.getApp(ctx, txRepo, cmd.ID)
 		if err != nil {
 			return err
 		}
@@ -206,7 +209,10 @@ func (s *Service) Archive(ctx context.Context, cmd ArchiveCommand) (*appmodel.Ap
 			return serviceerrors.NewConflictError(fmt.Sprintf("Cannot archive app with %d enabled deployments.", enabledDeployments))
 		}
 
-		if err := txRepo.Archive(ctx, apprepo.WithIDs(app.ID)); err != nil {
+		if err := txRepo.Archive(ctx, app.ID, app.Version); err != nil {
+			if errors.Is(err, database.ErrOptimisticLockConflict) {
+				return serviceerrors.NewConflictError("App has been modified by another process. Please refresh and retry.")
+			}
 			s.logger.Error("failed to archive app", zap.Error(err), zap.String("app_id", app.ID.String()))
 			return fmt.Errorf("failed to archive app: %w", err)
 		}
@@ -229,7 +235,7 @@ func (s *Service) Restore(ctx context.Context, cmd RestoreCommand) (*appmodel.Ap
 	err := s.appRepo.Transaction(ctx, func(txRepo apprepo.Repository) error {
 		txProjectRepo := s.projectRepo.WithTx(txRepo)
 
-		app, err := s.lockApp(ctx, txRepo, cmd.ID)
+		app, err := s.getApp(ctx, txRepo, cmd.ID)
 		if err != nil {
 			return err
 		}
@@ -237,7 +243,7 @@ func (s *Service) Restore(ctx context.Context, cmd RestoreCommand) (*appmodel.Ap
 			return serviceerrors.NewConflictError("App is not archived and cannot be restored.")
 		}
 
-		project, err := s.lockProject(ctx, txProjectRepo, app.ProjectID)
+		project, err := s.getProject(ctx, txProjectRepo, app.ProjectID)
 		if err != nil {
 			return err
 		}
@@ -245,7 +251,10 @@ func (s *Service) Restore(ctx context.Context, cmd RestoreCommand) (*appmodel.Ap
 			return serviceerrors.NewConflictError("Cannot restore app because the project is archived.")
 		}
 
-		if err := txRepo.Restore(ctx, apprepo.WithIDs(app.ID)); err != nil {
+		if err := txRepo.Restore(ctx, app.ID, app.Version); err != nil {
+			if errors.Is(err, database.ErrOptimisticLockConflict) {
+				return serviceerrors.NewConflictError("App has been modified by another process. Please refresh and retry.")
+			}
 			s.logger.Error("failed to restore app", zap.Error(err), zap.String("app_id", app.ID.String()))
 			return fmt.Errorf("failed to restore app: %w", err)
 		}
@@ -268,7 +277,7 @@ func (s *Service) Delete(ctx context.Context, cmd DeleteCommand) error {
 		txAppVersionRepo := s.appVersionRepo.WithTx(txRepo)
 		txDeploymentRepo := s.deploymentRepo.WithTx(txRepo)
 
-		app, err := s.lockApp(ctx, txRepo, cmd.ID)
+		app, err := s.getApp(ctx, txRepo, cmd.ID)
 		if err != nil {
 			return err
 		}
@@ -281,12 +290,15 @@ func (s *Service) Delete(ctx context.Context, cmd DeleteCommand) error {
 			return fmt.Errorf("failed to delete app versions: %w", err)
 		}
 
-		if err := txDeploymentRepo.Delete(ctx, deploymentrepo.WithAppIDs(app.ID), deploymentrepo.WithForceBatch()); err != nil {
+		if _, err := txDeploymentRepo.BatchDelete(ctx, deploymentrepo.WithAppIDs(app.ID), deploymentrepo.WithForceBatch()); err != nil {
 			s.logger.Error("failed to delete app deployments", zap.Error(err), zap.String("app_id", app.ID.String()))
 			return fmt.Errorf("failed to delete app deployments: %w", err)
 		}
 
-		if err := txRepo.Delete(ctx, apprepo.WithIDs(app.ID)); err != nil {
+		if err := txRepo.Delete(ctx, app.ID, app.Version); err != nil {
+			if errors.Is(err, database.ErrOptimisticLockConflict) {
+				return serviceerrors.NewConflictError("App has been modified by another process. Please refresh and retry.")
+			}
 			s.logger.Error("failed to delete app", zap.Error(err), zap.String("app_id", app.ID.String()))
 			return fmt.Errorf("failed to delete app: %w", err)
 		}

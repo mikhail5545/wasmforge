@@ -36,6 +36,21 @@ type Service struct {
 	logger         *zap.Logger
 }
 
+type ServiceParams struct {
+	Manager        artifacts.Manager
+	ObjectRepo     objectrepo.Repository
+	AppVersionRepo versionrepo.Repository
+}
+
+func New(params ServiceParams, logger *zap.Logger) *Service {
+	return &Service{
+		manager:        params.Manager,
+		objectRepo:     params.ObjectRepo,
+		appVersionRepo: params.AppVersionRepo,
+		logger:         logger.Named("object-service"),
+	}
+}
+
 func (s *Service) Upload(ctx context.Context, cmd UploadCommand) (*objectmodel.ArtifactObject, error) {
 	if err := cmd.Validate(); err != nil {
 		return nil, serviceerrors.NewValidationError("", err)

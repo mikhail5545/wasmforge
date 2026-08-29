@@ -24,7 +24,6 @@ import (
 	"github.com/mikhail5545/wasmforge/internal/database"
 	versionmodel "github.com/mikhail5545/wasmforge/internal/models/app/version"
 	"gorm.io/gorm"
-	"gorm.io/gorm/clause"
 )
 
 type Repository interface {
@@ -35,7 +34,6 @@ type Repository interface {
 	List(ctx context.Context, opt ...FilterOption) ([]*versionmodel.AppVersion, string, error)
 	Count(ctx context.Context, opt ...FilterOption) (int64, error)
 	UnpaginatedList(ctx context.Context, opt ...FilterOption) ([]*versionmodel.AppVersion, error)
-	LockForUpdate(ctx context.Context, id uuid.UUID) (*versionmodel.AppVersion, error)
 	CreateArtifact(ctx context.Context, artifact *versionmodel.AppVersionArtifact) error
 	GetArtifact(ctx context.Context, versionID uuid.UUID) (*versionmodel.AppVersionArtifact, error)
 	Delete(ctx context.Context, opt ...FilterOption) error
@@ -95,20 +93,6 @@ func (r *repository) Create(ctx context.Context, version *versionmodel.AppVersio
 		return database.MapGormError(err)
 	}
 	return nil
-}
-
-func (r *repository) LockForUpdate(ctx context.Context, id uuid.UUID) (*versionmodel.AppVersion, error) {
-	var version versionmodel.AppVersion
-
-	db := r.db.WithContext(ctx).
-		Model(&versionmodel.AppVersion{}).
-		Clauses(clause.Locking{Strength: "UPDATE"}).
-		Where("id = ?", id)
-
-	if err := db.First(&version).Error; err != nil {
-		return nil, database.MapGormError(err)
-	}
-	return &version, nil
 }
 
 func (r *repository) CreateArtifact(ctx context.Context, artifact *versionmodel.AppVersionArtifact) error {

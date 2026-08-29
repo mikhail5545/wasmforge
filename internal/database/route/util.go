@@ -21,29 +21,23 @@ import (
 	"gorm.io/gorm"
 )
 
-func hasIdentifyingFilters(filter *filter) bool {
-	return len(filter.IDs) > 0 || len(filter.Paths) > 0
+func applyPreloads(db *gorm.DB, f *filter) *gorm.DB {
+	if len(f.Preloads) == 0 {
+		return db
+	}
+	for _, p := range f.Preloads {
+		db = db.Preload(string(p))
+	}
+	return db
 }
 
-func applyIdentifyingFilters(db *gorm.DB, filter *filter) *gorm.DB {
+func applyFilters(db *gorm.DB, filter *filter) *gorm.DB {
 	if len(filter.IDs) > 0 {
 		db = db.Where("id IN ?", filter.IDs)
 	}
 	if len(filter.Paths) > 0 {
 		db = db.Where("path IN ?", filter.Paths)
 	}
-	return db
-}
-
-func applyJoinFilters(db *gorm.DB, filter *filter) (*gorm.DB, bool) {
-	if len(filter.PluginIDs) > 0 {
-		return db.Joins("JOIN route_plugins ON route_plugins.route_id = routes.id").
-			Where("route_plugins.plugin_id IN ?", filter.PluginIDs), true
-	}
-	return db, false
-}
-
-func applyFilters(db *gorm.DB, filter *filter) *gorm.DB {
 	if len(filter.TargetURLs) > 0 {
 		db = db.Where("target_url IN ?", filter.TargetURLs)
 	}
@@ -59,6 +53,10 @@ func getCursorValue(route *routemodel.Route, field routemodel.OrderField) any {
 		return route.Path
 	case routemodel.OrderFieldTargetURL:
 		return route.TargetURL
+	case routemodel.OrderFieldEnabled:
+		return route.Enabled
+	case routemodel.OrderFieldUpdatedAt:
+		return route.UpdatedAt
 	case routemodel.OrderFieldCreatedAt:
 		fallthrough
 	default:

@@ -18,32 +18,41 @@ package method
 
 import (
 	"github.com/google/uuid"
-	"github.com/mikhail5545/wasmforge/internal/database/util"
+	stringsutil "github.com/mikhail5545/wasmforge/internal/util/strings"
+	uuidutil "github.com/mikhail5545/wasmforge/internal/util/uuid"
 )
 
 type filter struct {
 	IDs      uuid.UUIDs
 	RouteIDs uuid.UUIDs
 	Methods  []string
+
+	ForceBatch bool
 }
 
 type FilterOption func(*filter)
 
 func WithIDs(ids ...uuid.UUID) FilterOption {
 	return func(filter *filter) {
-		filter.IDs = util.CleanUUIDs(ids)
+		filter.IDs = uuidutil.Clean(ids)
 	}
 }
 
 func WithRouteIDs(routeIDs ...uuid.UUID) FilterOption {
 	return func(filter *filter) {
-		filter.RouteIDs = util.CleanUUIDs(routeIDs)
+		filter.RouteIDs = uuidutil.Clean(routeIDs)
 	}
 }
 
 func WithMethods(methods ...string) FilterOption {
 	return func(filter *filter) {
-		filter.Methods = util.CleanStrings(methods)
+		filter.Methods = stringsutil.Clean(methods)
+	}
+}
+
+func WithForceBatch() FilterOption {
+	return func(filter *filter) {
+		filter.ForceBatch = true
 	}
 }
 
@@ -53,4 +62,16 @@ func newFilter(options ...FilterOption) *filter {
 		option(f)
 	}
 	return f
+}
+
+func (f *filter) hasSingleID() bool {
+	return len(f.IDs) == 1
+}
+
+func (f *filter) hasIdentifiersForGet() bool {
+	return len(f.IDs) == 1 || (len(f.RouteIDs) == 1 && len(f.Methods) == 1)
+}
+
+func (f *filter) hasAnyID() bool {
+	return len(f.IDs) > 0 || len(f.RouteIDs) > 0
 }

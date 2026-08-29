@@ -18,30 +18,56 @@ package method
 
 import (
 	"context"
+	"fmt"
 
+	"github.com/mikhail5545/wasmforge/internal/database"
 	methodmodel "github.com/mikhail5545/wasmforge/internal/models/route/method"
 )
 
-func (r *repository) get(ctx context.Context, filter *filter) (*methodmodel.RouteMethod, error) {
+func (r *repository) get(ctx context.Context, f *filter) (*methodmodel.RouteMethod, error) {
+	if !f.hasIdentifiersForGet() {
+		return nil, fmt.Errorf("not enough identifiers for get")
+	}
+
 	var method methodmodel.RouteMethod
 
 	db := r.db.WithContext(ctx).Model(&method)
-	db = applyFilters(db, filter)
+	db = applyFilters(db, f)
 
-	err := db.First(&method).Error
-	return &method, err
+	if err := db.First(&method).Error; err != nil {
+		return nil, database.MapGormError(err)
+	}
+	return &method, nil
 }
 
-func (r *repository) list(ctx context.Context, filter *filter) ([]*methodmodel.RouteMethod, error) {
+func (r *repository) list(ctx context.Context, f *filter) ([]*methodmodel.RouteMethod, error) {
+	if !f.hasAnyID() {
+		return nil, fmt.Errorf("not enough identifiers for list")
+	}
+
 	var methods []*methodmodel.RouteMethod
 	db := r.db.WithContext(ctx).Model(&methods)
-	db = applyFilters(db, filter)
-	err := db.Find(&methods).Error
-	return methods, err
+	db = applyFilters(db, f)
+
+	if err := db.Find(&methods).Error; err != nil {
+		return nil, database.MapGormError(err)
+	}
+	return methods, nil
 }
 
-func (r *repository) delete(ctx context.Context, filter *filter) error {
+func (r *repository) delete(ctx context.Context, f *filter) error {
+	if !f.ForceBatch && !f.hasSingleID() {
+		return fmt.Errorf("exactly one identifying filter must be specified")
+	}
+	if f.ForceBatch && !f.hasAnyID() {
+		return fmt.Errorf("at least one identifying filter must be specified for batch operations")
+	}
+
 	db := r.db.WithContext(ctx).Model(&methodmodel.RouteMethod{})
-	db = applyFilters(db, filter)
-	return db.Delete(&methodmodel.RouteMethod{}).Error
+	db = applyFilters(db, f)
+
+	if err := db.Delete(&methodmodel.RouteMethod{}).Error; err != nil {
+		return database.MapGormError(err)
+	}
+	return nil
 }

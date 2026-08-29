@@ -21,9 +21,11 @@ import (
 	"context"
 	"fmt"
 
+	"github.com/google/uuid"
 	"github.com/mikhail5545/wasmforge/internal/database"
 	"github.com/mikhail5545/wasmforge/internal/database/pagination"
 	appmodel "github.com/mikhail5545/wasmforge/internal/models/app"
+	"gorm.io/gorm"
 )
 
 func (r *repository) get(ctx context.Context, f *filter) (*appmodel.App, error) {
@@ -100,76 +102,81 @@ func (r *repository) count(ctx context.Context, f *filter) (int64, error) {
 	return count, nil
 }
 
-func (r *repository) archive(ctx context.Context, f *filter) error {
-	if !f.ForceBatch && !f.hasSingleID() {
-		return fmt.Errorf("exactly one identifying filter must be specified")
-	}
-	if f.ForceBatch && !f.hasAnyID() {
-		return fmt.Errorf("at least one identifying filter must be specified for batch operations")
-	}
-
-	db := r.db.WithContext(ctx)
-	db = applyFilters(db, f)
-
-	result := db.Model(&appmodel.App{}).
+func (r *repository) archive(ctx context.Context, id uuid.UUID, version int64) error {
+	result := r.db.WithContext(ctx).
+		Model(&appmodel.App{}).
+		Where("id = ? AND version = ?", id, version).
 		Where("status <> ? AND deleted_at IS NULL", appmodel.StatusArchived).
-		Delete(&appmodel.App{})
+		Updates(map[string]any{
+			"deleted_at": gorm.Expr("NOW()"),
+			"status":     appmodel.StatusArchived,
+			"version":    gorm.Expr("version + 1"),
+		})
+
 	if result.Error != nil {
 		return database.MapGormError(result.Error)
 	}
 
 	if result.RowsAffected == 0 {
-		return fmt.Errorf("no apps were archived; ensure the specified filters match existing apps that are not already archived")
+		var count int64
+		err := r.db.WithContext(ctx).Model(&appmodel.App{}).Where("id = ?", id).Count(&count).Error
+		if err != nil {
+			return database.MapGormError(err)
+		}
+		if count == 0 {
+			return database.ErrNotFound
+		}
+		return database.ErrOptimisticLockConflict
 	}
 
 	return nil
 }
 
-func (r *repository) restore(ctx context.Context, f *filter) error {
-	if !f.ForceBatch && !f.hasSingleID() {
-		return fmt.Errorf("exactly one identifying filter must be specified")
-	}
-	if f.ForceBatch && !f.hasAnyID() {
-		return fmt.Errorf("at least one identifying filter must be specified for batch operations")
-	}
-
-	db := r.db.WithContext(ctx)
-	db = applyFilters(db, f)
-
-	result := db.Model(&appmodel.App{}).
+func (r *repository) restore(ctx context.Context, id uuid.UUID, version int64) error {
+	result := r.db.WithContext(ctx).
+		Unscoped().
+		Model(&appmodel.App{}).
+		Where("id = ? AND version = ?", id, version).
 		Where("status = ? AND deleted_at IS NOT NULL", appmodel.StatusArchived).
-		Update("deleted_at", nil)
+		Updates(map[string]any{
+			"deleted_at": nil,
+			"status":     appmodel.StatusActive,
+			"version":    gorm.Expr("version + 1"),
+		})
+
 	if result.Error != nil {
 		return database.MapGormError(result.Error)
 	}
 
 	if result.RowsAffected == 0 {
-		return fmt.Errorf("no apps were restored; ensure the specified filters match existing archived apps")
+		var count int64
+		err := r.db.WithContext(ctx).Model(&appmodel.App{}).Where("id = ?", id).Count(&count).Error
+		if err != nil {
+			return database.MapGormError(err)
+		}
+		if count == 0 {
+			return database.ErrNotFound
+		}
+		return database.ErrOptimisticLockConflict
 	}
 
 	return nil
 }
 
-func (r *repository) delete(ctx context.Context, f *filter) error {
-	if !f.ForceBatch && !f.hasSingleID() {
-		return fmt.Errorf("exactly one identifying filter must be specified")
-	}
-	if f.ForceBatch && !f.hasAnyID() {
-		return fmt.Errorf("at least one identifying filter must be specified for batch operations")
-	}
-
-	db := r.db.WithContext(ctx)
-	db = applyFilters(db, f)
-
-	result := db.Unscoped().
+func (r *repository) delete(ctx context.Context, id uuid.UUID, version int64) error {
+	result := r.db.WithContext(ctx).
+		Unscoped().
+		Model(&appmodel.App{}).
+		Where("id = ? AND version = ?", id, version).
 		Where("status = ? AND deleted_at IS NOT NULL", appmodel.StatusArchived).
 		Delete(&appmodel.App{})
+
 	if result.Error != nil {
 		return database.MapGormError(result.Error)
 	}
 
 	if result.RowsAffected == 0 {
-		return fmt.Errorf("no apps were deleted; ensure the specified filters match existing archived apps")
+		return database.ErrOptimisticLockConflict
 	}
 
 	return nil

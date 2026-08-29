@@ -18,17 +18,21 @@ package route
 
 import (
 	"github.com/google/uuid"
-	"github.com/mikhail5545/wasmforge/internal/database/util"
 	"github.com/mikhail5545/wasmforge/internal/models/route"
+	stringsutil "github.com/mikhail5545/wasmforge/internal/util/strings"
+	uuidutil "github.com/mikhail5545/wasmforge/internal/util/uuid"
 )
 
 type filter struct {
 	IDs        uuid.UUIDs
-	PluginIDs  uuid.UUIDs
 	Paths      []string
 	TargetURLs []string
 
 	Enabled *bool
+
+	ForceBatch bool
+
+	Preloads []Preload
 
 	OrderField     route.OrderField
 	OrderDirection string
@@ -41,31 +45,37 @@ type FilterOption func(*filter)
 
 func WithIDs(ids ...uuid.UUID) FilterOption {
 	return func(f *filter) {
-		f.IDs = util.CleanUUIDs(ids)
-	}
-}
-
-func WithPluginIDs(pluginIDs ...uuid.UUID) FilterOption {
-	return func(f *filter) {
-		f.PluginIDs = util.CleanUUIDs(pluginIDs)
+		f.IDs = uuidutil.Clean(ids)
 	}
 }
 
 func WithPaths(paths ...string) FilterOption {
 	return func(f *filter) {
-		f.Paths = util.CleanStrings(paths)
+		f.Paths = stringsutil.Clean(paths)
 	}
 }
 
 func WithTargetURLs(targetURLs ...string) FilterOption {
 	return func(f *filter) {
-		f.TargetURLs = util.CleanStrings(targetURLs)
+		f.TargetURLs = stringsutil.Clean(targetURLs)
 	}
 }
 
 func WithEnabled(enabled *bool) FilterOption {
 	return func(f *filter) {
 		f.Enabled = enabled
+	}
+}
+
+func WithForceBatch() FilterOption {
+	return func(f *filter) {
+		f.ForceBatch = true
+	}
+}
+
+func WithPreloads(preloads ...Preload) FilterOption {
+	return func(f *filter) {
+		f.Preloads = preloads
 	}
 }
 
@@ -89,4 +99,16 @@ func newFilter(opts ...FilterOption) *filter {
 		opt(f)
 	}
 	return f
+}
+
+func (f *filter) hasSingleID() bool {
+	return len(f.IDs) == 1
+}
+
+func (f *filter) hasSinglePath() bool {
+	return len(f.Paths) == 1
+}
+
+func (f *filter) hasAnyID() bool {
+	return len(f.IDs) > 0
 }

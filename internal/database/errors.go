@@ -30,6 +30,7 @@ var (
 	ErrDuplicatedKey           = errors.New("duplicated key")
 	ErrCheckConstraintViolated = errors.New("check constraint violated")
 	ErrInvalidTransaction      = errors.New("invalid transaction")
+	ErrOptimisticLockConflict  = errors.New("optimistic lock conflict")
 )
 
 func NewNotFoundError(v ...any) error {
@@ -50,6 +51,10 @@ func NewCheckConstraintViolatedError(v ...any) error {
 
 func NewInvalidTransactionError(v ...any) error {
 	return fmt.Errorf("%w: %v", ErrInvalidTransaction, v)
+}
+
+func NewOptimisticLockConflictError(v ...any) error {
+	return fmt.Errorf("%w: %v", ErrOptimisticLockConflict, v)
 }
 
 func MapGormError(err error) error {

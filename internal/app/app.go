@@ -73,7 +73,7 @@ func New(cfg *Config, runtimes ...core.Runtime) (*App, error) {
 }
 
 func (a *App) Init(ctx context.Context) error {
-	db, err := database.New(a.cfg.DatabaseConfig.DSN)
+	db, err := database.New()
 	if err != nil {
 		a.logger.Error("failed to connect to database", zap.Error(err))
 		return err

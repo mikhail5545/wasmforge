@@ -51,11 +51,7 @@ func main() {
 }
 
 func parseArgs() *app.Config {
-	cfg := &app.Config{
-		DatabaseConfig: app.DatabaseConfig{
-			DSN: "./wasmforge.db",
-		},
-	}
+	cfg := &app.Config{}
 
 	help := pflag.BoolP("help", "h", false, "Show this help message")
 

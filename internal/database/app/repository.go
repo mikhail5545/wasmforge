@@ -38,13 +38,13 @@ type Repository interface {
 	UnpaginatedList(ctx context.Context, opt ...FilterOption) ([]*appmodel.App, error)
 	Count(ctx context.Context, opt ...FilterOption) (int64, error)
 	Create(ctx context.Context, apps ...*appmodel.App) error
-	Archive(ctx context.Context, opt ...FilterOption) error
-	Restore(ctx context.Context, opt ...FilterOption) error
-	Delete(ctx context.Context, opt ...FilterOption) error
+	Archive(ctx context.Context, id uuid.UUID, version int64) error
+	Restore(ctx context.Context, id uuid.UUID, version int64) error
+	Delete(ctx context.Context, id uuid.UUID, version int64) error
 	// LockForUpdate locks an app record for update.
 	// Only WithFields filter option is supported. Other filter options will be ignored.
 	LockForUpdate(ctx context.Context, id uuid.UUID, opt ...FilterOption) (*appmodel.App, error)
-	Update(ctx context.Context, fields []string, model *appmodel.App, id uuid.UUID) error
+	Update(ctx context.Context, fields []string, model *appmodel.App, id uuid.UUID, version int64) error
 }
 
 type repository struct {
@@ -91,16 +91,16 @@ func (r *repository) Create(ctx context.Context, apps ...*appmodel.App) error {
 	return r.db.WithContext(ctx).Create(&apps).Error
 }
 
-func (r *repository) Archive(ctx context.Context, opt ...FilterOption) error {
-	return r.archive(ctx, newFilter(opt...))
+func (r *repository) Archive(ctx context.Context, id uuid.UUID, version int64) error {
+	return r.archive(ctx, id, version)
 }
 
-func (r *repository) Restore(ctx context.Context, opt ...FilterOption) error {
-	return r.restore(ctx, newFilter(opt...))
+func (r *repository) Restore(ctx context.Context, id uuid.UUID, version int64) error {
+	return r.restore(ctx, id, version)
 }
 
-func (r *repository) Delete(ctx context.Context, opt ...FilterOption) error {
-	return r.delete(ctx, newFilter(opt...))
+func (r *repository) Delete(ctx context.Context, id uuid.UUID, version int64) error {
+	return r.delete(ctx, id, version)
 }
 
 // LockForUpdate locks an app record for update.
@@ -125,14 +125,17 @@ func (r *repository) LockForUpdate(ctx context.Context, id uuid.UUID, opt ...Fil
 	return &app, nil
 }
 
-func (r *repository) Update(ctx context.Context, fields []string, model *appmodel.App, id uuid.UUID) error {
+func (r *repository) Update(ctx context.Context, fields []string, model *appmodel.App, id uuid.UUID, version int64) error {
 	if len(fields) == 0 {
 		return nil
 	}
 
+	model.Version += 1
+	fields = append(fields, "version")
+
 	res := r.db.WithContext(ctx).
 		Model(&appmodel.App{}).
-		Where("id = ?", id).
+		Where("id = ? AND version = ?", id, version).
 		Select(fields).
 		Updates(model)
 
@@ -140,7 +143,14 @@ func (r *repository) Update(ctx context.Context, fields []string, model *appmode
 		return database.MapGormError(res.Error)
 	}
 	if res.RowsAffected == 0 {
-		return gorm.ErrRecordNotFound
+		var count int64
+		if err := r.db.WithContext(ctx).Model(&appmodel.App{}).Where("id = ?", id).Count(&count).Error; err != nil {
+			return database.MapGormError(err)
+		}
+		if count == 0 {
+			return database.ErrNotFound
+		}
+		return database.ErrOptimisticLockConflict
 	}
 	return nil
 }

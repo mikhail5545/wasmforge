@@ -19,6 +19,8 @@ package route
 import (
 	"context"
 
+	"github.com/google/uuid"
+	"github.com/mikhail5545/wasmforge/internal/database"
 	routemodel "github.com/mikhail5545/wasmforge/internal/models/route"
 	"gorm.io/gorm"
 )
@@ -28,19 +30,30 @@ import (
 type (
 	Repository interface {
 		DB() *gorm.DB
-		WithTx(tx *gorm.DB) Repository
+		WithTx(databased database.Databased) Repository
+		Transaction(ctx context.Context, fn func(Repository) error) error
 		Get(ctx context.Context, opt ...FilterOption) (*routemodel.Route, error)
 		List(ctx context.Context, opt ...FilterOption) ([]*routemodel.Route, string, error)
 		UnpaginatedList(ctx context.Context, opt ...FilterOption) ([]*routemodel.Route, error)
 		Create(ctx context.Context, route *routemodel.Route) error
-		Update(ctx context.Context, route *routemodel.Route) error
-		Updates(ctx context.Context, updates map[string]any, opt ...FilterOption) (int64, error)
-		Delete(ctx context.Context, opt ...FilterOption) (int64, error)
+		Update(ctx context.Context, fields []string, route *routemodel.Route, id uuid.UUID, version int64) error
+		Delete(ctx context.Context, id uuid.UUID, version int64) error
+		BatchDelete(ctx context.Context, opt ...FilterOption) (int64, error)
+		Enable(ctx context.Context, id uuid.UUID, version int64) error
+		Disable(ctx context.Context, id uuid.UUID, version int64) error
+		BatchEnable(ctx context.Context, opt ...FilterOption) (int64, error)
+		BatchDisable(ctx context.Context, opt ...FilterOption) (int64, error)
 	}
 
 	repository struct {
 		db *gorm.DB
 	}
+)
+
+type Preload string
+
+const (
+	PreloadMethods Preload = "Methods"
 )
 
 func New(db *gorm.DB) Repository {
@@ -51,8 +64,14 @@ func (r *repository) DB() *gorm.DB {
 	return r.db
 }
 
-func (r *repository) WithTx(tx *gorm.DB) Repository {
-	return &repository{db: tx}
+func (r *repository) Transaction(ctx context.Context, fn func(Repository) error) error {
+	return r.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
+		return fn(New(tx))
+	})
+}
+
+func (r *repository) WithTx(databased database.Databased) Repository {
+	return &repository{db: databased.DB()}
 }
 
 func (r *repository) Get(ctx context.Context, opt ...FilterOption) (*routemodel.Route, error) {
@@ -68,17 +87,64 @@ func (r *repository) UnpaginatedList(ctx context.Context, opt ...FilterOption) (
 }
 
 func (r *repository) Create(ctx context.Context, route *routemodel.Route) error {
-	return r.db.WithContext(ctx).Create(route).Error
+	if err := r.db.WithContext(ctx).Create(route).Error; err != nil {
+		return database.MapGormError(err)
+	}
+	return nil
 }
 
-func (r *repository) Update(ctx context.Context, route *routemodel.Route) error {
-	return r.db.WithContext(ctx).Save(route).Error
+func (r *repository) Update(ctx context.Context, fields []string, route *routemodel.Route, id uuid.UUID, version int64) error {
+	if len(fields) == 0 {
+		return nil
+	}
+
+	route.Version += 1
+	fields = append(fields, "version")
+
+	res := r.db.WithContext(ctx).
+		Model(&routemodel.Route{}).
+		Where("id = ? AND version = ?", id, version).
+		Select(fields).
+		Updates(route)
+
+	if res.Error != nil {
+		return database.MapGormError(res.Error)
+	}
+
+	if res.RowsAffected == 0 {
+		var count int64
+		if err := r.db.WithContext(ctx).Model(&routemodel.Route{}).Where("id = ?", id).Count(&count).Error; err != nil {
+			return database.MapGormError(err)
+		}
+		if count == 0 {
+			return database.ErrNotFound
+		}
+		return database.ErrOptimisticLockConflict
+	}
+
+	return nil
 }
 
-func (r *repository) Updates(ctx context.Context, updates map[string]any, opt ...FilterOption) (int64, error) {
-	return r.updates(ctx, newFilter(opt...), updates)
+func (r *repository) Delete(ctx context.Context, id uuid.UUID, version int64) error {
+	return r.delete(ctx, id, version)
 }
 
-func (r *repository) Delete(ctx context.Context, opt ...FilterOption) (int64, error) {
-	return r.delete(ctx, newFilter(opt...))
+func (r *repository) BatchDelete(ctx context.Context, opt ...FilterOption) (int64, error) {
+	return r.batchDelete(ctx, newFilter(opt...))
+}
+
+func (r *repository) Enable(ctx context.Context, id uuid.UUID, version int64) error {
+	return r.setEnabled(ctx, id, version, true)
+}
+
+func (r *repository) BatchEnable(ctx context.Context, opt ...FilterOption) (int64, error) {
+	return r.batchSetEnabled(ctx, newFilter(opt...), true)
+}
+
+func (r *repository) Disable(ctx context.Context, id uuid.UUID, version int64) error {
+	return r.setEnabled(ctx, id, version, false)
+}
+
+func (r *repository) BatchDisable(ctx context.Context, opt ...FilterOption) (int64, error) {
+	return r.batchSetEnabled(ctx, newFilter(opt...), false)
 }

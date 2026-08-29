@@ -21,9 +21,11 @@ import (
 	"context"
 	"fmt"
 
+	"github.com/google/uuid"
 	"github.com/mikhail5545/wasmforge/internal/database"
 	"github.com/mikhail5545/wasmforge/internal/database/pagination"
 	"github.com/mikhail5545/wasmforge/internal/models/deployment"
+	"gorm.io/gorm"
 )
 
 func (r *repository) get(ctx context.Context, f *filter) (*deployment.Deployment, error) {
@@ -120,49 +122,87 @@ func (r *repository) updates(ctx context.Context, updates map[string]any, f *fil
 	return db.RowsAffected, nil
 }
 
-func (r *repository) delete(ctx context.Context, f *filter) error {
-	if !f.ForceBatch && !f.hasSingleID() {
-		return fmt.Errorf("exactly one identifying filter must be specified")
-	}
-	if f.ForceBatch && !f.hasAnyID() {
-		return fmt.Errorf("at least one identifying filter must be specified for batch operations")
-	}
+func (r *repository) delete(ctx context.Context, id uuid.UUID, version int64) error {
+	result := r.db.WithContext(ctx).
+		Where("id = ? AND version = ?", id, version).
+		Delete(&deployment.Deployment{})
 
-	db := r.db.WithContext(ctx).Model(&deployment.Deployment{})
-	db = applyFilters(db, f)
-
-	db = db.Where("enabled = ?", false).Delete(&deployment.Deployment{})
-	if db.Error != nil {
-		return database.MapGormError(db.Error)
+	if result.Error != nil {
+		return database.MapGormError(result.Error)
 	}
 
-	if db.RowsAffected == 0 {
-		return fmt.Errorf("no deployments were deleted; they may still be enabled")
+	if result.RowsAffected == 0 {
+		var count int64
+		if err := r.db.WithContext(ctx).Model(&deployment.Deployment{}).Where("id = ?", id).Count(&count).Error; err != nil {
+			return database.MapGormError(err)
+		}
+		if count == 0 {
+			return database.ErrNotFound
+		}
+		return database.ErrOptimisticLockConflict
 	}
-
 	return nil
 }
 
-func (r *repository) setEnabled(ctx context.Context, enabled bool, f *filter) error {
-	if !f.ForceBatch && !f.hasSingleID() {
-		return fmt.Errorf("exactly one identifying filter must be specified")
-	}
-	if f.ForceBatch && !f.hasAnyID() {
-		return fmt.Errorf("at least one identifying filter must be specified for batch operations")
+func (r *repository) batchDelete(ctx context.Context, f *filter) (int64, error) {
+	if !f.hasAnyID() {
+		return 0, fmt.Errorf("at least one identifying filter must be specified for batch operations")
 	}
 
 	db := r.db.WithContext(ctx).Model(&deployment.Deployment{})
 	db = applyFilters(db, f)
 
-	db = db.Where("enabled <> ?", enabled)
+	result := db.Delete(&deployment.Deployment{})
+	if result.Error != nil {
+		return 0, database.MapGormError(result.Error)
+	}
+	return result.RowsAffected, nil
+}
 
-	db = db.Update("enabled", enabled)
-	if db.Error != nil {
-		return database.MapGormError(db.Error)
+func (r *repository) setEnabled(ctx context.Context, enabled bool, id uuid.UUID, version int64) error {
+	result := r.db.WithContext(ctx).
+		Model(&deployment.Deployment{}).
+		Where("id = ? AND version = ?", id, version).
+		Where("enabled <> ?", enabled).
+		Updates(map[string]any{
+			"enabled": enabled,
+			"version": gorm.Expr("version + 1"),
+		})
+
+	if result.Error != nil {
+		return database.MapGormError(result.Error)
 	}
 
-	if db.RowsAffected == 0 {
-		return fmt.Errorf("no deployments were updated; they may already be in the desired state")
+	if result.RowsAffected == 0 {
+		var count int64
+		if err := r.db.WithContext(ctx).Model(&deployment.Deployment{}).Where("id = ?", id).Count(&count).Error; err != nil {
+			return database.MapGormError(err)
+		}
+		if count == 0 {
+			return database.ErrNotFound
+		}
+		return database.ErrOptimisticLockConflict
 	}
 	return nil
+}
+
+func (r *repository) batchSetEnabled(ctx context.Context, enabled bool, f *filter) (int64, error) {
+	if !f.hasAnyID() {
+		return 0, fmt.Errorf("at least one identifying filter must be specified for batch operations")
+	}
+
+	db := r.db.WithContext(ctx).Model(&deployment.Deployment{})
+	db = applyFilters(db, f)
+
+	updates := map[string]any{
+		"enabled": enabled,
+		"version": gorm.Expr("version + 1"),
+	}
+
+	result := db.Where("enabled <> ?", enabled).Updates(updates)
+	if result.Error != nil {
+		return 0, database.MapGormError(result.Error)
+	}
+
+	return result.RowsAffected, nil
 }

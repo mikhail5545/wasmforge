@@ -18,23 +18,26 @@ package method
 
 import (
 	"context"
-	"fmt"
 
+	"github.com/google/uuid"
+	"github.com/mikhail5545/wasmforge/internal/database"
 	methodmodel "github.com/mikhail5545/wasmforge/internal/models/route/method"
 	"gorm.io/gorm"
+	"gorm.io/gorm/clause"
 )
 
 //go:generate mockgen -destination=../../../mocks/database/route/method/repository.go -package=method . Repository
 
 type Repository interface {
-	WithTx(tx *gorm.DB) Repository
+	WithTx(databased database.Databased) Repository
+	Transaction(ctx context.Context, fn func(Repository) error) error
 	DB() *gorm.DB
 	Get(ctx context.Context, opt ...FilterOption) (*methodmodel.RouteMethod, error)
-	Create(ctx context.Context, method *methodmodel.RouteMethod) error
-	CreateBatch(ctx context.Context, methods []*methodmodel.RouteMethod) error
+	Create(ctx context.Context, methods ...*methodmodel.RouteMethod) error
 	List(ctx context.Context, opt ...FilterOption) ([]*methodmodel.RouteMethod, error)
-	Update(ctx context.Context, method *methodmodel.RouteMethod) error
+	Update(ctx context.Context, fields []string, method *methodmodel.RouteMethod, id uuid.UUID) error
 	Delete(ctx context.Context, opt ...FilterOption) error
+	LockForUpdate(ctx context.Context, id uuid.UUID) (*methodmodel.RouteMethod, error)
 }
 
 type repository struct {
@@ -49,24 +52,23 @@ func (r *repository) DB() *gorm.DB {
 	return r.db
 }
 
-func (r *repository) WithTx(tx *gorm.DB) Repository {
-	return &repository{db: tx}
+func (r *repository) Transaction(ctx context.Context, fn func(Repository) error) error {
+	return r.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
+		return fn(New(tx))
+	})
+}
+
+func (r *repository) WithTx(databased database.Databased) Repository {
+	return &repository{db: databased.DB()}
 }
 
 func (r *repository) Get(ctx context.Context, opt ...FilterOption) (*methodmodel.RouteMethod, error) {
 	return r.get(ctx, newFilter(opt...))
 }
 
-func (r *repository) CreateBatch(ctx context.Context, methods []*methodmodel.RouteMethod) error {
-	if err := r.db.WithContext(ctx).Create(methods).Error; err != nil {
-		return fmt.Errorf("failed to create route method: %w", err)
-	}
-	return nil
-}
-
-func (r *repository) Create(ctx context.Context, method *methodmodel.RouteMethod) error {
-	if err := r.db.WithContext(ctx).Create(method).Error; err != nil {
-		return fmt.Errorf("failed to create route method: %w", err)
+func (r *repository) Create(ctx context.Context, methods ...*methodmodel.RouteMethod) error {
+	if err := r.db.WithContext(ctx).Create(&methods).Error; err != nil {
+		return database.MapGormError(err)
 	}
 	return nil
 }
@@ -75,13 +77,37 @@ func (r *repository) List(ctx context.Context, opt ...FilterOption) ([]*methodmo
 	return r.list(ctx, newFilter(opt...))
 }
 
-func (r *repository) Update(ctx context.Context, method *methodmodel.RouteMethod) error {
-	if err := r.db.WithContext(ctx).Save(method).Error; err != nil {
-		return fmt.Errorf("failed to update route method: %w", err)
+func (r *repository) Update(ctx context.Context, fields []string, method *methodmodel.RouteMethod, id uuid.UUID) error {
+	if len(fields) == 0 {
+		return nil
 	}
+
+	db := r.db.WithContext(ctx).
+		Model(&methodmodel.RouteMethod{}).
+		Where("id = ?", id).
+		Select(fields)
+
+	if err := db.Updates(method).Error; err != nil {
+		return database.MapGormError(err)
+	}
+
 	return nil
 }
 
 func (r *repository) Delete(ctx context.Context, opt ...FilterOption) error {
 	return r.delete(ctx, newFilter(opt...))
+}
+
+func (r *repository) LockForUpdate(ctx context.Context, id uuid.UUID) (*methodmodel.RouteMethod, error) {
+	var method methodmodel.RouteMethod
+
+	db := r.db.WithContext(ctx).
+		Model(&method).
+		Clauses(clause.Locking{Strength: "UPDATE"}).
+		Where("id = ?", id)
+
+	if err := db.First(&method).Error; err != nil {
+		return nil, database.MapGormError(err)
+	}
+	return &method, nil
 }

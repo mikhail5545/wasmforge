@@ -5,22 +5,10 @@ import (
 
 	"github.com/google/uuid"
 	"github.com/mikhail5545/wasmforge/internal/database"
-	appmodel "github.com/mikhail5545/wasmforge/internal/models/app"
-	versionmodel "github.com/mikhail5545/wasmforge/internal/models/app/version"
 	deploymentmodel "github.com/mikhail5545/wasmforge/internal/models/deployment"
-	artifactmodel "github.com/mikhail5545/wasmforge/internal/models/storage/artifact"
-	storagecore "github.com/mikhail5545/wasmforge/internal/storage/core"
 	"gorm.io/gorm"
 	"gorm.io/gorm/clause"
 )
-
-type ResolvedDeployment struct {
-	Deployment deploymentmodel.Deployment
-	App        appmodel.App
-	Version    versionmodel.AppVersion
-	Artifact   artifactmodel.Artifact
-	ObjectRef  storagecore.ObjectRef
-}
 
 type Repository interface {
 	DB() *gorm.DB

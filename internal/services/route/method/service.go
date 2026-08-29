@@ -39,10 +39,17 @@ type Service struct {
 	logger     *zap.Logger
 }
 
-func New(routeRepo routerepo.Repository, methodRepo methodrepo.Repository, logger *zap.Logger) *Service {
+type ServiceParams struct {
+	RouteRepo  routerepo.Repository
+	MethodRepo methodrepo.Repository
+	Rebuilder  proxy.Rebuilder
+}
+
+func New(params ServiceParams, logger *zap.Logger) *Service {
 	return &Service{
-		routeRepo:  routeRepo,
-		methodRepo: methodRepo,
+		routeRepo:  params.RouteRepo,
+		methodRepo: params.MethodRepo,
+		rebuilder:  params.Rebuilder,
 		logger:     logger.Named("route-method-service"),
 	}
 }

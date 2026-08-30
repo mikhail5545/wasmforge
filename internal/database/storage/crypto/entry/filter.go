@@ -20,8 +20,8 @@ import (
 	"strings"
 
 	"github.com/google/uuid"
-	"github.com/mikhail5545/wasmforge/internal/database/util"
 	entrymodel "github.com/mikhail5545/wasmforge/internal/models/storage/crypto/entry"
+	uuidutil "github.com/mikhail5545/wasmforge/internal/util/uuid"
 )
 
 type filter struct {
@@ -43,19 +43,19 @@ type FilterOption func(*filter)
 
 func WithIDs(ids ...uuid.UUID) FilterOption {
 	return func(filter *filter) {
-		filter.IDs = util.CleanUUIDs(ids)
+		filter.IDs = uuidutil.Clean(ids)
 	}
 }
 
 func WithMaterialIDs(ids ...uuid.UUID) FilterOption {
 	return func(filter *filter) {
-		filter.MaterialIDs = util.CleanUUIDs(ids)
+		filter.MaterialIDs = uuidutil.Clean(ids)
 	}
 }
 
 func WithProjectIDs(ids ...uuid.UUID) FilterOption {
 	return func(filter *filter) {
-		filter.ProjectIDs = util.CleanUUIDs(ids)
+		filter.ProjectIDs = uuidutil.Clean(ids)
 	}
 }
 

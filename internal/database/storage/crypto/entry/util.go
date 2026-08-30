@@ -21,25 +21,21 @@ import (
 	"gorm.io/gorm"
 )
 
-func applyIdentityFilters(db *gorm.DB, filter *filter) *gorm.DB {
+func applyJoinFilters(db *gorm.DB, filter *filter) *gorm.DB {
+	if len(filter.ProjectIDs) > 0 {
+		return db.Joins("JOIN crypto_materials ON crypto_materials.id = crypto_material_entries.material_id").
+			Where("crypto_materials.project_id in ?", filter.ProjectIDs)
+	}
+	return db
+}
+
+func applyFilters(db *gorm.DB, filter *filter) *gorm.DB {
 	if len(filter.IDs) > 0 {
 		db = db.Where("id IN ?", filter.IDs)
 	}
 	if len(filter.MaterialIDs) > 0 {
 		db = db.Where("material_id IN ?", filter.MaterialIDs)
 	}
-	return db
-}
-
-func applyJoinFilters(db *gorm.DB, filter *filter) (*gorm.DB, bool) {
-	if len(filter.ProjectIDs) > 0 {
-		return db.Joins("JOIN crypto_materials ON crypto_materials.id = crypto_material_entries.material_id").
-			Where("crypto_materials.project_id in ?", filter.ProjectIDs), true
-	}
-	return db, false
-}
-
-func applyFilters(db *gorm.DB, filter *filter) *gorm.DB {
 	if len(filter.Positions) > 0 {
 		db = db.Where("position IN ?", filter.Positions)
 	}

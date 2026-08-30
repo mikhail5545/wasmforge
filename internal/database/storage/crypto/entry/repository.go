@@ -20,13 +20,15 @@ import (
 	"context"
 	"fmt"
 
+	"github.com/mikhail5545/wasmforge/internal/database"
 	entrymodel "github.com/mikhail5545/wasmforge/internal/models/storage/crypto/entry"
 	"gorm.io/gorm"
 )
 
 type Repository interface {
-	WithTx(tx *gorm.DB) Repository
+	WithTx(databased database.Databased) Repository
 	DB() *gorm.DB
+	Transaction(ctx context.Context, fn func(Repository) error) error
 	Get(ctx context.Context, opts ...FilterOption) (*entrymodel.CryptoMaterialEntry, error)
 	List(ctx context.Context, opts ...FilterOption) ([]*entrymodel.CryptoMaterialEntry, string, error)
 	UnpaginatedList(ctx context.Context, opts ...FilterOption) ([]*entrymodel.CryptoMaterialEntry, error)
@@ -47,8 +49,14 @@ func (r *repository) DB() *gorm.DB {
 	return r.db
 }
 
-func (r *repository) WithTx(tx *gorm.DB) Repository {
-	return &repository{db: tx}
+func (r *repository) Transaction(ctx context.Context, fn func(Repository) error) error {
+	return r.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
+		return fn(New(tx))
+	})
+}
+
+func (r *repository) WithTx(databased database.Databased) Repository {
+	return &repository{db: databased.DB()}
 }
 
 func (r *repository) Get(ctx context.Context, opts ...FilterOption) (*entrymodel.CryptoMaterialEntry, error) {

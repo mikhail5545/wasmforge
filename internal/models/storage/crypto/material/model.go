@@ -20,6 +20,7 @@ import (
 	"time"
 
 	"github.com/google/uuid"
+	"gorm.io/datatypes"
 	"gorm.io/gorm"
 )
 
@@ -38,18 +39,17 @@ func (k CryptoMaterialKind) String() string {
 
 type CryptoMaterial struct {
 	ID        uuid.UUID `gorm:"type:uuid;primaryKey" json:"id"`
-	CreatedAt time.Time `json:"created_at"`
-	UpdatedAt time.Time `json:"updated_at"`
+	CreatedAt time.Time `json:"createdAt"`
+	UpdatedAt time.Time `json:"updatedAt"`
 
-	AppID     *uuid.UUID         `gorm:"type:uuid" json:"app_id"`
-	ProjectID uuid.UUID          `gorm:"type:uuid;not null" json:"project_id"`
+	ProjectID uuid.UUID          `gorm:"type:uuid;not null;index" json:"projectId"`
 	Name      string             `gorm:"type:varchar(128)" json:"name"`
 	Kind      CryptoMaterialKind `gorm:"type:varchar(64);not null" json:"kind"`
 
 	Encrypted          bool `gorm:"default:false" json:"encrypted"`
-	HasPrivateMaterial bool `gorm:"default:false" json:"has_private_material"`
+	HasPrivateMaterial bool `gorm:"default:false" json:"hasPrivateMaterial"`
 
-	SummaryJSON string `gorm:"type:jsonb;default:'{}'" json:"summary_json,omitempty"`
+	SummaryJSON datatypes.JSON `gorm:"type:jsonb;default:'{}'" json:"summaryJson,omitempty"`
 }
 
 func (*CryptoMaterial) TableName() string {

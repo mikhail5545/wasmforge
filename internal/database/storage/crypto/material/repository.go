@@ -19,13 +19,15 @@ package material
 import (
 	"context"
 
+	"github.com/mikhail5545/wasmforge/internal/database"
 	materialmodel "github.com/mikhail5545/wasmforge/internal/models/storage/crypto/material"
 	"gorm.io/gorm"
 )
 
 type Repository interface {
 	DB() *gorm.DB
-	WithTx(tx *gorm.DB) Repository
+	WithTx(databased database.Databased) Repository
+	Transaction(ctx context.Context, fn func(Repository) error) error
 	Get(ctx context.Context, opts ...FilterOption) (*materialmodel.CryptoMaterial, error)
 	List(ctx context.Context, opts ...FilterOption) ([]*materialmodel.CryptoMaterial, string, error)
 	UnpaginatedList(ctx context.Context, opts ...FilterOption) ([]*materialmodel.CryptoMaterial, error)
@@ -46,8 +48,14 @@ func (r *repository) DB() *gorm.DB {
 	return r.db
 }
 
-func (r *repository) WithTx(tx *gorm.DB) Repository {
-	return &repository{db: tx}
+func (r *repository) WithTx(databased database.Databased) Repository {
+	return &repository{db: databased.DB()}
+}
+
+func (r *repository) Transaction(ctx context.Context, fn func(Repository) error) error {
+	return r.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
+		return fn(New(tx))
+	})
 }
 
 func (r *repository) Get(ctx context.Context, opts ...FilterOption) (*materialmodel.CryptoMaterial, error) {

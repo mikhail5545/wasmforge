@@ -20,6 +20,7 @@ import (
 	"context"
 	"fmt"
 
+	"github.com/mikhail5545/wasmforge/internal/database"
 	"github.com/mikhail5545/wasmforge/internal/database/pagination"
 	materialmodel "github.com/mikhail5545/wasmforge/internal/models/storage/crypto/material"
 )
@@ -30,25 +31,25 @@ func (r *repository) get(ctx context.Context, filter *filter) (*materialmodel.Cr
 	}
 
 	db := r.db.WithContext(ctx).Model(&materialmodel.CryptoMaterial{})
-	db = applyIdentityFilters(db, filter)
+	db = applyFilters(db, filter)
 
 	var material materialmodel.CryptoMaterial
 	if err := db.First(&material).Error; err != nil {
-		return nil, err
+		return nil, database.MapGormError(err)
 	}
 	return &material, nil
 }
 
 func (r *repository) list(ctx context.Context, filter *filter) ([]*materialmodel.CryptoMaterial, string, error) {
 	db := r.db.WithContext(ctx).Model(&materialmodel.CryptoMaterial{})
-	db = applyIdentityFilters(db, filter)
 	db = applyFilters(db, filter)
 
 	db, err := pagination.ApplyCursor(db, pagination.ApplyCursorParams{
-		PageSize:   filter.PageSize,
-		PageToken:  filter.PageToken,
-		OrderField: filter.OrderField.String(),
-		OrderDir:   filter.OrderDirection,
+		PageSize:       filter.PageSize,
+		PageToken:      filter.PageToken,
+		OrderField:     filter.OrderField.String(),
+		OrderDirection: filter.OrderDirection,
+		TableName:      (&materialmodel.CryptoMaterial{}).TableName(),
 	})
 	if err != nil {
 		return nil, "", err
@@ -56,7 +57,7 @@ func (r *repository) list(ctx context.Context, filter *filter) ([]*materialmodel
 
 	var materials []*materialmodel.CryptoMaterial
 	if err := db.Find(&materials).Error; err != nil {
-		return nil, "", err
+		return nil, "", database.MapGormError(err)
 	}
 
 	var nextPageToken string
@@ -72,12 +73,11 @@ func (r *repository) list(ctx context.Context, filter *filter) ([]*materialmodel
 
 func (r *repository) unpaginatedList(ctx context.Context, filter *filter) ([]*materialmodel.CryptoMaterial, error) {
 	db := r.db.WithContext(ctx).Model(&materialmodel.CryptoMaterial{})
-	db = applyIdentityFilters(db, filter)
 	db = applyFilters(db, filter)
 
 	var materials []*materialmodel.CryptoMaterial
 	if err := db.Find(&materials).Error; err != nil {
-		return nil, err
+		return nil, database.MapGormError(err)
 	}
 	return materials, nil
 }
@@ -88,11 +88,11 @@ func (r *repository) update(ctx context.Context, updates map[string]any, filter 
 	}
 
 	db := r.db.WithContext(ctx).Model(&materialmodel.CryptoMaterial{})
-	db = applyIdentityFilters(db, filter)
+	db = applyFilters(db, filter)
 
 	res := db.Updates(updates)
 	if err := res.Error; err != nil {
-		return 0, err
+		return 0, database.MapGormError(err)
 	}
 	return res.RowsAffected, nil
 }
@@ -103,11 +103,11 @@ func (r *repository) delete(ctx context.Context, filter *filter) (int64, error) 
 	}
 
 	db := r.db.WithContext(ctx).Model(&materialmodel.CryptoMaterial{})
-	db = applyIdentityFilters(db, filter)
+	db = applyFilters(db, filter)
 
 	res := db.Delete(&materialmodel.CryptoMaterial{})
 	if err := res.Error; err != nil {
-		return 0, err
+		return 0, database.MapGormError(err)
 	}
 	return res.RowsAffected, nil
 }

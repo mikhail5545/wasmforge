@@ -269,10 +269,11 @@ func (f *factory) withRouteObserver(path string, middlewares []func(http.Handler
 }
 
 // extractAllowedMethods converts RouteMethod objects to a slice of method strings
-func extractAllowedMethods(methods []methodmodel.RouteMethod) []string {
+func extractAllowedMethods(methods []*methodmodel.RouteMethod) []string {
 	if len(methods) == 0 {
 		return nil
 	}
+
 	allowed := make([]string, 0, len(methods))
 	for _, m := range methods {
 		allowed = append(allowed, m.Method)
@@ -280,8 +281,8 @@ func extractAllowedMethods(methods []methodmodel.RouteMethod) []string {
 	return allowed
 }
 
-func prependMethodConfigMiddleware(methods []methodmodel.RouteMethod, middlewares []func(http.Handler) http.Handler) []func(http.Handler) http.Handler {
-	methodConfigMap := make(map[string]methodmodel.RouteMethod, len(methods))
+func prependMethodConfigMiddleware(methods []*methodmodel.RouteMethod, middlewares []func(http.Handler) http.Handler) []func(http.Handler) http.Handler {
+	methodConfigMap := make(map[string]*methodmodel.RouteMethod, len(methods))
 	for _, m := range methods {
 		methodConfigMap[m.Method] = m
 	}

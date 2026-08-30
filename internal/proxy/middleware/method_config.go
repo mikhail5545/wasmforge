@@ -50,7 +50,7 @@ func MethodRuntimeConfigFromContext(ctx context.Context) (*MethodRuntimeConfig, 
 
 // NewMethodConfigMiddleware enforces per-method route settings and exposes
 // method metadata to downstream auth/plugin middleware through request context.
-func NewMethodConfigMiddleware(configMap map[string]methodmodel.RouteMethod) func(http.Handler) http.Handler {
+func NewMethodConfigMiddleware(configMap map[string]*methodmodel.RouteMethod) func(http.Handler) http.Handler {
 	methodConfigs := make(map[string]*MethodRuntimeConfig, len(configMap))
 	for m, cfg := range configMap {
 		method := strings.ToUpper(strings.TrimSpace(m))
@@ -67,8 +67,8 @@ func NewMethodConfigMiddleware(configMap map[string]methodmodel.RouteMethod) fun
 			ResponseTimeoutMs:      positiveIntPtr(cfg.ResponseTimeoutMs),
 			RequestTimeoutMs:       positiveIntPtr(cfg.RequestTimeoutMs),
 			RequireAuthentication:  cfg.RequireAuthentication,
-			AllowedAuthSchemes:     parseAllowedAuthSchemes(cfg.AllowedAuthSchemes),
-			Metadata:               parseMetadata(cfg.Metadata),
+			AllowedAuthSchemes:     parseAllowedAuthSchemes(json.RawMessage(cfg.AllowedAuthSchemes)),
+			Metadata:               parseMetadata(json.RawMessage(cfg.Metadata)),
 		}
 		if cfg.RateLimitPerMinute != nil && *cfg.RateLimitPerMinute > 0 {
 			rps := float64(*cfg.RateLimitPerMinute) / 60.0
@@ -144,14 +144,16 @@ func positiveIntPtr(value *int) *int {
 	return &out
 }
 
-func parseAllowedAuthSchemes(raw string) map[string]struct{} {
-	if strings.TrimSpace(raw) == "" {
+func parseAllowedAuthSchemes(raw json.RawMessage) map[string]struct{} {
+	if len(raw) == 0 {
 		return nil
 	}
+
 	var schemes []string
-	if err := json.Unmarshal([]byte(raw), &schemes); err != nil {
+	if err := json.Unmarshal(raw, &schemes); err != nil {
 		return nil
 	}
+
 	out := make(map[string]struct{}, len(schemes))
 	for _, scheme := range schemes {
 		normalized := strings.ToLower(strings.TrimSpace(scheme))
@@ -159,18 +161,20 @@ func parseAllowedAuthSchemes(raw string) map[string]struct{} {
 			out[normalized] = struct{}{}
 		}
 	}
+
 	if len(out) == 0 {
 		return nil
 	}
 	return out
 }
 
-func parseMetadata(raw string) map[string]any {
-	if strings.TrimSpace(raw) == "" {
+func parseMetadata(raw json.RawMessage) map[string]any {
+	if len(raw) == 0 {
 		return nil
 	}
+
 	var metadata map[string]any
-	if err := json.Unmarshal([]byte(raw), &metadata); err != nil {
+	if err := json.Unmarshal(raw, &metadata); err != nil {
 		return nil
 	}
 	return metadata

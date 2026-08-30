@@ -92,17 +92,15 @@ func (b *builder) BuildProxyRoute(targetURL, path string, allowedMethods []strin
 	proxy := httputil.NewSingleHostReverseProxy(target)
 	proxy.Transport = newTransport(transportCfg)
 
-	originalDirector := proxy.Director
-	proxy.Director = func(req *http.Request) {
-		req.URL.Scheme = target.Scheme
-		req.URL.Host = target.Host
-		req.URL.Path = target.Path + strings.TrimPrefix(req.URL.Path, path)
-		if target.RawQuery == "" || req.URL.RawQuery == "" {
-			req.URL.RawQuery = target.RawQuery + req.URL.RawQuery
+	proxy.Rewrite = func(req *httputil.ProxyRequest) {
+		req.Out.URL.Scheme = target.Scheme
+		req.Out.URL.Host = target.Host
+		req.Out.URL.Path = target.Path + strings.TrimPrefix(req.In.URL.Path, path)
+		if target.RawQuery == "" || req.In.URL.RawQuery == "" {
+			req.Out.URL.RawQuery = target.RawQuery + req.In.URL.RawQuery
 		} else {
-			req.URL.RawQuery = target.RawQuery + "&" + req.URL.RawQuery
+			req.Out.URL.RawQuery = target.RawQuery + "&" + req.In.URL.RawQuery
 		}
-		originalDirector(req)
 	}
 
 	return b.buildInternalRoute(path, proxy, allowedMethods, middlewares...)
@@ -113,7 +111,7 @@ func (b *builder) BuildAppRoute(path string, allowedMethods []string, handler ht
 }
 
 func (b *builder) buildInternalRoute(path string, baseHandler http.Handler, allowedMethods []string, middlewares ...func(http.Handler) http.Handler) error {
-	var final http.Handler = baseHandler
+	final := baseHandler
 	for i := len(middlewares) - 1; i >= 0; i-- {
 		final = middlewares[i](final)
 	}
@@ -143,13 +141,15 @@ func (b *builder) RebuildRouteMiddlewares(path string, middlewares ...func(http.
 		return fmt.Errorf("route not found: %s", path)
 	}
 
-	var final http.Handler = route.baseHandler
+	final := route.baseHandler
 	for i := len(middlewares) - 1; i >= 0; i-- {
 		final = middlewares[i](final)
 	}
 	methodRejectMiddleware := middleware.NewRejectMethodMiddleware(route.allowedMethods...)
+
 	final = methodRejectMiddleware(final)
 	route.handler = final
+
 	b.director.addRoute(path, final)
 	return nil
 }

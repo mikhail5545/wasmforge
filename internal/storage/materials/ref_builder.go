@@ -26,7 +26,6 @@ import (
 
 type BuildParams struct {
 	ProjectID uuid.UUID
-	AppID     *uuid.UUID
 	ObjectID  uuid.UUID
 	Encrypted bool
 	Extension string
@@ -70,19 +69,6 @@ func (b *RefBuilder) Build(params BuildParams) core.ObjectRef {
 		filename = fmt.Sprintf("%s.%s.enc", params.ObjectID.String(), params.Extension)
 	} else {
 		filename = fmt.Sprintf("%s.%s", params.ObjectID.String(), params.Extension)
-	}
-	if params.AppID != nil {
-		return core.ObjectRef{
-			Bucket: "certificates",
-			Key: filepath.Join(
-				b.dataRoot,
-				"objects",
-				"certificates",
-				params.ProjectID.String(),
-				params.AppID.String(),
-				filename,
-			),
-		}
 	}
 	return core.ObjectRef{
 		Bucket: "certificates",

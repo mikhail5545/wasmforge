@@ -26,6 +26,7 @@ import (
 	"crypto/sha256"
 	"crypto/x509"
 	"encoding/hex"
+	"encoding/json"
 	"encoding/pem"
 	"fmt"
 	"io"
@@ -48,7 +49,7 @@ type (
 		Reader    io.Reader
 		SizeHint  int64
 		ObjectRef core.ObjectRef
-		Metadata  string // JSON string
+		Metadata  json.RawMessage
 	}
 
 	ValidationResult struct {
@@ -72,7 +73,7 @@ type (
 		BlockType string
 		PartName  string
 		ObjectRef core.ObjectRef
-		Metadata  string // JSON string
+		Metadata  json.RawMessage
 	}
 
 	CertInfo struct {
@@ -89,7 +90,7 @@ type (
 
 		PartName  string
 		ObjectRef core.ObjectRef
-		Metadata  string // JSON string
+		Metadata  json.RawMessage
 	}
 
 	CAPair struct {
@@ -108,14 +109,14 @@ type (
 	}
 
 	PublicKeyInfo struct {
-		HasPrivateKey                 bool
-		Fingerprint                   string
-		Algorithm                     string
-		Details                       string // e.g. RSA-2048, ECDSA-P256
-		SubjectPublicKeyInfoSha256Hex string
-		PartName                      string
-		ObjectRef                     core.ObjectRef
-		Metadata                      string // JSON string
+		HasPrivateKey bool
+		Fingerprint   string
+		Algorithm     string
+		Details       string // e.g. RSA-2048, ECDSA-P256
+		Sha256        string
+		PartName      string
+		ObjectRef     core.ObjectRef
+		Metadata      json.RawMessage
 	}
 )
 
@@ -305,7 +306,7 @@ func (v *Validator) ValidatePrivateKey(block *pem.Block) (PrivateKeyInfo, error)
 	case "ENCRYPTED PRIVATE KEY":
 		encrypted = true
 	default:
-		return PrivateKeyInfo{}, fmt.Errorf("unsupported PEM block type (Private Key): %w", parseErr)
+		return PrivateKeyInfo{}, fmt.Errorf("unsupported PEM block type (Private Key): %v", parseErr)
 	}
 	if parseErr != nil {
 		return PrivateKeyInfo{}, fmt.Errorf("failed to parse private key: %w", parseErr)
@@ -317,10 +318,10 @@ func (v *Validator) ValidatePrivateKey(block *pem.Block) (PrivateKeyInfo, error)
 			Details:   "",
 			Encrypted: true,
 			PublicKey: PublicKeyInfo{
-				HasPrivateKey:                 true,
-				Algorithm:                     "Unknown",
-				Details:                       "",
-				SubjectPublicKeyInfoSha256Hex: "",
+				HasPrivateKey: true,
+				Algorithm:     "Unknown",
+				Details:       "",
+				Sha256:        "",
 			},
 			BlockType: block.Type,
 		}, nil
@@ -345,7 +346,7 @@ func (v *Validator) ValidateCertificate(block *pem.Block) (CertInfo, error) {
 
 	pkInfo, err := publicKeyInfo(cert.PublicKey)
 	if err != nil {
-		return CertInfo{}, fmt.Errorf("failed to parse public key info in certificate: " + err.Error())
+		return CertInfo{}, fmt.Errorf("failed to parse public key info in certificate: %v", err)
 	}
 
 	res := CertInfo{
@@ -385,9 +386,9 @@ func (v *Validator) ValidatePublicKey(block *pem.Block) (PublicKeyInfo, error) {
 		return PublicKeyInfo{}, fmt.Errorf("failed to parse public key info: %w", err)
 	}
 	res := PublicKeyInfo{
-		Algorithm:                     info.Algorithm,
-		Details:                       info.Details,
-		SubjectPublicKeyInfoSha256Hex: info.SubjectPublicKeyInfoSha256Hex,
+		Algorithm: info.Algorithm,
+		Details:   info.Details,
+		Sha256:    info.Sha256,
 	}
 
 	return res, nil
@@ -409,12 +410,12 @@ func (v *Validator) BuildTrustBundle(result *ValidationResult, bundlePEM []byte)
 
 // MatchCAPair tries to match a cert with a private key by comparing SPKI fingerprints
 func (v *Validator) MatchCAPair(cert CertInfo, key PrivateKeyInfo) bool {
-	if cert.PublicKey.SubjectPublicKeyInfoSha256Hex == "" || key.PublicKey.SubjectPublicKeyInfoSha256Hex == "" {
+	if cert.PublicKey.Sha256 == "" || key.PublicKey.Sha256 == "" {
 		return false
 	}
 	return bytes.Equal(
-		[]byte(cert.PublicKey.SubjectPublicKeyInfoSha256Hex),
-		[]byte(key.PublicKey.SubjectPublicKeyInfoSha256Hex),
+		[]byte(cert.PublicKey.Sha256),
+		[]byte(key.PublicKey.Sha256),
 	)
 }
 
@@ -499,10 +500,10 @@ func keyAlgDetails(key any) (alg, det string) {
 func publicKeyInfo(pub any) (PublicKeyInfo, error) {
 	subjectPublicKeyInfoDER, err := x509.MarshalPKIXPublicKey(pub)
 	if err != nil {
-		return PublicKeyInfo{}, fmt.Errorf("failed to marshal public key: " + err.Error())
+		return PublicKeyInfo{}, fmt.Errorf("failed to marshal public key: %v", err)
 	}
 
-	info := PublicKeyInfo{SubjectPublicKeyInfoSha256Hex: sha256Hex(subjectPublicKeyInfoDER)}
+	info := PublicKeyInfo{Sha256: sha256Hex(subjectPublicKeyInfoDER)}
 
 	switch k := pub.(type) {
 	case *rsa.PublicKey:

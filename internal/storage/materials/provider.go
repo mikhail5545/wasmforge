@@ -24,6 +24,7 @@ import (
 	"fmt"
 	"io"
 
+	validation "github.com/go-ozzo/ozzo-validation/v4"
 	"github.com/google/uuid"
 	entryrepo "github.com/mikhail5545/wasmforge/internal/database/storage/crypto/entry"
 	materialrepo "github.com/mikhail5545/wasmforge/internal/database/storage/crypto/material"
@@ -31,14 +32,19 @@ import (
 	materialmodel "github.com/mikhail5545/wasmforge/internal/models/storage/crypto/material"
 	"github.com/mikhail5545/wasmforge/internal/security/encryption"
 	"github.com/mikhail5545/wasmforge/internal/storage/core"
+	validationutil "github.com/mikhail5545/wasmforge/internal/util/validation"
 	"go.uber.org/zap"
 	"gorm.io/gorm"
 )
 
 type (
+	LoadMaterialParams struct {
+		MaterialID *uuid.UUID
+		KID        *string
+	}
+
 	LoadedMaterials struct {
-		AppID     *uuid.UUID
-		ProjectID *uuid.UUID
+		ProjectID uuid.UUID
 		Materials []LoadedMaterial
 	}
 
@@ -52,6 +58,9 @@ type (
 		MaterialID uuid.UUID
 		Info       core.ObjectInfo
 		EntryType  entrymodel.CryptoMaterialEntryType
+		Encrypted  bool
+		Algorithm  *string
+		Details    *string
 		Reader     io.Reader
 	}
 
@@ -67,8 +76,8 @@ type (
 
 // Provider manages the crypto material loading from the storage provider.
 type Provider interface {
-	LoadMaterial(ctx context.Context, materialID uuid.UUID) (LoadedMaterial, error)
-	LoadMaterials(ctx context.Context, appID, projectID *uuid.UUID) (LoadedMaterials, error)
+	LoadMaterial(ctx context.Context, params LoadMaterialParams) (LoadedMaterial, error)
+	LoadMaterials(ctx context.Context, projectID uuid.UUID) (LoadedMaterials, error)
 }
 
 type provider struct {
@@ -93,20 +102,22 @@ func NewProvider(params ProviderParams, logger *zap.Logger) Provider {
 	}
 }
 
-func (p *provider) LoadMaterial(ctx context.Context, materialID uuid.UUID) (LoadedMaterial, error) {
-	var cleanupFunctions []func()
-	defer func() {
-		for _, fn := range cleanupFunctions {
-			fn()
-		}
-	}()
+func (p *provider) LoadMaterial(ctx context.Context, params LoadMaterialParams) (LoadedMaterial, error) {
+	if err := params.Validate(); err != nil {
+		return LoadedMaterial{}, core.NewInvalidInputError(err)
+	}
 
-	material, err := p.materialRepo.Get(ctx, materialrepo.WithIDs(materialID))
+	id, err := disambiguateMaterialIdentifier(params)
+	if err != nil {
+		return LoadedMaterial{}, err
+	}
+
+	material, err := p.materialRepo.Get(ctx, id)
 	if err != nil {
 		if errors.Is(err, gorm.ErrRecordNotFound) {
 			return LoadedMaterial{}, core.NewObjectNotFoundError("material not found")
 		}
-		p.logger.Error("failed to get material", zap.String("material_id", materialID.String()), zap.Error(err))
+		p.logger.Error("failed to get material", zap.Error(err))
 		return LoadedMaterial{}, fmt.Errorf("failed to load material: %w", err)
 	}
 
@@ -123,8 +134,8 @@ func (p *provider) LoadMaterial(ctx context.Context, materialID uuid.UUID) (Load
 		Material: MaterialInfo{
 			ID:                 material.ID,
 			Name:               material.Name,
+			KeyID:              material.KeyID,
 			Kind:               material.Kind,
-			AppID:              material.AppID,
 			ProjectID:          material.ProjectID,
 			HasPrivateMaterial: material.HasPrivateMaterial,
 			Encrypted:          material.Encrypted,
@@ -134,59 +145,36 @@ func (p *provider) LoadMaterial(ctx context.Context, materialID uuid.UUID) (Load
 
 	for _, entry := range entries {
 		ref := core.ObjectRef{
-			Bucket: core.BucketType(entry.ObjectRefBucket),
-			Key:    entry.ObjectRefKey,
+			Bucket: core.BucketType(entry.Bucket),
+			Key:    entry.Key,
 		}
 		entryRaw, info, err := p.objectStore.Get(ctx, ref)
 		if err != nil {
 			p.logger.Error("failed to get entry from storage", zap.String("material_id", material.ID.String()), zap.Error(err))
 			return LoadedMaterial{}, fmt.Errorf("failed to get entry from storage: %w", err)
 		}
-		cleanupFunctions = append(cleanupFunctions, func() {
-			if err := entryRaw.Close(); err != nil {
-				p.logger.Error("failed to close entry", zap.String("material_id", material.ID.String()), zap.Error(err))
-			}
-		})
 		info.Checksum = entry.Checksum
-
-		var data io.Reader = entryRaw
-		if material.Encrypted {
-			data, err = p.decryptEntry(ctx, entryRaw, entry)
-			if err != nil {
-				return LoadedMaterial{}, err
-			}
+		data, err := p.readEntry(ctx, entryRaw, entry)
+		if err != nil {
+			return LoadedMaterial{}, err
 		}
 
 		loaded.Entries = append(loaded.Entries, MaterialEntry{
 			MaterialID: material.ID,
 			Info:       info,
 			EntryType:  entry.EntryType,
-			Reader:     data,
+			Encrypted:  entry.WrappedDEK != nil,
+			Algorithm:  entry.Algorithm,
+			Details:    entry.Details,
+			Reader:     bytes.NewReader(data),
 		})
 	}
 
 	return loaded, nil
 }
 
-func (p *provider) LoadMaterials(ctx context.Context, appID, projectID *uuid.UUID) (LoadedMaterials, error) {
-	if appID == nil && projectID == nil {
-		return LoadedMaterials{}, fmt.Errorf("at least one of app_id, project_id must be provided")
-	}
-	var cleanupFunctions []func()
-	defer func() {
-		for _, fn := range cleanupFunctions {
-			fn()
-		}
-	}()
-
-	var options []materialrepo.FilterOption
-	if appID != nil {
-		options = append(options, materialrepo.WithAppIDs(*appID))
-	}
-	if projectID != nil {
-		options = append(options, materialrepo.WithProjectIDs(*projectID))
-	}
-	materials, err := p.materialRepo.UnpaginatedList(ctx, options...)
+func (p *provider) LoadMaterials(ctx context.Context, projectID uuid.UUID) (LoadedMaterials, error) {
+	materials, err := p.materialRepo.UnpaginatedList(ctx, materialrepo.WithProjectIDs(projectID))
 	if err != nil {
 		p.logger.Error("failed to list materials", zap.Error(err))
 		return LoadedMaterials{}, fmt.Errorf("failed to list materials: %w", err)
@@ -216,7 +204,6 @@ func (p *provider) LoadMaterials(ctx context.Context, appID, projectID *uuid.UUI
 		materialsMap[material.ID] = material
 	}
 	loadedMaterials := LoadedMaterials{
-		AppID:     appID,
 		ProjectID: projectID,
 		Materials: make([]LoadedMaterial, 0, len(materials)),
 	}
@@ -227,8 +214,8 @@ func (p *provider) LoadMaterials(ctx context.Context, appID, projectID *uuid.UUI
 			Material: MaterialInfo{
 				ID:                 material.ID,
 				Name:               material.Name,
+				KeyID:              material.KeyID,
 				Kind:               material.Kind,
-				AppID:              material.AppID,
 				ProjectID:          material.ProjectID,
 				HasPrivateMaterial: material.HasPrivateMaterial,
 				Encrypted:          material.Encrypted,
@@ -238,34 +225,28 @@ func (p *provider) LoadMaterials(ctx context.Context, appID, projectID *uuid.UUI
 
 		for _, entry := range entries {
 			ref := core.ObjectRef{
-				Bucket: core.BucketType(entry.ObjectRefBucket),
-				Key:    entry.ObjectRefKey,
+				Bucket: core.BucketType(entry.Bucket),
+				Key:    entry.Key,
 			}
 			entryRaw, info, err := p.objectStore.Get(ctx, ref)
 			if err != nil {
 				p.logger.Error("failed to get entry from storage", zap.String("material_id", entry.MaterialID.String()), zap.Error(err))
 				return LoadedMaterials{}, fmt.Errorf("failed to get entry from storage: %w", err)
 			}
-			cleanupFunctions = append(cleanupFunctions, func() {
-				if err := entryRaw.Close(); err != nil {
-					p.logger.Error("failed to close entry", zap.String("material_id", entry.MaterialID.String()), zap.Error(err))
-				}
-			})
 			info.Checksum = entry.Checksum
-
-			var data io.Reader = entryRaw
-			if material.Encrypted {
-				data, err = p.decryptEntry(ctx, entryRaw, entry)
-				if err != nil {
-					return LoadedMaterials{}, err
-				}
+			data, err := p.readEntry(ctx, entryRaw, entry)
+			if err != nil {
+				return LoadedMaterials{}, err
 			}
 
 			loaded.Entries = append(loaded.Entries, MaterialEntry{
 				MaterialID: material.ID,
 				Info:       info,
 				EntryType:  entry.EntryType,
-				Reader:     data,
+				Encrypted:  entry.WrappedDEK != nil,
+				Algorithm:  entry.Algorithm,
+				Details:    entry.Details,
+				Reader:     bytes.NewReader(data),
 			})
 		}
 		loadedMaterials.Materials = append(loadedMaterials.Materials, loaded)
@@ -273,15 +254,44 @@ func (p *provider) LoadMaterials(ctx context.Context, appID, projectID *uuid.UUI
 	return loadedMaterials, nil
 }
 
+// readEntry materializes the object before returning from the provider. The
+// object-store reader must be closed here; returning it would expose a reader
+// backed by an already-closed file after LoadMaterial returns.
+func (p *provider) readEntry(ctx context.Context, raw io.ReadCloser, entry *entrymodel.CryptoMaterialEntry) ([]byte, error) {
+	defer func() {
+		if err := raw.Close(); err != nil {
+			p.logger.Error("failed to close entry", zap.String("entry_id", entry.ID.String()), zap.Error(err))
+		}
+	}()
+	if entry.WrappedDEK != nil {
+		data, err := p.decryptEntry(ctx, raw, entry)
+		if err != nil {
+			return nil, err
+		}
+		return io.ReadAll(data)
+	}
+	data, err := io.ReadAll(raw)
+	if err != nil {
+		return nil, fmt.Errorf("failed to read entry: %w", err)
+	}
+	return data, nil
+}
+
 func (p *provider) decryptEntry(ctx context.Context, enc io.ReadCloser, entry *entrymodel.CryptoMaterialEntry) (io.Reader, error) {
+	if entry.WrappedDEK == nil || entry.EncryptionNonce == nil || entry.EncryptionAlgorithm == nil || entry.EncryptionProvider == nil {
+		return nil, fmt.Errorf("incomplete encryption metadata")
+	}
+	if p.encryptionService == nil {
+		return nil, fmt.Errorf("encryption service is not configured")
+	}
 	raw, err := io.ReadAll(enc)
 	if err != nil {
 		p.logger.Error("failed to decrypt entry", zap.String("material_id", entry.ID.String()), zap.Error(err))
 		return nil, fmt.Errorf("failed to decrypt entry: %w", err)
 	}
 	metadata := make(map[string]any)
-	if entry.EncryptionProviderMetadata != "" {
-		if err := json.Unmarshal([]byte(entry.EncryptionProviderMetadata), &metadata); err != nil {
+	if len(entry.EncryptionProviderMetadata) > 0 {
+		if err := json.Unmarshal(entry.EncryptionProviderMetadata, &metadata); err != nil {
 			p.logger.Error("failed to unmarshal metadata", zap.String("material_id", entry.ID.String()), zap.Error(err))
 			return nil, fmt.Errorf("failed to unmarshal metadata: %w", err)
 		}
@@ -300,4 +310,25 @@ func (p *provider) decryptEntry(ctx context.Context, enc io.ReadCloser, entry *e
 		return nil, fmt.Errorf("failed to decrypt entry: %w", err)
 	}
 	return bytes.NewReader(dek), nil
+}
+
+func disambiguateMaterialIdentifier(params LoadMaterialParams) (materialrepo.FilterOption, error) {
+	if params.MaterialID != nil {
+		return materialrepo.WithIDs(*params.MaterialID), nil
+	}
+	if params.KID != nil {
+		return materialrepo.WithKeyIDs(*params.KID), nil
+	}
+	return nil, core.NewInvalidInputError("either MaterialID or KID must be provided")
+}
+
+func (p LoadMaterialParams) Validate() error {
+	return validation.ValidateStruct(&p,
+		validation.Field(&p.MaterialID, validation.By(validationutil.ValidateUUIDv7), validation.When(
+			p.KID == nil, validation.Required,
+		)),
+		validation.Field(&p.KID, validation.Length(3, 300), validation.When(
+			p.MaterialID == nil, validation.Required,
+		)),
+	)
 }

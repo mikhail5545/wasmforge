@@ -28,6 +28,7 @@ var (
 	ErrInvalidObjectFormat = errors.New("invalid object format")
 	ErrAmbiguousInput      = errors.New("ambiguous input")
 	ErrDuplicateInput      = errors.New("duplicate input")
+	ErrInvalidInput        = errors.New("invalid input")
 )
 
 func NewSizeLimitExceededError(v any) error {
@@ -52,4 +53,8 @@ func NewAmbiguousInputError(v any) error {
 
 func NewDuplicateInputError(v any) error {
 	return fmt.Errorf("%w: %v", ErrDuplicateInput, v)
+}
+
+func NewInvalidInputError(v any) error {
+	return fmt.Errorf("%w: %v", ErrInvalidInput, v)
 }

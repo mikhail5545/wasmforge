@@ -1,6 +1,5 @@
 /*
  * Copyright (c) 2026. Mikhail Kulik.
- *
  * Licensed under the Apache License, Version 2.0 (the "License");
  * you may not use this file except in compliance with the License.
  * You may obtain a copy of the License at
@@ -15,14 +14,3 @@
  */
 
 package middleware
-
-import (
-	auditrepo "github.com/mikhail5545/wasmforge/internal/database/auth/audit"
-	configrepo "github.com/mikhail5545/wasmforge/internal/database/auth/config"
-	authsvc "github.com/mikhail5545/wasmforge/internal/services/auth"
-)
-
-type ConfigRepository = configrepo.Repository
-type TokenValidator = authsvc.TokenValidator
-type TokenIssuer = authsvc.TokenIssuer
-type AuditRepository = auditrepo.Repository

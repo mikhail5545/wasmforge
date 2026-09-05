@@ -287,7 +287,7 @@ func (s *Service) Delete(ctx context.Context, cmd DeleteCommand) error {
 			return inerrors.NewConflictError("Cannot delete route with active deployments.")
 		}
 
-		if err := txDeploymentRepo.Delete(ctx, deploymentrepo.WithRouteIDs(route.ID), deploymentrepo.WithForceBatch()); err != nil {
+		if _, err := txDeploymentRepo.BatchDelete(ctx, deploymentrepo.WithRouteIDs(route.ID), deploymentrepo.WithForceBatch()); err != nil {
 			s.logger.Error("failed to delete deployments for route", zap.String("route_id", route.ID.String()), zap.Error(err))
 			return fmt.Errorf("failed to delete deployments for route: %w", err)
 		}

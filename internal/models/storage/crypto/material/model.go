@@ -42,9 +42,11 @@ type CryptoMaterial struct {
 	CreatedAt time.Time `json:"createdAt"`
 	UpdatedAt time.Time `json:"updatedAt"`
 
-	ProjectID uuid.UUID          `gorm:"type:uuid;not null;index" json:"projectId"`
-	Name      string             `gorm:"type:varchar(128)" json:"name"`
-	Kind      CryptoMaterialKind `gorm:"type:varchar(64);not null" json:"kind"`
+	ProjectID uuid.UUID `gorm:"type:uuid;not null;index" json:"projectId"`
+	// KeyID is a unique identifier for the CryptoMaterialKindKeyPair materials and can be used to reference the material in other parts of the system.
+	KeyID *string            `gorm:"type:varchar(300);uniqueIndex" json:"keyId"`
+	Name  string             `gorm:"type:varchar(300)" json:"name"`
+	Kind  CryptoMaterialKind `gorm:"type:varchar(64);not null" json:"kind"`
 
 	Encrypted          bool `gorm:"default:false" json:"encrypted"`
 	HasPrivateMaterial bool `gorm:"default:false" json:"hasPrivateMaterial"`

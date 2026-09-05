@@ -30,17 +30,19 @@ import (
 
 type validator struct {
 	keys   key.Manager
+	jwks   *key.JWKSCache
 	logger *zap.Logger
 }
 
-func NewValidator(keys key.Manager, logger *zap.Logger) (Validator, error) {
+func NewValidator(keys key.Manager, jwks *key.JWKSCache, logger *zap.Logger) (Validator, error) {
 	if keys == nil {
 		return nil, fmt.Errorf("key manager is required")
 	}
-	if logger == nil {
-		logger = zap.NewNop()
-	}
-	return &validator{keys: keys, logger: logger.Named("security-token-validator")}, nil
+	return &validator{
+		keys:   keys,
+		jwks:   jwks,
+		logger: logger.Named("security-token-validator"),
+	}, nil
 }
 
 func (v *validator) ValidateToken(ctx context.Context, tokenString string, config *routemodel.AuthConfig) (*ValidatedToken, error) {
@@ -50,26 +52,20 @@ func (v *validator) ValidateToken(ctx context.Context, tokenString string, confi
 	if tokenString == "" {
 		return nil, ErrTokenMalformed
 	}
-	allowed, err := allowedAlgorithms(config.AllowedAlgorithms)
+	allowed, err := allowedAlgorithms(config)
 	if err != nil {
 		return nil, err
 	}
 
-	token, err := jwt.ParseWithClaims(tokenString, &jwt.MapClaims{}, func(parsed *jwt.Token) (any, error) {
-		algorithm := parsed.Method.Alg()
-		if !contains(allowed, algorithm) {
-			return nil, fmt.Errorf("%w: %s", ErrAlgorithmNotAllowed, algorithm)
-		}
-		kid, _ := parsed.Header["kid"].(string)
-		if kid == "" {
-			return nil, fmt.Errorf("%w: token kid is missing", ErrKeyResolution)
-		}
-		pair, resolveErr := v.keys.Resolve(ctx, key.ResolveParams{KID: kid, Algorithm: algorithm})
-		if resolveErr != nil {
-			return nil, fmt.Errorf("%w: %v", ErrKeyResolution, resolveErr)
-		}
-		return pair.PublicKey, nil
-	})
+	var token *jwt.Token
+	switch config.KeyBackendType {
+	case routemodel.KeyBackendTypeJWKS:
+		token, err = v.fromJWKS(tokenString, config)
+	case routemodel.KeyBackendTypeDatabase:
+		token, err = v.fromDatabase(ctx, tokenString, allowed)
+	default:
+		return nil, fmt.Errorf("%w: unsupported key backend type: %s", ErrKeyResolution, config.KeyBackendType)
+	}
 	if err != nil {
 		switch {
 		case errors.Is(err, jwt.ErrTokenMalformed):
@@ -84,9 +80,16 @@ func (v *validator) ValidateToken(ctx context.Context, tokenString string, confi
 			return nil, fmt.Errorf("%w: %v", ErrTokenInvalid, err)
 		}
 	}
+
 	if !token.Valid {
 		return nil, ErrTokenInvalid
 	}
+
+	alg := token.Method.Alg()
+	if !slices.Contains(allowed, alg) {
+		return nil, fmt.Errorf("%w: %s", ErrAlgorithmNotAllowed, alg)
+	}
+
 	claims, ok := token.Claims.(*jwt.MapClaims)
 	if !ok {
 		return nil, fmt.Errorf("%w: invalid claims type", ErrTokenInvalid)
@@ -118,19 +121,50 @@ func (v *validator) ValidateToken(ctx context.Context, tokenString string, confi
 	return validated, nil
 }
 
-func allowedAlgorithms(raw []byte) ([]string, error) {
-	if len(raw) == 0 || string(raw) == "null" {
+func (v *validator) fromDatabase(ctx context.Context, tokenString string, allowedAlgorithms []string) (*jwt.Token, error) {
+	token, err := jwt.ParseWithClaims(tokenString, &jwt.MapClaims{}, func(parsed *jwt.Token) (any, error) {
+		algorithm := parsed.Method.Alg()
+		if !slices.Contains(allowedAlgorithms, algorithm) {
+			return nil, fmt.Errorf("%w: %s", ErrAlgorithmNotAllowed, algorithm)
+		}
+		kid, _ := parsed.Header["kid"].(string)
+		if kid == "" {
+			return nil, fmt.Errorf("%w: token kid is missing", ErrKeyResolution)
+		}
+		pair, resolveErr := v.keys.Resolve(ctx, key.ResolveParams{KID: kid, Algorithm: algorithm})
+		if resolveErr != nil {
+			return nil, fmt.Errorf("%w: %v", ErrKeyResolution, resolveErr)
+		}
+		return pair.PublicKey, nil
+	})
+	if err != nil {
+		return nil, err
+	}
+	return token, nil
+}
+
+func (v *validator) fromJWKS(tokenString string, config *routemodel.AuthConfig) (*jwt.Token, error) {
+	keyFunc, err := v.jwks.GetOrCreate(config.JWKSUrl)
+	if err != nil {
+		return nil, fmt.Errorf("%w: failed to get JWKS keyfunc: %v", ErrKeyResolution, err)
+	}
+
+	token, err := jwt.ParseWithClaims(tokenString, &jwt.MapClaims{}, keyFunc.Keyfunc)
+	if err != nil {
+		return nil, err
+	}
+	return token, nil
+}
+
+func allowedAlgorithms(config *routemodel.AuthConfig) ([]string, error) {
+	if len(config.AllowedAlgorithms) == 0 || string(config.AllowedAlgorithms) == "null" {
 		return []string{"RS256"}, nil
 	}
 	var algorithms routemodel.AllowedAlgorithms
-	if err := json.Unmarshal(raw, &algorithms); err != nil || len(algorithms.Algorithms) == 0 {
+	if err := json.Unmarshal(config.AllowedAlgorithms, &algorithms); err != nil || len(algorithms.Algorithms) == 0 {
 		return nil, fmt.Errorf("%w: invalid allowed algorithms", ErrAlgorithmNotAllowed)
 	}
 	return algorithms.Algorithms, nil
-}
-
-func contains(values []string, value string) bool {
-	return slices.Contains(values, value)
 }
 
 func headerString(token *jwt.Token, name string) string {
@@ -143,10 +177,19 @@ func validateConfiguredClaims(claims jwt.MapClaims, config *routemodel.AuthConfi
 	if config.TokenIssuer != "" && issuer != config.TokenIssuer {
 		return fmt.Errorf("%w: expected %s, got %s", ErrInvalidIssuer, config.TokenIssuer, issuer)
 	}
+
 	audience, _ := claims.GetAudience()
-	if config.TokenAudience != "" && !contains(audience, config.TokenAudience) {
+	if config.TokenAudience != "" && !slices.Contains(audience, config.TokenAudience) {
 		return fmt.Errorf("%w: expected %s", ErrInvalidAudience, config.TokenAudience)
 	}
+
+	if config.KeyBackendType == routemodel.KeyBackendTypeJWKS {
+		tid, ok := claims["tid"].(string)
+		if !ok || tid != config.TenantID {
+			return fmt.Errorf("%w: expected %s, got %s", ErrInvalidTenantID, config.TenantID, tid)
+		}
+	}
+
 	if len(config.RequiredClaims) > 0 {
 		var required routemodel.RequiredClaims
 		if err := json.Unmarshal(config.RequiredClaims, &required); err != nil {

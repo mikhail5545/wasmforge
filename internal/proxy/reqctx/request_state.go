@@ -21,16 +21,16 @@ import (
 	"net/http"
 
 	"github.com/google/uuid"
-	configmodel "github.com/mikhail5545/wasmforge/internal/models/auth/config"
+	routemodel "github.com/mikhail5545/wasmforge/internal/models/route"
 	"github.com/mikhail5545/wasmforge/internal/runtime/core"
-	authsvc "github.com/mikhail5545/wasmforge/internal/services/auth"
+	"github.com/mikhail5545/wasmforge/internal/security/token"
 )
 
 // AuthContext holds authentication-related information for a request.
 type AuthContext struct {
 	IsAuthenticated bool
-	ValidatedToken  *authsvc.ValidatedToken
-	AuthConfig      *configmodel.AuthConfig
+	ValidatedToken  *token.ValidatedToken
+	AuthConfig      *routemodel.AuthConfig
 	Subject         string
 	Error           error
 }

@@ -28,4 +28,5 @@ var (
 	ErrInvalidIssuer       = errors.New("invalid token issuer")
 	ErrInvalidAudience     = errors.New("invalid token audience")
 	ErrMissingClaim        = errors.New("required claim is missing")
+	ErrInvalidTenantID     = errors.New("invalid tenant ID")
 )

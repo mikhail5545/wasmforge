@@ -75,11 +75,6 @@ func NewManager(provider materials.Provider, logger *zap.Logger) (Manager, error
 	return &manager{provider: provider, logger: logger.Named("security-key-manager")}, nil
 }
 
-// New is a short constructor for callers that prefer package-level names.
-func New(provider materials.Provider, logger *zap.Logger) (Manager, error) {
-	return NewManager(provider, logger)
-}
-
 func (m *manager) GetPublicKey(ctx context.Context, kid string, algorithms ...string) (crypto.PublicKey, error) {
 	pair, err := m.Resolve(ctx, ResolveParams{KID: kid, Algorithm: first(algorithms)})
 	if err != nil {

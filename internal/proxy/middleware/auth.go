@@ -25,38 +25,39 @@ import (
 	"strings"
 
 	"github.com/google/uuid"
+	"github.com/mikhail5545/wasmforge/internal/database"
 	auditrepo "github.com/mikhail5545/wasmforge/internal/database/auth/audit"
-	configrepo "github.com/mikhail5545/wasmforge/internal/database/auth/config"
+	routerepo "github.com/mikhail5545/wasmforge/internal/database/route"
 	auditmodel "github.com/mikhail5545/wasmforge/internal/models/auth/audit"
-	configmodel "github.com/mikhail5545/wasmforge/internal/models/auth/config"
 	"github.com/mikhail5545/wasmforge/internal/proxy/reqctx"
-	authsvc "github.com/mikhail5545/wasmforge/internal/services/auth"
+	"github.com/mikhail5545/wasmforge/internal/security/token"
 	"github.com/mikhail5545/wasmforge/internal/services/auth/metadata"
 	"go.uber.org/zap"
 )
 
 type authMiddleware struct {
-	configRepo configrepo.Repository
-	validator  authsvc.TokenValidator
-	issuer     authsvc.TokenIssuer
-	auditRepo  auditrepo.Repository
-	logger     *zap.Logger
+	routeRepo routerepo.Repository
+	validator token.Validator
+	issuer    token.Issuer
+	auditRepo auditrepo.Repository
+	logger    *zap.Logger
+}
+
+type NewAuthMiddlewareParams struct {
+	RouteRepo routerepo.Repository
+	Validator token.Validator
+	Issuer    token.Issuer
+	AuditRepo auditrepo.Repository
 }
 
 // NewAuthMiddleware creates a new authentication middleware that validates and manages JWTs.
-func NewAuthMiddleware(
-	configRepo configrepo.Repository,
-	validator authsvc.TokenValidator,
-	issuer authsvc.TokenIssuer,
-	auditRepo auditrepo.Repository,
-	logger *zap.Logger,
-) func(http.Handler) http.Handler {
+func NewAuthMiddleware(params NewAuthMiddlewareParams, logger *zap.Logger) func(http.Handler) http.Handler {
 	am := &authMiddleware{
-		configRepo: configRepo,
-		validator:  validator,
-		issuer:     issuer,
-		auditRepo:  auditRepo,
-		logger:     logger.With(zap.String("component", "auth-middleware")),
+		routeRepo: params.RouteRepo,
+		validator: params.Validator,
+		issuer:    params.Issuer,
+		auditRepo: params.AuditRepo,
+		logger:    logger.With(zap.String("component", "auth-middleware")),
 	}
 
 	return func(next http.Handler) http.Handler {
@@ -66,7 +67,7 @@ func NewAuthMiddleware(
 	}
 }
 
-func (am *authMiddleware) ServeHTTP(w http.ResponseWriter, r *http.Request, next http.Handler) {
+func (m *authMiddleware) ServeHTTP(w http.ResponseWriter, r *http.Request, next http.Handler) {
 	ctx := r.Context()
 	state := reqctx.RequestStateFromContext(ctx)
 	logger := reqctx.LoggerFromContext(ctx)
@@ -84,11 +85,15 @@ func (am *authMiddleware) ServeHTTP(w http.ResponseWriter, r *http.Request, next
 		return
 	}
 
-	// Load auth config for this route
-	authConfig, err := am.configRepo.Get(ctx, configrepo.WithRouteIDs(routeID))
+	authConfig, err := m.routeRepo.GetAuthConfig(ctx, routeID)
 	if err != nil {
+		if errors.Is(err, database.ErrNotFound) {
+			logger.Error("auth config not found for route", zap.String("route_id", routeID.String()))
+			m.respondError(w, http.StatusNotFound, "auth_config_not_found", "Auth config not found for route")
+			return
+		}
 		logger.Error("failed to get auth config for route", zap.String("route_id", routeID.String()), zap.Error(err))
-		am.respondError(w, http.StatusInternalServerError, "internal_error", "Internal server error")
+		m.respondError(w, http.StatusInternalServerError, "internal_error", "Internal server error")
 		return
 	}
 
@@ -103,16 +108,16 @@ func (am *authMiddleware) ServeHTTP(w http.ResponseWriter, r *http.Request, next
 
 	// If token validation is enabled, validate the bearer token
 	if authConfig.ValidateTokens {
-		token := am.extractBearerToken(r)
-		if token == "" {
+		t := m.extractBearerToken(r)
+		if t == "" {
 			logger.Warn("missing bearer token for protected route", zap.String("route_id", routeID.String()))
-			am.respondError(w, http.StatusUnauthorized, "missing_token", "Missing or invalid authorization header")
+			m.respondError(w, http.StatusUnauthorized, "missing_token", "Missing or invalid authorization header")
 			return
 		}
 
-		validatedToken, err := am.validator.ValidateToken(ctx, token, authConfig)
+		validatedToken, err := m.validator.ValidateToken(ctx, t, authConfig)
 		if err != nil {
-			am.handleValidationError(w, logger, routeID, authConfig, err, ctx)
+			m.handleValidationError(ctx, w, logger, routeID, err)
 			return
 		}
 
@@ -125,7 +130,12 @@ func (am *authMiddleware) ServeHTTP(w http.ResponseWriter, r *http.Request, next
 			zap.String("subject", validatedToken.Subject))
 
 		// Log successful validation to audit
-		am.logAudit(ctx, logger, routeID, authConfig, auditmodel.ActionValidate, auditmodel.ResultSuccess, validatedToken.Subject, "")
+		m.logAudit(ctx, logAuditParams{
+			RouteID: routeID,
+			Action:  auditmodel.ActionValidate,
+			Result:  auditmodel.ResultSuccess,
+			Subject: validatedToken.Subject,
+		}, logger)
 	}
 
 	// If token issuance is enabled, optionally issue a token for upstream
@@ -135,12 +145,18 @@ func (am *authMiddleware) ServeHTTP(w http.ResponseWriter, r *http.Request, next
 			claims["sub"] = state.AuthContext.Subject
 		}
 
-		issuedToken, err := am.issuer.IssueToken(ctx, claims, authConfig)
+		issuedToken, err := m.issuer.IssueToken(ctx, claims, authConfig)
 		if err != nil {
 			logger.Warn("failed to issue token",
 				zap.String("route_id", routeID.String()),
 				zap.Error(err))
-			am.logAudit(ctx, logger, routeID, authConfig, auditmodel.ActionIssue, auditmodel.ResultFailure, state.AuthContext.Subject, err.Error())
+			m.logAudit(ctx, logAuditParams{
+				RouteID:  routeID,
+				Action:   auditmodel.ActionIssue,
+				Result:   auditmodel.ResultFailure,
+				Subject:  state.AuthContext.Subject,
+				ErrorMsg: err.Error(),
+			}, logger)
 			// Don't fail the request if token issuance fails, just log it
 		} else {
 			headerName := metadata.UpstreamAuthHeader(authConfig)
@@ -150,14 +166,20 @@ func (am *authMiddleware) ServeHTTP(w http.ResponseWriter, r *http.Request, next
 			}
 			r.Header.Set(headerName, headerValue)
 			logger.Debug("token issued successfully", zap.String("route_id", routeID.String()), zap.String("upstream_header", headerName))
-			am.logAudit(ctx, logger, routeID, authConfig, auditmodel.ActionIssue, auditmodel.ResultSuccess, state.AuthContext.Subject, "")
+			m.logAudit(ctx, logAuditParams{
+				RouteID:  routeID,
+				Action:   auditmodel.ActionIssue,
+				Result:   auditmodel.ResultSuccess,
+				Subject:  state.AuthContext.Subject,
+				ErrorMsg: "",
+			}, logger)
 		}
 	}
 
 	next.ServeHTTP(w, r)
 }
 
-func (am *authMiddleware) extractBearerToken(r *http.Request) string {
+func (m *authMiddleware) extractBearerToken(r *http.Request) string {
 	authHeader := r.Header.Get("Authorization")
 	if authHeader == "" {
 		return ""
@@ -171,73 +193,84 @@ func (am *authMiddleware) extractBearerToken(r *http.Request) string {
 	return strings.TrimSpace(parts[1])
 }
 
-func (am *authMiddleware) handleValidationError(
+func (m *authMiddleware) handleValidationError(
+	ctx context.Context,
 	w http.ResponseWriter,
 	logger *zap.Logger,
 	routeID uuid.UUID,
-	authConfig *configmodel.AuthConfig,
 	err error,
-	ctx context.Context,
 ) {
 	logger.Warn("token validation failed",
 		zap.String("route_id", routeID.String()),
 		zap.Error(err))
 
 	// Log failed validation to audit
-	am.logAudit(ctx, logger, routeID, authConfig, auditmodel.ActionValidate, auditmodel.ResultFailure, "", err.Error())
+	m.logAudit(ctx, logAuditParams{
+		RouteID:  routeID,
+		Action:   auditmodel.ActionValidate,
+		Result:   auditmodel.ResultFailure,
+		Subject:  "",
+		ErrorMsg: err.Error(),
+	}, logger)
 
-	// Determine appropriate error code and message
-	if errors.Is(err, authsvc.ErrTokenExpired) {
-		am.respondError(w, http.StatusUnauthorized, "token_expired", "Token has expired")
-	} else if errors.Is(err, authsvc.ErrTokenInvalid) || errors.Is(err, authsvc.ErrInvalidSignature) {
-		am.respondError(w, http.StatusUnauthorized, "invalid_token", "Invalid token")
-	} else if errors.Is(err, authsvc.ErrTokenMalformed) {
-		am.respondError(w, http.StatusUnauthorized, "malformed_token", "Token is malformed")
-	} else if errors.Is(err, authsvc.ErrMissingClaims) {
-		am.respondError(w, http.StatusForbidden, "missing_claims", "Token is missing required claims")
-	} else if errors.Is(err, authsvc.ErrInvalidAudience) {
-		am.respondError(w, http.StatusForbidden, "invalid_audience", "Token audience is not valid for this service")
-	} else if errors.Is(err, authsvc.ErrInvalidIssuer) {
-		am.respondError(w, http.StatusForbidden, "invalid_issuer", "Token issuer is not trusted")
-	} else {
-		am.respondError(w, http.StatusUnauthorized, "authentication_failed", "Authentication failed")
+	switch {
+	case errors.Is(err, token.ErrTokenMalformed):
+		m.respondError(w, http.StatusUnauthorized, "malformed_token", "Token is malformed")
+	case errors.Is(err, token.ErrTokenExpired):
+		m.respondError(w, http.StatusUnauthorized, "token_expired", "Token has expired")
+	case errors.Is(err, token.ErrTokenNotValidYet):
+		m.respondError(w, http.StatusUnauthorized, "token_not_valid_yet", "Token is not valid yet")
+	case errors.Is(err, token.ErrTokenInvalid):
+		m.respondError(w, http.StatusUnauthorized, "invalid_token", "Invalid token")
+	case errors.Is(err, token.ErrInvalidSignature):
+		m.respondError(w, http.StatusUnauthorized, "invalid_signature", "Invalid token signature")
+	case errors.Is(err, token.ErrAlgorithmNotAllowed):
+		m.respondError(w, http.StatusUnauthorized, "algorithm_not_allowed", "Token algorithm is not allowed")
+	case errors.Is(err, token.ErrKeyResolution):
+		m.respondError(w, http.StatusUnauthorized, "key_resolution_failed", "Failed to resolve signing key")
+	case errors.Is(err, token.ErrInvalidIssuer):
+		m.respondError(w, http.StatusForbidden, "invalid_issuer", "Token issuer is not trusted")
+	case errors.Is(err, token.ErrInvalidAudience):
+		m.respondError(w, http.StatusForbidden, "invalid_audience", "Token audience is not valid for this service")
+	case errors.Is(err, token.ErrMissingClaim):
+		m.respondError(w, http.StatusForbidden, "missing_claim", "Token is missing required claims")
+	default:
+		m.respondError(w, http.StatusUnauthorized, "authentication_failed", "Authentication failed")
 	}
 }
 
-func (am *authMiddleware) respondError(w http.ResponseWriter, statusCode int, code string, message string) {
+func (m *authMiddleware) respondError(w http.ResponseWriter, statusCode int, code string, message string) {
 	w.Header().Set("Content-Type", "application/json")
 	w.WriteHeader(statusCode)
 
-	response := map[string]interface{}{
+	response := map[string]any{
 		"error": message,
 		"code":  code,
 	}
 
 	if err := json.NewEncoder(w).Encode(response); err != nil {
-		am.logger.Error("failed to encode error response", zap.Error(err))
+		m.logger.Error("failed to encode error response", zap.Error(err))
 	}
 }
 
-func (am *authMiddleware) logAudit(
-	ctx context.Context,
-	logger *zap.Logger,
-	routeID uuid.UUID,
-	authConfig *configmodel.AuthConfig,
-	action auditmodel.Action,
-	result auditmodel.Result,
-	subject string,
-	errorMsg string,
-) {
+type logAuditParams struct {
+	RouteID  uuid.UUID
+	Action   auditmodel.Action
+	Result   auditmodel.Result
+	Subject  string
+	ErrorMsg string
+}
+
+func (m *authMiddleware) logAudit(ctx context.Context, params logAuditParams, logger *zap.Logger) {
 	audit := &auditmodel.AuthAudit{
-		RouteID:      routeID,
-		AuthConfigID: authConfig.ID,
-		Action:       action,
-		Result:       result,
-		Subject:      subject,
-		ErrorMessage: errorMsg,
+		RouteID:      params.RouteID,
+		Action:       params.Action,
+		Result:       params.Result,
+		Subject:      params.Subject,
+		ErrorMessage: params.ErrorMsg,
 	}
 
-	if err := am.auditRepo.Create(ctx, audit); err != nil {
+	if err := m.auditRepo.Create(ctx, audit); err != nil {
 		logger.Warn("failed to create audit log", zap.Error(err))
 	}
 }

@@ -21,8 +21,8 @@ import (
 	"fmt"
 	"strings"
 
-	configmodel "github.com/mikhail5545/wasmforge/internal/models/auth/config"
-	keymodel "github.com/mikhail5545/wasmforge/internal/models/auth/key"
+	routemodel "github.com/mikhail5545/wasmforge/internal/models/route"
+	materialmodel "github.com/mikhail5545/wasmforge/internal/models/storage/crypto/material"
 )
 
 const (
@@ -34,30 +34,30 @@ const (
 )
 
 type ConfigMetadata struct {
-	EnvPublicKeyVar  string `json:"env_public_key_var,omitempty"`
-	EnvPrivateKeyVar string `json:"env_private_key_var,omitempty"`
-	EnvKeyID         string `json:"env_key_id,omitempty"`
-	UpstreamHeader   string `json:"upstream_auth_header,omitempty"`
+	EnvPublicKeyVar  string `json:"envPublicKeyVar,omitempty"`
+	EnvPrivateKeyVar string `json:"envPrivateKeyVar,omitempty"`
+	EnvKeyID         string `json:"envKeyId,omitempty"`
+	UpstreamHeader   string `json:"upstreamAuthHeader,omitempty"`
 }
 
 type KeyMetadata struct {
 	Primary bool `json:"primary,omitempty"`
 }
 
-func ParseConfigMetadata(cfg *configmodel.AuthConfig) (*ConfigMetadata, error) {
-	if cfg == nil || strings.TrimSpace(cfg.Metadata) == "" {
+func ParseConfigMetadata(cfg *routemodel.AuthConfig) (*ConfigMetadata, error) {
+	if cfg == nil || len(cfg.Metadata) == 0 {
 		return &ConfigMetadata{}, nil
 	}
 
 	var metadata ConfigMetadata
-	if err := json.Unmarshal([]byte(cfg.Metadata), &metadata); err != nil {
+	if err := json.Unmarshal(cfg.Metadata, &metadata); err != nil {
 		return nil, fmt.Errorf("failed to parse auth config metadata: %w", err)
 	}
 	return &metadata, nil
 }
 
-func ParseKeyMetadata(material *keymodel.Material) (*KeyMetadata, error) {
-	if material == nil || strings.TrimSpace(material.Metadata) == "" {
+func ParseKeyMetadata(material *materialmodel.CryptoMaterial) (*KeyMetadata, error) {
+	if material == nil || len(material.M) {
 		return &KeyMetadata{}, nil
 	}
 
@@ -79,7 +79,7 @@ func MarshalJSON(value any) (string, error) {
 	return string(raw), nil
 }
 
-func UpstreamAuthHeader(cfg *configmodel.AuthConfig) string {
+func UpstreamAuthHeader(cfg *routemodel.AuthConfig) string {
 	metadata, err := ParseConfigMetadata(cfg)
 	if err != nil || strings.TrimSpace(metadata.UpstreamHeader) == "" {
 		return "Authorization"

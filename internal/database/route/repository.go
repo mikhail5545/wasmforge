@@ -23,6 +23,7 @@ import (
 	"github.com/mikhail5545/wasmforge/internal/database"
 	routemodel "github.com/mikhail5545/wasmforge/internal/models/route"
 	"gorm.io/gorm"
+	"gorm.io/gorm/clause"
 )
 
 //go:generate mockgen -destination=../../mocks/database/route/repository.go -package=route . Repository
@@ -43,6 +44,8 @@ type (
 		Disable(ctx context.Context, id uuid.UUID, version int64) error
 		BatchEnable(ctx context.Context, opt ...FilterOption) (int64, error)
 		BatchDisable(ctx context.Context, opt ...FilterOption) (int64, error)
+		GetAuthConfig(ctx context.Context, routeID uuid.UUID) (*routemodel.AuthConfig, error)
+		UpsertAuthConfig(ctx context.Context, config *routemodel.AuthConfig) error
 	}
 
 	repository struct {
@@ -147,4 +150,48 @@ func (r *repository) Disable(ctx context.Context, id uuid.UUID, version int64) e
 
 func (r *repository) BatchDisable(ctx context.Context, opt ...FilterOption) (int64, error) {
 	return r.batchSetEnabled(ctx, newFilter(opt...), false)
+}
+
+func (r *repository) GetAuthConfig(ctx context.Context, routeID uuid.UUID) (*routemodel.AuthConfig, error) {
+	var config *routemodel.AuthConfig
+
+	if err := r.db.WithContext(ctx).
+		Model(&routemodel.AuthConfig{}).
+		Where("route_id = ?", routeID).
+		First(&config).Error; err != nil {
+		return nil, database.MapGormError(err)
+	}
+	return config, nil
+}
+
+func (r *repository) UpsertAuthConfig(ctx context.Context, config *routemodel.AuthConfig) error {
+	err := r.db.WithContext(ctx).
+		Model(&routemodel.AuthConfig{}).
+		Clauses(clause.OnConflict{
+			Columns: []clause.Column{
+				{Name: "route_id"},
+			},
+			DoUpdates: clause.AssignmentColumns([]string{
+				"updated_at",
+				"enabled",
+				"validate_tokens",
+				"issue_tokens",
+				"key_backend_type",
+				"jwks_url",
+				"jwks_cache_ttl_seconds",
+				"token_audience",
+				"token_issuer",
+				"token_ttl_seconds",
+				"claims_mapping",
+				"required_claims",
+				"allowed_algorithms",
+				"metadata",
+			}),
+		}).
+		Create(config).Error
+
+	if err != nil {
+		return database.MapGormError(err)
+	}
+	return nil
 }

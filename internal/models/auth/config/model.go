@@ -33,8 +33,8 @@ const (
 
 type AuthConfig struct {
 	ID        uuid.UUID `gorm:"primaryKey;type:uuid" json:"id"`
-	CreatedAt time.Time `json:"created_at"`
-	UpdatedAt time.Time `json:"updated_at"`
+	CreatedAt time.Time `json:"createdAt"`
+	UpdatedAt time.Time `json:"updatedAt"`
 
 	RouteID             uuid.UUID      `gorm:"type:uuid;not null;uniqueIndex" json:"route_id"`
 	Enabled             bool           `gorm:"default:false" json:"enabled"`

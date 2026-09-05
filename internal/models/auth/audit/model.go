@@ -40,7 +40,6 @@ type AuthAudit struct {
 	CreatedAt time.Time `json:"created_at"`
 
 	RouteID           uuid.UUID  `gorm:"type:uuid;not null;index" json:"route_id"`
-	AuthConfigID      uuid.UUID  `gorm:"type:uuid;not null;index" json:"auth_config_id"`
 	Action            Action     `gorm:"type:varchar(32);not null;index;check:action_checker,action IN ('validate', 'issue', 'revoke')" json:"action"`
 	Result            Result     `gorm:"type:varchar(16);not null;check:result_checker,result IN ('success', 'failure')" json:"result"`
 	Subject           string     `gorm:"type:varchar(512)" json:"subject,omitempty"`

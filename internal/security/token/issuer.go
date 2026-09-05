@@ -49,6 +49,12 @@ func (i *issuer) IssueToken(ctx context.Context, claims map[string]any, config *
 	if config == nil {
 		return "", fmt.Errorf("auth config is required")
 	}
+	if config.KeyBackendType != routemodel.KeyBackendTypeDatabase {
+		return "", fmt.Errorf("unsupported key backend type %q for token issuance", config.KeyBackendType)
+	}
+	if config.KeyID == "" {
+		return "", fmt.Errorf("key_id is required in auth config for token issuance")
+	}
 	if claims == nil {
 		claims = make(map[string]any)
 	}
@@ -58,26 +64,14 @@ func (i *issuer) IssueToken(ctx context.Context, claims map[string]any, config *
 	algorithm := signingAlgorithm(config.Metadata)
 	// The storage record contains the key family; asking the key manager to
 	// resolve the concrete JWT algorithm keeps issuance and validation aligned.
-	keyID := ""
 	var privateKey any
-	// A database-backed issuer needs an application-level active-key selector.
-	// The KID is intentionally required in metadata rather than guessed from
-	// arbitrary rows, which makes rotation deterministic.
-	var metadata struct {
-		KeyID string `json:"key_id"`
-	}
-	if len(config.Metadata) > 0 {
-		_ = json.Unmarshal(config.Metadata, &metadata)
-	}
-	keyID = metadata.KeyID
-	if keyID == "" {
-		return "", fmt.Errorf("key_id is required in auth metadata for token issuance")
-	}
-	pair, err := i.keys.Resolve(ctx, key.ResolveParams{KID: keyID, Algorithm: algorithm})
+	pair, err := i.keys.Resolve(ctx, key.ResolveParams{KID: config.KeyID, Algorithm: algorithm})
 	if err != nil {
 		return "", fmt.Errorf("resolve signing key: %w", err)
 	}
 	privateKey = pair.PrivateKey
+
+	applyCustomClaimsMapping(claims, config)
 
 	now := time.Now()
 	if _, ok := claims["exp"]; !ok {
@@ -105,15 +99,17 @@ func (i *issuer) IssueToken(ctx context.Context, claims map[string]any, config *
 		return "", fmt.Errorf("unsupported signing algorithm %q", algorithm)
 	}
 	token := jwt.NewWithClaims(method, jwt.MapClaims(claims))
-	token.Header["kid"] = keyID
+	token.Header["kid"] = config.KeyID
 	return token.SignedString(privateKey)
 }
 
 func signingAlgorithm(raw []byte) string {
-	var metadata struct {
-		SigningAlgorithm string `json:"signing_algorithm"`
+	if len(raw) == 0 {
+		return "RS256"
 	}
-	if len(raw) > 0 && json.Unmarshal(raw, &metadata) == nil && metadata.SigningAlgorithm != "" {
+
+	var metadata routemodel.AuthConfigMetadata
+	if json.Unmarshal(raw, &metadata) == nil && metadata.SigningAlgorithm != "" {
 		return metadata.SigningAlgorithm
 	}
 	return "RS256"
@@ -126,4 +122,21 @@ func validateClaims(claims map[string]any) error {
 		}
 	}
 	return nil
+}
+
+func applyCustomClaimsMapping(claims map[string]any, config *routemodel.AuthConfig) {
+	if len(config.ClaimsMapping) == 0 {
+		return
+	}
+
+	var claimsMapping routemodel.ClaimsMapping
+	if err := json.Unmarshal(config.ClaimsMapping, &claimsMapping); err != nil {
+		return
+	}
+
+	for src, dest := range claimsMapping.Mapping {
+		if val, ok := claims[src]; ok {
+			claims[dest] = val
+		}
+	}
 }

@@ -25,6 +25,9 @@ func applyFilters(db *gorm.DB, filter *filter) *gorm.DB {
 	if len(filter.IDs) > 0 {
 		db = db.Where("id IN ?", filter.IDs)
 	}
+	if len(filter.KeyIDs) > 0 {
+		db = db.Where("key_id IS NOT NULL AND key_id IN ?", filter.KeyIDs)
+	}
 	if len(filter.ProjectIDs) > 0 {
 		db = db.Where("project_id IN ?", filter.ProjectIDs)
 	}

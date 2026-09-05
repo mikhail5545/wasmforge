@@ -23,16 +23,14 @@ import (
 	"github.com/mikhail5545/wasmforge/internal/database"
 	"github.com/mikhail5545/wasmforge/internal/database/pagination"
 	entrymodel "github.com/mikhail5545/wasmforge/internal/models/storage/crypto/entry"
-	materialmodel "github.com/mikhail5545/wasmforge/internal/models/storage/crypto/material"
 )
 
 func (r *repository) get(ctx context.Context, filter *filter) (*entrymodel.CryptoMaterialEntry, error) {
 	if !filter.hasSingleID() {
 		return nil, fmt.Errorf("exactly one ID is required")
 	}
-	db := r.db.WithContext(ctx).Model(&materialmodel.CryptoMaterial{})
+	db := r.db.WithContext(ctx).Model(&entrymodel.CryptoMaterialEntry{})
 	db = applyFilters(db, filter)
-	db = applyJoinFilters(db, filter)
 
 	var entry entrymodel.CryptoMaterialEntry
 	if err := db.First(&entry).Error; err != nil {
@@ -42,16 +40,15 @@ func (r *repository) get(ctx context.Context, filter *filter) (*entrymodel.Crypt
 }
 
 func (r *repository) list(ctx context.Context, filter *filter) ([]*entrymodel.CryptoMaterialEntry, string, error) {
-	db := r.db.WithContext(ctx).Model(&materialmodel.CryptoMaterial{})
+	db := r.db.WithContext(ctx).Model(&entrymodel.CryptoMaterialEntry{})
 	db = applyFilters(db, filter)
-	db = applyJoinFilters(db, filter)
 
 	db, err := pagination.ApplyCursor(db, pagination.ApplyCursorParams{
 		PageSize:       filter.PageSize,
 		PageToken:      filter.PageToken,
 		OrderField:     filter.OrderField.String(),
 		OrderDirection: filter.OrderDirection,
-		TableName:      (&materialmodel.CryptoMaterial{}).TableName(),
+		TableName:      (&entrymodel.CryptoMaterialEntry{}).TableName(),
 	})
 	if err != nil {
 		return nil, "", err
@@ -74,9 +71,8 @@ func (r *repository) list(ctx context.Context, filter *filter) ([]*entrymodel.Cr
 }
 
 func (r *repository) unpaginatedList(ctx context.Context, filter *filter) ([]*entrymodel.CryptoMaterialEntry, error) {
-	db := r.db.WithContext(ctx).Model(&materialmodel.CryptoMaterial{})
+	db := r.db.WithContext(ctx).Model(&entrymodel.CryptoMaterialEntry{})
 	db = applyFilters(db, filter)
-	db = applyJoinFilters(db, filter)
 
 	var entries []*entrymodel.CryptoMaterialEntry
 	if err := db.Find(&entries).Error; err != nil {
@@ -90,8 +86,7 @@ func (r *repository) update(ctx context.Context, updates map[string]any, filter 
 		return 0, fmt.Errorf("exactly one ID is required")
 	}
 
-	db := r.db.WithContext(ctx).Model(&materialmodel.CryptoMaterial{})
-	db = applyJoinFilters(db, filter)
+	db := r.db.WithContext(ctx).Model(&entrymodel.CryptoMaterialEntry{})
 	db = applyFilters(db, filter)
 
 	res := db.Updates(updates)
@@ -106,8 +101,7 @@ func (r *repository) delete(ctx context.Context, filter *filter) (int64, error) 
 		return 0, fmt.Errorf("exactly one ID is required")
 	}
 
-	db := r.db.WithContext(ctx).Model(&materialmodel.CryptoMaterial{})
-	db = applyJoinFilters(db, filter)
+	db := r.db.WithContext(ctx).Model(&entrymodel.CryptoMaterialEntry{})
 	db = applyFilters(db, filter)
 
 	res := db.Delete(&entrymodel.CryptoMaterialEntry{})

@@ -21,12 +21,14 @@ import (
 
 	"github.com/google/uuid"
 	materialmodel "github.com/mikhail5545/wasmforge/internal/models/storage/crypto/material"
+	stringsutil "github.com/mikhail5545/wasmforge/internal/util/strings"
 	uuidutil "github.com/mikhail5545/wasmforge/internal/util/uuid"
 )
 
 type filter struct {
 	IDs        uuid.UUIDs
 	ProjectIDs uuid.UUIDs
+	KeyIDs     []string
 
 	Encrypted          *bool
 	HasPrivateMaterial *bool
@@ -49,6 +51,12 @@ func WithIDs(ids ...uuid.UUID) FilterOption {
 func WithProjectIDs(projectIDs ...uuid.UUID) FilterOption {
 	return func(filter *filter) {
 		filter.ProjectIDs = uuidutil.Clean(projectIDs)
+	}
+}
+
+func WithKeyIDs(keyIDs ...string) FilterOption {
+	return func(filter *filter) {
+		filter.KeyIDs = stringsutil.Clean(keyIDs)
 	}
 }
 
@@ -87,7 +95,7 @@ func newFilter(options ...FilterOption) *filter {
 }
 
 func (f *filter) hasSingleID() bool {
-	return len(f.IDs) == 1
+	return len(f.IDs) == 1 || len(f.KeyIDs) == 1
 }
 
 func (f *filter) hasAnyID() bool {

@@ -56,7 +56,8 @@ type (
 type Preload string
 
 const (
-	PreloadMethods Preload = "Methods"
+	PreloadMethods    Preload = "Methods"
+	PreloadAuthConfig Preload = "AuthConfig"
 )
 
 func New(db *gorm.DB) Repository {

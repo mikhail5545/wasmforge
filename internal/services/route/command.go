@@ -94,18 +94,6 @@ type (
 	DeleteCommand struct {
 		ID uuid.UUID
 	}
-
-	CreateOrUpdateAuthConfigCommand struct {
-		RouteID             uuid.UUID
-		ValidateTokens      bool
-		IssueTokens         bool
-		KeyBackendType      routemodel.KeyBackendType
-		JWKSUrl             string
-		JWKSCacheTTLSeconds *int
-		ClaimsMapping       json.RawMessage
-		AllowedAlgorithms   json.RawMessage
-		Metadata            routemodel.AuthConfigMetadata
-	}
 )
 
 func (c GetCommand) Validate() error {
@@ -177,18 +165,6 @@ func (c DisableCommand) Validate() error {
 func (c DeleteCommand) Validate() error {
 	return validation.ValidateStruct(&c,
 		validation.Field(&c.ID, validation.Required, validation.By(validationutil.ValidateUUIDv7)),
-	)
-}
-
-func (c CreateOrUpdateAuthConfigCommand) Validate() error {
-	return validation.ValidateStruct(&c,
-		validation.Field(&c.RouteID, validation.Required, validation.By(validationutil.ValidateUUIDv7)),
-		validation.Field(&c.KeyBackendType, validation.Required, validation.In(
-			routemodel.KeyBackendTypeDatabase,
-			routemodel.KeyBackendTypeEnv,
-			routemodel.KeyBackendTypeJWKS,
-		)),
-		validation.Field(&c.JWKSCacheTTLSeconds, validation.Min(1), validation.Max(2*60*60)),
 	)
 }
 

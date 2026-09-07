@@ -47,7 +47,8 @@ type Route struct {
 	MaxConsPerHost        *int `json:"maxConsPerHost,omitempty"`
 	ResponseHeaderTimeout *int `json:"responseHeaderTimeout"`
 
-	Methods []*method.RouteMethod `gorm:"foreignKey:RouteID;constraint:OnDelete:CASCADE" json:"methods,omitempty"`
+	Methods    []*method.RouteMethod `gorm:"foreignKey:RouteID;constraint:OnDelete:CASCADE" json:"methods,omitempty"`
+	AuthConfig *AuthConfig           `gorm:"foreignKey:RouteID;constraint:OnDelete:CASCADE" json:"authConfig,omitempty"`
 }
 
 func (*Route) TableName() string {

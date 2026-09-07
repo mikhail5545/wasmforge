@@ -47,7 +47,7 @@ type Optional[T any] struct {
 func (o *Optional[T]) UnmarshalJSON(data []byte) error {
 	o.Set = true
 
-	if string(data) == "null" {
+	if strings.TrimSpace(string(data)) == "null" {
 		o.Value = nil
 		return nil
 	}

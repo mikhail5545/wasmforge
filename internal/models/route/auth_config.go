@@ -19,67 +19,29 @@ import (
 	"time"
 
 	"github.com/google/uuid"
-	"gorm.io/datatypes"
 )
 
-type KeyBackendType string
-
-const (
-	KeyBackendTypeDatabase KeyBackendType = "database"
-	KeyBackendTypeJWKS     KeyBackendType = "jwks"
-	KeyBackendTypeEnv      KeyBackendType = "env"
-)
+var SupportedAlgorithms = []string{
+	"RS256", "RS384", "RS512",
+	"PS256", "PS384", "PS512",
+	"ES256", "ES384", "ES512",
+	"EdDSA", "Ed25519",
+}
 
 type AuthConfig struct {
 	RouteID   uuid.UUID `gorm:"primaryKey;type:uuid;not null" json:"routeId"`
 	CreatedAt time.Time `json:"createdAt"`
 	UpdatedAt time.Time `json:"updatedAt"`
 
-	Enabled        bool `gorm:"default:false" json:"enabled"`
-	ValidateTokens bool `gorm:"default:false" json:"validateTokens"`
-	IssueTokens    bool `gorm:"default:false" json:"issueTokens"`
+	Enabled        bool  `gorm:"default:false" json:"enabled"`
+	IssueTokens    bool  `gorm:"default:false" json:"issueTokens"`
+	ValidateTokens bool  `gorm:"default:false" json:"validateTokens"`
+	Version        int64 `gorm:"default:0" json:"version"`
 
-	KeyBackendType      KeyBackendType `gorm:"type:varchar(32);not null;default:database;check:key_backend_checker,key_backend_type IN ('database', 'jwks', 'env')" json:"keyBackendType"`
-	JWKSUrl             string         `gorm:"type:text" json:"jwksUrl,omitempty"`
-	JWKSCacheTTLSeconds *int           `json:"jwksCacheTtlSeconds,omitempty"`
-
-	KeyID            string `gorm:"type:varchar(300)" json:"keyId,omitempty"`
-	UpstreamHeader   string `gorm:"type:varchar(300)" json:"upstreamHeader,omitempty"`
-	SigningAlgorithm string `gorm:"type:varchar(32)" json:"signingAlgorithm,omitempty"`
-	EnvPrivateKeyVar string `gorm:"type:varchar(300)" json:"envPrivateKeyVar,omitempty"`
-	EnvPublicKeyVar  string `gorm:"type:varchar(300)" json:"envPublicKeyVar,omitempty"`
-
-	TenantID        string `gorm:"type:varchar(512)" json:"tenantId,omitempty"`
-	TokenAudience   string `gorm:"type:varchar(512)" json:"tokenAudience,omitempty"`
-	TokenIssuer     string `gorm:"type:varchar(512)" json:"tokenIssuer,omitempty"`
-	TokenTTLSeconds int    `gorm:"default:3600" json:"tokenTtlSeconds"`
-
-	ClaimsMapping     datatypes.JSON `gorm:"type:jsonb" json:"claimsMapping,omitempty"`
-	RequiredClaims    datatypes.JSON `gorm:"type:jsonb" json:"requiredClaims,omitempty"`
-	AllowedAlgorithms datatypes.JSON `gorm:"type:jsonb" json:"allowedAlgorithms,omitempty"`
-	Metadata          datatypes.JSON `gorm:"type:jsonb" json:"metadata,omitempty"`
+	Validation *AuthValidation `gorm:"foreignKey:RouteID,references:RouteID;constraint:OnDelete:CASCADE" json:"validation,omitempty"`
+	Issuance   *AuthIssuance   `gorm:"foreignKey:RouteID,references:RouteID;constraint:OnDelete:CASCADE" json:"issuance,omitempty"`
 }
 
 func (*AuthConfig) TableName() string {
 	return "route_auth_configs"
-}
-
-type AuthConfigMetadata struct {
-	EnvPublicKeyVar  string `json:"envPublicKeyVar"`
-	EnvPrivateKeyVar string `json:"envPrivateKeyVar"`
-	KeyID            string `json:"keyId"`
-	UpstreamHeader   string `json:"upstreamHeader"`
-	SigningAlgorithm string `json:"signingAlgorithm"`
-}
-
-type RequiredClaims struct {
-	Claims []string `json:"claims"`
-}
-
-type AllowedAlgorithms struct {
-	Algorithms []string `json:"algorithms"`
-}
-
-type ClaimsMapping struct {
-	Mapping map[string]string `json:"mapping"`
 }

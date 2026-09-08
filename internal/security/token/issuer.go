@@ -23,59 +23,59 @@ import (
 
 	"github.com/golang-jwt/jwt/v5"
 	routemodel "github.com/mikhail5545/wasmforge/internal/models/route"
-	"github.com/mikhail5545/wasmforge/internal/security/key"
+	"github.com/mikhail5545/wasmforge/internal/security/signing"
 	"go.uber.org/zap"
 )
 
 type Issuer interface {
-	IssueToken(ctx context.Context, claims map[string]any, config *routemodel.AuthConfig) (string, error)
+	IssueToken(ctx context.Context, claims map[string]any, config *routemodel.AuthIssuance) (string, error)
 }
 type issuer struct {
-	keys   key.Manager
-	logger *zap.Logger
+	providers map[routemodel.AuthIssuanceBackend]signing.SignerProvider
+	logger    *zap.Logger
 }
 
-func NewIssuer(keys key.Manager, logger *zap.Logger) (Issuer, error) {
-	if keys == nil {
-		return nil, fmt.Errorf("key manager is required")
+func NewIssuer(providers map[routemodel.AuthIssuanceBackend]signing.SignerProvider, logger *zap.Logger) Issuer {
+	return &issuer{
+		providers: providers,
+		logger:    logger.Named("security-token-issuer"),
 	}
-	if logger == nil {
-		logger = zap.NewNop()
-	}
-	return &issuer{keys: keys, logger: logger.Named("security-token-issuer")}, nil
 }
 
-func (i *issuer) IssueToken(ctx context.Context, claims map[string]any, config *routemodel.AuthConfig) (string, error) {
+func (i *issuer) getSignerProvider(backend routemodel.AuthIssuanceBackend) (signing.SignerProvider, error) {
+	if len(i.providers) == 0 {
+		return nil, fmt.Errorf("signer providers are not configured")
+	}
+	provider, ok := i.providers[backend]
+	if !ok {
+		return nil, fmt.Errorf("signer provider for backend %q is not configured", backend)
+	}
+	return provider, nil
+}
+
+func (i *issuer) IssueToken(ctx context.Context, claims map[string]any, config *routemodel.AuthIssuance) (string, error) {
 	if config == nil {
 		return "", fmt.Errorf("auth config is required")
-	}
-	if config.KeyBackendType != routemodel.KeyBackendTypeDatabase {
-		return "", fmt.Errorf("unsupported key backend type %q for token issuance", config.KeyBackendType)
 	}
 	if config.KeyID == "" {
 		return "", fmt.Errorf("key_id is required in auth config for token issuance")
 	}
+	if config.Backend != routemodel.AuthIssuanceBackendDatabase && config.ProviderKeyRef == nil {
+		return "", fmt.Errorf("provider_key_ref is required in auth config for token issuance with backend %q", config.Backend)
+	}
+
 	if claims == nil {
 		claims = make(map[string]any)
 	}
 	if err := validateClaims(claims); err != nil {
 		return "", err
 	}
-	algorithm := signingAlgorithm(config.Metadata)
-	// The storage record contains the key family; asking the key manager to
-	// resolve the concrete JWT algorithm keeps issuance and validation aligned.
-	var privateKey any
-	pair, err := i.keys.Resolve(ctx, key.ResolveParams{KID: config.KeyID, Algorithm: algorithm})
-	if err != nil {
-		return "", fmt.Errorf("resolve signing key: %w", err)
-	}
-	privateKey = pair.PrivateKey
 
-	applyCustomClaimsMapping(claims, config)
+	claims = applyCustomClaimsMapping(claims, config)
 
 	now := time.Now()
 	if _, ok := claims["exp"]; !ok {
-		claims["exp"] = now.Add(time.Duration(config.TokenTTLSeconds) * time.Second).Unix()
+		claims["exp"] = now.Add(time.Duration(config.TTL) * time.Second).Unix()
 	}
 	if _, ok := claims["iat"]; !ok {
 		claims["iat"] = now.Unix()
@@ -83,36 +83,47 @@ func (i *issuer) IssueToken(ctx context.Context, claims map[string]any, config *
 	if _, ok := claims["nbf"]; !ok {
 		claims["nbf"] = now.Unix()
 	}
-	if config.TokenIssuer != "" {
+	if config.Issuer != "" {
 		if _, ok := claims["iss"]; !ok {
-			claims["iss"] = config.TokenIssuer
+			claims["iss"] = config.Issuer
 		}
 	}
-	if config.TokenAudience != "" {
+	if len(config.Audiences) > 0 {
 		if _, ok := claims["aud"]; !ok {
-			claims["aud"] = config.TokenAudience
+			claims["aud"] = config.Audiences
 		}
 	}
 
-	method := jwt.GetSigningMethod(algorithm)
+	signerProvider, err := i.getSignerProvider(config.Backend)
+	if err != nil {
+		return "", fmt.Errorf("failed to get signer provider: %w", err)
+	}
+
+	method := jwt.GetSigningMethod(config.Algorithm)
 	if method == nil {
-		return "", fmt.Errorf("unsupported signing algorithm %q", algorithm)
+		return "", fmt.Errorf("unsupported signing algorithm: %s", config.Algorithm)
 	}
+	params := signing.ResolveParams{
+		KID:       config.KeyID,
+		Algorithm: method.Alg(),
+	}
+	if config.Backend != routemodel.AuthIssuanceBackendDatabase && config.ProviderKeyRef != nil {
+		params.ProviderKeyRef = *config.ProviderKeyRef
+	}
+	signingKey, err := signerProvider.ResolveSigner(ctx, params)
+	if err != nil {
+		return "", fmt.Errorf("failed to resolve signer: %w", err)
+	}
+
 	token := jwt.NewWithClaims(method, jwt.MapClaims(claims))
+
 	token.Header["kid"] = config.KeyID
-	return token.SignedString(privateKey)
-}
 
-func signingAlgorithm(raw []byte) string {
-	if len(raw) == 0 {
-		return "RS256"
+	signed, err := token.SignedString(signingKey.Signer)
+	if err != nil {
+		return "", fmt.Errorf("failed to sign token: %w", err)
 	}
-
-	var metadata routemodel.AuthConfigMetadata
-	if json.Unmarshal(raw, &metadata) == nil && metadata.SigningAlgorithm != "" {
-		return metadata.SigningAlgorithm
-	}
-	return "RS256"
+	return signed, nil
 }
 
 func validateClaims(claims map[string]any) error {
@@ -124,19 +135,15 @@ func validateClaims(claims map[string]any) error {
 	return nil
 }
 
-func applyCustomClaimsMapping(claims map[string]any, config *routemodel.AuthConfig) {
+func applyCustomClaimsMapping(claims map[string]any, config *routemodel.AuthIssuance) map[string]any {
 	if len(config.ClaimsMapping) == 0 {
-		return
+		return claims
 	}
 
-	var claimsMapping routemodel.ClaimsMapping
-	if err := json.Unmarshal(config.ClaimsMapping, &claimsMapping); err != nil {
-		return
-	}
-
-	for src, dest := range claimsMapping.Mapping {
+	for src, dest := range config.ClaimsMapping {
 		if val, ok := claims[src]; ok {
 			claims[dest] = val
 		}
 	}
+	return claims
 }

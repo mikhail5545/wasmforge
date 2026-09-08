@@ -75,7 +75,6 @@ type (
 	ValidationSpec struct {
 		Backend                          routemodel.AuthValidationBackend
 		JWKSUrl                          *string
-		JWKSCacheTTL                     *int
 		ExpectedIssuer                   string
 		ExpectedAudiences                []string
 		ExpectedAudienceMatchingStrategy routemodel.AudienceMatchingStrategy
@@ -137,7 +136,7 @@ func validateIssuance(value any) error {
 			routemodel.AuthIssuanceBackendGCPKMS,
 		)),
 		validation.Field(&spec.KeyID, validation.Required, validation.Length(1, 300)),
-		validation.Field(&spec.Algorithm, validation.Required, validation.In(routemodel.SupportedAlgorithms)),
+		validation.Field(&spec.Algorithm, validation.Required, validation.In(routemodel.SupportedAlgorithms...)),
 		validation.Field(&spec.Issuer, validation.Required, validation.Length(1, 300)),
 		validation.Field(&spec.TTL, validation.Required, validation.Min(1)),
 		validation.Field(&spec.ProviderKeyRef, validation.Length(1, 300), validation.When(
@@ -162,13 +161,15 @@ func validateValidation(value any) error {
 			spec.Backend == routemodel.AuthValidationBackendJWKS,
 			validation.Required, is.URL,
 		)),
-		validation.Field(&spec.ExpectedAudienceMatchingStrategy, validation.In(
+		validation.Field(&spec.ExpectedAudienceMatchingStrategy, validation.Required, validation.In(
 			routemodel.AudienceMatchingStrategyExact,
 			routemodel.AudienceMatchingStrategySubset,
 			routemodel.AudienceMatchingStrategySuperset,
 			routemodel.AudienceMatchingStrategyAny,
 		)),
-		validation.Field(&spec.AllowedAlgorithms, validation.Each(validation.In(routemodel.SupportedAlgorithms))),
+		validation.Field(&spec.ExpectedIssuer, validation.Required, validation.Length(1, 300)),
+		validation.Field(&spec.ExpectedAudiences, validation.Required, validation.Each(validation.Length(1, 300))),
+		validation.Field(&spec.AllowedAlgorithms, validation.Required, validation.Each(validation.In(routemodel.SupportedAlgorithms...))),
 		validation.Field(&spec.RequiredClaims, validation.Each(validation.Length(1, 300))),
 	)
 }
@@ -195,7 +196,6 @@ func (c UpdateCommand) toRepoSpec(enabled bool) auth.ConfigSpec {
 		spec.Validation = &auth.ValidationSpec{
 			Backend:                          c.Validation.Backend,
 			JWKSUrl:                          c.Validation.JWKSUrl,
-			JWKSCacheTTL:                     c.Validation.JWKSCacheTTL,
 			ExpectedIssuer:                   c.Validation.ExpectedIssuer,
 			ExpectedAudiences:                c.Validation.ExpectedAudiences,
 			ExpectedAudienceMatchingStrategy: c.Validation.ExpectedAudienceMatchingStrategy,

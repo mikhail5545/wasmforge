@@ -73,7 +73,6 @@ type (
 	ValidationSpec struct {
 		Backend                          routemodel.AuthValidationBackend
 		JWKSUrl                          *string
-		JWKSCacheTTL                     *int
 		ExpectedIssuer                   string
 		ExpectedAudiences                []string
 		ExpectedAudienceMatchingStrategy routemodel.AudienceMatchingStrategy
@@ -386,7 +385,6 @@ func (r *repository) ReplaceAuthConfig(ctx context.Context, spec ConfigSpec, rou
 			DoUpdates: clause.AssignmentColumns([]string{
 				"backend",
 				"jwks_url",
-				"jwks_cache_ttl",
 				"expected_issuer",
 				"expected_audiences",
 				"expected_audience_matching_strategy",

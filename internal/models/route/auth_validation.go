@@ -50,7 +50,6 @@ type AuthValidation struct {
 
 	Backend                          AuthValidationBackend    `gorm:"type:varchar(32);not null" json:"backend"`
 	JWKSUrl                          *string                  `gorm:"type:varchar(300)" json:"jwksUrl,omitempty"`
-	JWKSCacheTTL                     *int                     `json:"jwksCacheTtl,omitempty"`
 	ExpectedIssuer                   string                   `gorm:"type:varchar(300);not null" json:"expectedIssuer"`
 	ExpectedAudiences                sqltypes.StringSlice     `gorm:"type:jsonb;not null" json:"expectedAudiences"`
 	ExpectedAudienceMatchingStrategy AudienceMatchingStrategy `gorm:"type:varchar(32);not null;default:'any'" json:"expectedAudienceMatchingStrategy"`
@@ -71,10 +70,6 @@ func (a *AuthValidation) Validate() error {
 		validation.Field(&a.JWKSUrl, validation.When(
 			a.Backend == AuthValidationBackendJWKS,
 			validation.Required, validation.Length(1, 300), validation.By(validateJWKSUrl),
-		).Else(validation.Nil)),
-		validation.Field(&a.JWKSCacheTTL, validation.When(
-			a.Backend == AuthValidationBackendJWKS,
-			validation.Required, validation.Min(1), validation.Max(86400),
 		).Else(validation.Nil)),
 		validation.Field(&a.ExpectedIssuer, validation.Required, validation.Length(1, 300)),
 		validation.Field(&a.ExpectedAudiences, validation.Required, validation.Each(validation.Length(1, 300))),

@@ -32,9 +32,10 @@ const (
 type AuthIssuance struct {
 	RouteID uuid.UUID `gorm:"type:uuid;primaryKey" json:"routeId"`
 
-	Backend        AuthIssuanceBackend `gorm:"type:varchar(32);not null" json:"backend"`
-	KeyID          string              `gorm:"type:varchar(300);not null;index" json:"keyId"`
-	ProviderKeyRef *string             `gorm:"type:varchar(300)" json:"providerKeyRef,omitempty"`
+	Backend AuthIssuanceBackend `gorm:"type:varchar(32);not null" json:"backend"`
+	KeyID   string              `gorm:"type:varchar(300);not null;index" json:"keyId"`
+	// For AWS KMS and GCP KMS backends, this field is required and should contain the reference to the provider key.
+	ProviderKeyRef *string `gorm:"type:varchar(300)" json:"providerKeyRef,omitempty"`
 
 	Algorithm     string               `gorm:"type:varchar(16);not null" json:"algorithm"`
 	Issuer        string               `gorm:"type:varchar(300);not null" json:"issuer"`

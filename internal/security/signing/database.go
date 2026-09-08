@@ -24,15 +24,15 @@ import (
 	"github.com/mikhail5545/wasmforge/internal/security/key"
 )
 
-type databaseSignerProvider struct {
+type DatabaseSignerProvider struct {
 	keys key.Manager
 }
 
-func NewDatabaseProvider(keys key.Manager) (SignerProvider, error) {
+func NewDatabaseProvider(keys key.Manager) (*DatabaseSignerProvider, error) {
 	if keys == nil {
 		return nil, fmt.Errorf("key manager is required")
 	}
-	return &databaseSignerProvider{keys: keys}, nil
+	return &DatabaseSignerProvider{keys: keys}, nil
 }
 
 type databaseSigner struct {
@@ -48,7 +48,7 @@ func (s *databaseSigner) Sign(ctx context.Context, input []byte) ([]byte, error)
 	return s.method.Sign(string(input), s.privateKey)
 }
 
-func (p *databaseSignerProvider) ResolveSigner(ctx context.Context, params ResolveParams) (Key, error) {
+func (p *DatabaseSignerProvider) ResolveSigner(ctx context.Context, params ResolveParams) (Key, error) {
 	switch params.Algorithm {
 	case "RS256", "RS384", "RS512",
 		"PS256", "PS384", "PS512",

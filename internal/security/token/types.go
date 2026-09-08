@@ -14,26 +14,3 @@
  */
 
 package token
-
-import (
-	"context"
-	"time"
-
-	routemodel "github.com/mikhail5545/wasmforge/internal/models/route"
-)
-
-type ValidatedToken struct {
-	Subject   string         `json:"subject"`
-	KeyID     string         `json:"keyId,omitempty"`
-	Algorithm string         `json:"algorithm,omitempty"`
-	Issuer    string         `json:"issuer"`
-	Audience  []string       `json:"audience"`
-	Claims    map[string]any `json:"claims"`
-	ExpiresAt time.Time      `json:"expiresAt"`
-	IssuedAt  time.Time      `json:"issuedAt"`
-	NotBefore time.Time      `json:"notBefore"`
-}
-
-type Validator interface {
-	ValidateToken(ctx context.Context, tokenString string, config *routemodel.AuthConfig) (*ValidatedToken, error)
-}

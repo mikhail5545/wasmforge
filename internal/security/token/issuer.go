@@ -35,11 +35,15 @@ type issuer struct {
 	logger    *zap.Logger
 }
 
-func NewIssuer(providers map[routemodel.AuthIssuanceBackend]signing.SignerProvider, logger *zap.Logger) Issuer {
+func NewIssuer(providers map[routemodel.AuthIssuanceBackend]signing.SignerProvider, logger *zap.Logger) (Issuer, error) {
+	if len(providers) == 0 {
+		return nil, fmt.Errorf("signer providers are not configured")
+	}
+
 	return &issuer{
 		providers: providers,
 		logger:    logger.Named("security-token-issuer"),
-	}
+	}, nil
 }
 
 func (i *issuer) getSignerProvider(backend routemodel.AuthIssuanceBackend) (signing.SignerProvider, error) {

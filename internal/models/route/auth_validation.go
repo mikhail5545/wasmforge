@@ -17,7 +17,7 @@ package route
 
 import (
 	"errors"
-	"strings"
+	"net/url"
 
 	validation "github.com/go-ozzo/ozzo-validation/v4"
 	"github.com/google/uuid"
@@ -32,7 +32,7 @@ const (
 	AuthValidationBackendJWKS     AuthValidationBackend = "jwks"
 	AuthValidationBackendDatabase AuthValidationBackend = "database"
 
-	// AudienceMatchingStrategyExact requires that the token audiences match exactly the expected audiences.
+	// AudienceMatchingStrategyExact requires that the token audiences match exactly the expected audiences (order does not matter).
 	// The order of audiences does not matter, but the sets must be equal.
 	AudienceMatchingStrategyExact AudienceMatchingStrategy = "exact"
 	// AudienceMatchingStrategySubset requires that the token audiences are a subset of the expected audiences.
@@ -51,10 +51,10 @@ type AuthValidation struct {
 	Backend                          AuthValidationBackend    `gorm:"type:varchar(32);not null" json:"backend"`
 	JWKSUrl                          *string                  `gorm:"type:varchar(300)" json:"jwksUrl,omitempty"`
 	JWKSCacheTTL                     *int                     `json:"jwksCacheTtl,omitempty"`
-	ExpectedIssuer                   string                   `gorm:"type:varchar(300)" json:"expectedIssuer,omitempty"`
-	ExpectedAudiences                sqltypes.StringSlice     `gorm:"type:jsonb" json:"expectedAudiences,omitempty"`
-	ExpectedAudienceMatchingStrategy AudienceMatchingStrategy `gorm:"type:varchar(32)" json:"expectedAudienceMatchingStrategy,omitempty"`
-	AllowedAlgorithms                sqltypes.StringSlice     `gorm:"type:jsonb" json:"allowedAlgorithms,omitempty"`
+	ExpectedIssuer                   string                   `gorm:"type:varchar(300);not null" json:"expectedIssuer"`
+	ExpectedAudiences                sqltypes.StringSlice     `gorm:"type:jsonb;not null" json:"expectedAudiences"`
+	ExpectedAudienceMatchingStrategy AudienceMatchingStrategy `gorm:"type:varchar(32);not null;default:'any'" json:"expectedAudienceMatchingStrategy"`
+	AllowedAlgorithms                sqltypes.StringSlice     `gorm:"type:jsonb;not null" json:"allowedAlgorithms"`
 	RequiredClaims                   sqltypes.StringSlice     `gorm:"type:jsonb" json:"requiredClaims,omitempty"`
 }
 
@@ -66,7 +66,7 @@ func (a *AuthValidation) Validate() error {
 	return validation.ValidateStruct(a,
 		validation.Field(&a.Backend, validation.Required, validation.In(
 			AuthValidationBackendJWKS,
-			AuthValidationBackendJWKS,
+			AuthValidationBackendDatabase,
 		)),
 		validation.Field(&a.JWKSUrl, validation.When(
 			a.Backend == AuthValidationBackendJWKS,
@@ -84,7 +84,7 @@ func (a *AuthValidation) Validate() error {
 			AudienceMatchingStrategySuperset,
 			AudienceMatchingStrategyAny,
 		)),
-		validation.Field(&a.AllowedAlgorithms, validation.Each(validation.Length(1, 16), validation.In(SupportedAlgorithms))),
+		validation.Field(&a.AllowedAlgorithms, validation.Required, validation.Each(validation.Length(1, 16), validation.In(SupportedAlgorithms...))),
 		validation.Field(&a.RequiredClaims, validation.Each(validation.Length(1, 300))),
 	)
 }
@@ -94,16 +94,25 @@ func (*AuthValidation) TableName() string {
 }
 
 func validateJWKSUrl(value any) error {
-	var url string
-	if err := validationutil.ExtractValue(&url, value); err != nil {
+	var strUrl string
+	if err := validationutil.ExtractValue(&strUrl, value); err != nil {
 		return err
 	}
-	if url == "" {
+	if strUrl == "" {
 		return nil
 	}
 
-	if !strings.HasPrefix(url, "https://") {
+	jwksUrl, err := url.Parse(strUrl)
+	if err != nil {
+		return errors.New("JWKS URL is invalid")
+	}
+
+	if jwksUrl.Scheme != "https" {
 		return errors.New("JWKS URL must use https:// scheme")
 	}
+	if jwksUrl.Host == "" {
+		return errors.New("JWKS URL must have a valid host")
+	}
+
 	return nil
 }

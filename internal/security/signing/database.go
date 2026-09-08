@@ -13,42 +13,26 @@
  * limitations under the License.
  */
 
-package key
+package signing
 
 import (
 	"context"
 	"crypto"
 	"fmt"
 
-	gkms "cloud.google.com/go/kms/apiv1"
-	"github.com/aws/aws-sdk-go-v2/service/kms"
 	"github.com/golang-jwt/jwt/v5"
+	"github.com/mikhail5545/wasmforge/internal/security/key"
 )
 
-type SigningKey struct {
-	KID       string
-	Algorithm string
-	Signer    Signer
-}
-
-type Signer interface {
-	Sign(ctx context.Context, input []byte) ([]byte, error)
-}
-
-type SignerProvider interface {
-	ResolveSigner(ctx context.Context, params ResolveParams) (SigningKey, error)
-}
-
 type databaseSignerProvider struct {
-	keys Manager
+	keys key.Manager
 }
 
-type awsKMSSignerProvider struct {
-	client kms.Client
-}
-
-type gcpKMSProvider struct {
-	client gkms.KeyManagementClient
+func NewDatabaseProvider(keys key.Manager) (SignerProvider, error) {
+	if keys == nil {
+		return nil, fmt.Errorf("key manager is required")
+	}
+	return &databaseSignerProvider{keys: keys}, nil
 }
 
 type databaseSigner struct {
@@ -64,30 +48,33 @@ func (s *databaseSigner) Sign(ctx context.Context, input []byte) ([]byte, error)
 	return s.method.Sign(string(input), s.privateKey)
 }
 
-func (p *databaseSignerProvider) ResolveSigner(ctx context.Context, params ResolveParams) (SigningKey, error) {
+func (p *databaseSignerProvider) ResolveSigner(ctx context.Context, params ResolveParams) (Key, error) {
 	switch params.Algorithm {
 	case "RS256", "RS384", "RS512",
 		"PS256", "PS384", "PS512",
 		"ES256", "ES384", "ES512",
 		"EdDSA":
 	default:
-		return SigningKey{}, fmt.Errorf("unsupported signing algorithm: %s", params.Algorithm)
+		return Key{}, fmt.Errorf("unsupported signing algorithm: %s", params.Algorithm)
 	}
 
 	method := jwt.GetSigningMethod(params.Algorithm)
 	if method == nil {
-		return SigningKey{}, fmt.Errorf("signing method unavailable: %s", params.Algorithm)
+		return Key{}, fmt.Errorf("signing method unavailable: %s", params.Algorithm)
 	}
 
-	pair, err := p.keys.Resolve(ctx, params)
+	pair, err := p.keys.Resolve(ctx, key.ResolveParams{
+		KID:       params.KID,
+		Algorithm: params.Algorithm,
+	})
 	if err != nil {
-		return SigningKey{}, err
+		return Key{}, err
 	}
 	if pair.PrivateKey == nil {
-		return SigningKey{}, NewPrivateKeyUnavailableError(params.KID)
+		return Key{}, key.NewPrivateKeyUnavailableError(params.KID)
 	}
 
-	return SigningKey{
+	return Key{
 		KID:       pair.KID,
 		Algorithm: params.Algorithm,
 		Signer: &databaseSigner{

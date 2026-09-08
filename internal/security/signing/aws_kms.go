@@ -19,7 +19,6 @@ import (
 	"context"
 	"crypto/sha256"
 	"crypto/sha512"
-	"encoding/asn1"
 	"fmt"
 	"math/big"
 	"slices"
@@ -27,12 +26,6 @@ import (
 	"github.com/aws/aws-sdk-go-v2/aws"
 	"github.com/aws/aws-sdk-go-v2/service/kms"
 	"github.com/aws/aws-sdk-go-v2/service/kms/types"
-)
-
-const (
-	p256CurveByteLen = 32
-	p384CurveByteLen = 48
-	p521CurveByteLen = 66 // 521 bits rounded up to the nearest byte
 )
 
 type AWSClient interface {
@@ -279,37 +272,4 @@ func compatibleAWSKey(algorithm string, spec types.KeySpec) bool {
 		return spec == types.KeySpecEccNistEdwards25519
 	}
 	return false
-}
-
-func convertEcdsa(signature []byte, byteLen int) ([]byte, error) {
-	// | AlgorithmSpec | Curve      | R length | S length |
-	// | ECDSA_SHA_256 | NIST P-256 | 32 bytes | 32 bytes |
-	// | ECDSA_SHA_384 | NIST P-384 | 48 bytes | 48 bytes |
-	// | ECDSA_SHA_512 | NIST P-521 | 66 bytes | 66 bytes |
-
-	var sig ecdsaSignature
-	rest, err := asn1.Unmarshal(signature, &sig)
-	if err != nil {
-		return nil, fmt.Errorf("failed to unmarshal ECDSA signature: %w", err)
-	}
-	if len(rest) != 0 || sig.R == nil || sig.S == nil || sig.R.Sign() <= 0 || sig.S.Sign() <= 0 {
-		return nil, fmt.Errorf("invalid ECDSA signature components")
-	}
-
-	rBytes := sig.R.Bytes()
-	sBytes := sig.S.Bytes()
-
-	out := make([]byte, 2*byteLen)
-
-	if len(rBytes) > byteLen {
-		return nil, fmt.Errorf("R component of ECDSA signature is too long")
-	}
-	copy(out[byteLen-len(rBytes):byteLen], rBytes)
-
-	if len(sBytes) > byteLen {
-		return nil, fmt.Errorf("S component of ECDSA signature is too long")
-	}
-	copy(out[2*byteLen-len(sBytes):], sBytes)
-
-	return out, nil
 }

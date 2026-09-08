@@ -17,11 +17,14 @@ package signing
 
 import (
 	"context"
-	"crypto"
+	"encoding/asn1"
 	"fmt"
+)
 
-	"github.com/golang-jwt/jwt/v5"
-	"github.com/mikhail5545/wasmforge/internal/security/key"
+const (
+	p256CurveByteLen = 32
+	p384CurveByteLen = 48
+	p521CurveByteLen = 66 // 521 bits rounded up to the nearest byte
 )
 
 type Key struct {
@@ -41,66 +44,47 @@ type Signer interface {
 	Sign(ctx context.Context, input []byte) ([]byte, error)
 }
 
+// SignerProvider is an interface for resolving signers based on provided parameters.
 type SignerProvider interface {
+	// ResolveSigner resolves a signer based on the provided parameters.
+	// New signer should be created for each call to this method - for each signing operation, as
+	// the underlying signer depends on the provided algorithm and key identifier.
 	ResolveSigner(ctx context.Context, params ResolveParams) (Key, error)
 }
 
-type databaseSignerProvider struct {
-	keys key.Manager
-}
+func convertEcdsa(signature []byte, byteLen int) ([]byte, error) {
+	// | AlgorithmSpec | Curve      | R length | S length |
+	// | ECDSA_SHA_256 | NIST P-256 | 32 bytes | 32 bytes |
+	// | ECDSA_SHA_384 | NIST P-384 | 48 bytes | 48 bytes |
+	// | ECDSA_SHA_512 | NIST P-521 | 66 bytes | 66 bytes |
 
-func NewDatabaseProvider(keys key.Manager) (SignerProvider, error) {
-	if keys == nil {
-		return nil, fmt.Errorf("key manager is required")
-	}
-	return &databaseSignerProvider{keys: keys}, nil
-}
-
-type databaseSigner struct {
-	method     jwt.SigningMethod
-	privateKey crypto.PrivateKey
-}
-
-func (s *databaseSigner) Sign(ctx context.Context, input []byte) ([]byte, error) {
-	if err := ctx.Err(); err != nil {
-		return nil, err
-	}
-
-	return s.method.Sign(string(input), s.privateKey)
-}
-
-func (p *databaseSignerProvider) ResolveSigner(ctx context.Context, params ResolveParams) (Key, error) {
-	switch params.Algorithm {
-	case "RS256", "RS384", "RS512",
-		"PS256", "PS384", "PS512",
-		"ES256", "ES384", "ES512",
-		"EdDSA":
-	default:
-		return Key{}, fmt.Errorf("unsupported signing algorithm: %s", params.Algorithm)
-	}
-
-	method := jwt.GetSigningMethod(params.Algorithm)
-	if method == nil {
-		return Key{}, fmt.Errorf("signing method unavailable: %s", params.Algorithm)
-	}
-
-	pair, err := p.keys.Resolve(ctx, key.ResolveParams{
-		KID:       params.KID,
-		Algorithm: params.Algorithm,
-	})
+	var sig ecdsaSignature
+	rest, err := asn1.Unmarshal(signature, &sig)
 	if err != nil {
-		return Key{}, err
+		return nil, fmt.Errorf("failed to unmarshal ECDSA signature: %w", err)
 	}
-	if pair.PrivateKey == nil {
-		return Key{}, key.NewPrivateKeyUnavailableError(params.KID)
+	if !areValidEcdsaSignatureComponents(rest, sig) {
+		return nil, fmt.Errorf("invalid ECDSA signature components")
 	}
 
-	return Key{
-		KID:       pair.KID,
-		Algorithm: params.Algorithm,
-		Signer: &databaseSigner{
-			method:     method,
-			privateKey: pair.PrivateKey,
-		},
-	}, nil
+	rBytes := sig.R.Bytes()
+	sBytes := sig.S.Bytes()
+
+	out := make([]byte, 2*byteLen)
+
+	if len(rBytes) > byteLen {
+		return nil, fmt.Errorf("R component of ECDSA signature is too long")
+	}
+	copy(out[byteLen-len(rBytes):byteLen], rBytes)
+
+	if len(sBytes) > byteLen {
+		return nil, fmt.Errorf("S component of ECDSA signature is too long")
+	}
+	copy(out[2*byteLen-len(sBytes):], sBytes)
+
+	return out, nil
+}
+
+func areValidEcdsaSignatureComponents(rest []byte, sig ecdsaSignature) bool {
+	return len(rest) == 0 && sig.R != nil && sig.S != nil && sig.R.Sign() > 0 && sig.S.Sign() > 0
 }

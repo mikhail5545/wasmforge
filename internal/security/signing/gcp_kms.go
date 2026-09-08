@@ -32,6 +32,7 @@ type GCPClient interface {
 	GetPublicKey(context.Context, *kmspb.GetPublicKeyRequest, ...gax.CallOption) (*kmspb.PublicKey, error)
 }
 
+// GcpAlgorithmSpec defines the specification for a supported GCP KMS signing algorithm.
 type GcpAlgorithmSpec struct {
 	Name            string
 	Spec            kmspb.CryptoKeyVersion_CryptoKeyVersionAlgorithm
@@ -124,7 +125,7 @@ var SupportedGcpAlgorithms = map[string]GcpAlgorithmSpec{
 		DecodeSignature: func(signature []byte) ([]byte, error) {
 			return convertEcdsa(signature, p256CurveByteLen)
 		},
-		CoordinateSize: 32,
+		CoordinateSize: p256CurveByteLen,
 	},
 	"ES384": {
 		Name: "ES384",
@@ -141,7 +142,7 @@ var SupportedGcpAlgorithms = map[string]GcpAlgorithmSpec{
 		DecodeSignature: func(signature []byte) ([]byte, error) {
 			return convertEcdsa(signature, p384CurveByteLen)
 		},
-		CoordinateSize: 48,
+		CoordinateSize: p384CurveByteLen,
 	},
 	"Ed25519": {
 		Name:   "Ed25519",
@@ -150,7 +151,7 @@ var SupportedGcpAlgorithms = map[string]GcpAlgorithmSpec{
 		DecodeSignature: func(signature []byte) ([]byte, error) {
 			return signature, nil
 		},
-		CoordinateSize: 32,
+		CoordinateSize: p256CurveByteLen,
 	},
 }
 
@@ -166,7 +167,7 @@ type GcpProvider struct {
 
 func NewGCPProvider(client GCPClient) (*GcpProvider, error) {
 	if client == nil {
-		return nil, fmt.Errorf("Google Cloud KMS client is required")
+		return nil, fmt.Errorf("google cloud KMS client is required")
 	}
 	return &GcpProvider{client: client}, nil
 }
@@ -190,14 +191,14 @@ func (s *gcpSigner) Sign(ctx context.Context, input []byte) ([]byte, error) {
 		return nil, fmt.Errorf("google cloud KMS returned an empty signature")
 	}
 	if result.Name != s.keyVersion {
-		return nil, fmt.Errorf("Google Cloud KMS returned an unexpected key version")
+		return nil, fmt.Errorf("google cloud KMS returned an unexpected key version")
 	}
 	if req.Digest != nil && !result.VerifiedDigestCrc32C ||
 		req.Digest == nil && !result.VerifiedDataCrc32C {
-		return nil, fmt.Errorf("Google Cloud KMS did not verify input checksum")
+		return nil, fmt.Errorf("google cloud KMS did not verify input checksum")
 	}
 	if result.SignatureCrc32C == nil || result.SignatureCrc32C.Value != int64(crc32.Checksum(result.Signature, crc32cTable)) {
-		return nil, fmt.Errorf("Google Cloud KMS signature checksum mismatch")
+		return nil, fmt.Errorf("google cloud KMS signature checksum mismatch")
 	}
 
 	return s.algorithm.DecodeSignature(result.Signature)

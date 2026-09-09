@@ -29,6 +29,12 @@ const (
 	AuthIssuanceBackendGCPKMS   AuthIssuanceBackend = "gcp_kms"
 )
 
+var SupportedAlgorithmsByBackend = map[AuthIssuanceBackend][]any{
+	AuthIssuanceBackendGCPKMS:   {"RS256", "RS512", "PS256", "PS512", "ES256", "ES384", "Ed25519"},
+	AuthIssuanceBackendAWSKMS:   {"RS256", "RS384", "RS512", "PS256", "PS384", "PS512", "ES256", "ES384", "ES512", "Ed25519", "EdDSA"},
+	AuthIssuanceBackendDatabase: {"RS256", "RS384", "RS512", "PS256", "PS384", "PS512", "ES256", "ES384", "ES512", "Ed25519", "EdDSA"},
+}
+
 type AuthIssuance struct {
 	RouteID uuid.UUID `gorm:"type:uuid;primaryKey" json:"routeId"`
 
@@ -59,10 +65,7 @@ func (i *AuthIssuance) Validate() error {
 			i.Backend == AuthIssuanceBackendAWSKMS || i.Backend == AuthIssuanceBackendGCPKMS,
 			validation.Required,
 		).Else(validation.Nil)),
-		validation.Field(&i.Algorithm, validation.Required, validation.Length(1, 16), validation.When(
-			i.Backend == AuthIssuanceBackendGCPKMS || i.Backend == AuthIssuanceBackendAWSKMS,
-			validation.In("RS256", "PS256", "ES256").Error("Algorithm must be one of RS256, PS256, ES256 for AWS KMS or GCP KMS backends"),
-		).Else(validation.In(SupportedAlgorithms))),
+		validation.Field(&i.Algorithm, validation.Required, validation.Length(1, 16), validation.In(SupportedAlgorithmsByBackend[i.Backend]...)),
 		validation.Field(&i.Issuer, validation.Required, validation.Length(1, 300)),
 		validation.Field(&i.Audiences, validation.Each(validation.Length(1, 300))),
 		validation.Field(&i.ClaimsMapping, validation.Each(validation.Length(1, 300), validation.Length(1, 300))),

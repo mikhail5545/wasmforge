@@ -258,6 +258,18 @@ func (p *AwsProvider) ResolveSigner(ctx context.Context, params ResolveParams) (
 	}, nil
 }
 
+func (p *AwsProvider) Name() string {
+	return "aws_kms"
+}
+
+func (p *AwsProvider) SupportedAlgorithms() []string {
+	algorithms := make([]string, 0, len(SupportedAwsAlgorithms))
+	for name := range SupportedAwsAlgorithms {
+		algorithms = append(algorithms, name)
+	}
+	return algorithms
+}
+
 func compatibleAWSKey(algorithm string, spec types.KeySpec) bool {
 	switch algorithm {
 	case "RS256", "RS384", "RS512", "PS256", "PS384", "PS512":

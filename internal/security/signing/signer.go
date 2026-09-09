@@ -50,6 +50,9 @@ type SignerProvider interface {
 	// New signer should be created for each call to this method - for each signing operation, as
 	// the underlying signer depends on the provided algorithm and key identifier.
 	ResolveSigner(ctx context.Context, params ResolveParams) (Key, error)
+	Name() string
+	// SupportedAlgorithms returns all signing algorithms, supported by the provider in JWT method alg() format.
+	SupportedAlgorithms() []string
 }
 
 func convertEcdsa(signature []byte, byteLen int) ([]byte, error) {

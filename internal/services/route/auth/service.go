@@ -382,7 +382,6 @@ func buildValidation(cmd CreateCommand) *routemodel.AuthValidation {
 		RouteID:                          cmd.RouteID,
 		Backend:                          cmd.Validation.Backend,
 		JWKSUrl:                          cmd.Validation.JWKSUrl,
-		JWKSCacheTTL:                     cmd.Validation.JWKSCacheTTL,
 		ExpectedIssuer:                   cmd.Validation.ExpectedIssuer,
 		ExpectedAudiences:                cmd.Validation.ExpectedAudiences,
 		ExpectedAudienceMatchingStrategy: cmd.Validation.ExpectedAudienceMatchingStrategy,

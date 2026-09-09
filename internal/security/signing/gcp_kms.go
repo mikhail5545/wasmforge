@@ -247,6 +247,18 @@ func (p *GcpProvider) ResolveSigner(ctx context.Context, params ResolveParams) (
 	}, nil
 }
 
+func (p *GcpProvider) Name() string {
+	return "gcp_kms"
+}
+
+func (p *GcpProvider) SupportedAlgorithms() []string {
+	algorithms := make([]string, 0, len(SupportedGcpAlgorithms))
+	for name := range SupportedGcpAlgorithms {
+		algorithms = append(algorithms, name)
+	}
+	return algorithms
+}
+
 func compatibleGCPAlgorithm(expected, actual kmspb.CryptoKeyVersion_CryptoKeyVersionAlgorithm) bool {
 	if expected == actual {
 		return true

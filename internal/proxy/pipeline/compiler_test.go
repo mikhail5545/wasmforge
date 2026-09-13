@@ -1,3 +1,18 @@
+/*
+ * Copyright (c) 2026. Mikhail Kulik.
+ * Licensed under the Apache License, Version 2.0 (the "License");
+ * you may not use this file except in compliance with the License.
+ * You may obtain a copy of the License at
+ *
+ *     http://www.apache.org/licenses/LICENSE-2.0
+ *
+ * Unless required by applicable law or agreed to in writing, software
+ * distributed under the License is distributed on an "AS IS" BASIS,
+ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+ * See the License for the specific language governing permissions and
+ * limitations under the License.
+ */
+
 package pipeline
 
 import (
@@ -23,6 +38,8 @@ type compilerRuntime struct {
 	preloadErr  map[uuid.UUID]error
 }
 
+func ptr[T any](value T) *T { return &value }
+
 func (r *compilerRuntime) Invoke(_ context.Context, req core.InvocationRequest) (core.InvocationResult, error) {
 	r.invocations = append(r.invocations, req)
 	if req.ExecutionMode == core.ExecutionModeApp {
@@ -46,12 +63,15 @@ func (r *compilerRuntime) Evict(_ context.Context, ref core.ModuleRef) error {
 func (*compilerRuntime) Close(context.Context) error { return nil }
 
 func resolvedDeployment(kind appmodel.Type, phase deploymentmodel.ExecutionPhase, order int) ResolvedDeployment {
-	id := uuid.New()
+	id, _ := uuid.NewV7()
+	deploymentID, _ := uuid.NewV7()
+	appID, _ := uuid.NewV7()
+	routeID, _ := uuid.NewV7()
 	return ResolvedDeployment{
 		AppType: kind,
 		Module:  core.ModuleRef{ID: &id},
 		Deployment: deploymentmodel.Deployment{
-			ID: uuid.New(), AppID: uuid.New(), RouteID: uuid.New(), AppVersionConstraint: "*",
+			ID: deploymentID, AppID: appID, RouteID: routeID, AppVersionConstraint: "*",
 			ExecutionPhase: phase, Order: order, FailurePolicy: deploymentmodel.FailurePolicyClosed, Enabled: true,
 		},
 	}
@@ -81,9 +101,9 @@ func TestCompilerBuildsOrderedPluginPlanWithUpstream(t *testing.T) {
 func TestCompilerCarriesDeploymentLimits(t *testing.T) {
 	runtime := &compilerRuntime{}
 	deployment := resolvedDeployment(appmodel.TypePlugin, deploymentmodel.ExecutionPhaseBeforeUpstream, 1)
-	deployment.Deployment.Limits = deploymentmodel.ExecutionLimits{
-		TimeoutMS: 25, MaxMemoryBytes: 65536, Fuel: 12, MaxRequestBodyBytes: 10,
-		MaxResponseBodyBytes: 20, MaxHostCalls: 3, MaxConcurrency: 2,
+	deployment.Deployment.ExecutionLimits = &deploymentmodel.ExecutionLimits{
+		TimeoutMS: ptr(uint64(25)), MaxMemoryBytes: ptr(uint64(65536)), Fuel: ptr(uint64(12)), MaxRequestBodyBytes: ptr(uint64(10)),
+		MaxResponseBodyBytes: ptr(uint64(20)), MaxHostCalls: ptr(uint64(3)), MaxConcurrency: ptr(uint32(2)),
 	}
 	plan, err := (Compiler{Runtime: runtime}).Build(context.Background(), CompileSpec{
 		Deployments: []ResolvedDeployment{deployment},
@@ -91,12 +111,12 @@ func TestCompilerCarriesDeploymentLimits(t *testing.T) {
 	})
 	require.NoError(t, err)
 	plugin := plan.Plugins[core.ExecutionPhaseBeforeUpstream][0]
-	assert.Equal(t, 25*time.Millisecond, plugin.Limits.Timeout)
-	assert.Equal(t, uint64(65536), plugin.Limits.MaxMemoryBytes)
-	assert.Equal(t, uint64(12), plugin.Limits.Fuel)
-	assert.Equal(t, uint64(10), plugin.Limits.MaxRequestBytes)
-	assert.Equal(t, uint64(20), plugin.Limits.MaxResponseBytes)
-	assert.Equal(t, uint64(3), plugin.Limits.MaxHostCalls)
+	assert.Equal(t, 25*time.Millisecond, *plugin.Limits.Timeout)
+	assert.Equal(t, uint64(65536), *plugin.Limits.MaxMemoryBytes)
+	assert.Equal(t, uint64(12), *plugin.Limits.Fuel)
+	assert.Equal(t, uint64(10), *plugin.Limits.MaxRequestBytes)
+	assert.Equal(t, uint64(20), *plugin.Limits.MaxResponseBytes)
+	assert.Equal(t, uint64(3), *plugin.Limits.MaxHostCalls)
 	assert.Equal(t, 2, cap(plugin.limiter))
 }
 
@@ -143,14 +163,14 @@ func TestCompilerBuildCanReplaceExistingAtomicHandler(t *testing.T) {
 		_, _ = w.Write([]byte("old"))
 	})})
 	require.NoError(t, err)
-	handler, err := NewAtomicHTTPHandler(oldPlan, 1024)
+	handler, err := NewAtomicHandlerFromPipeline(oldPlan, 1024)
 	require.NoError(t, err)
 
 	newPlan, err := compiler.Build(context.Background(), CompileSpec{Upstream: http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
 		_, _ = w.Write([]byte("new"))
 	})})
 	require.NoError(t, err)
-	require.NoError(t, handler.Swap(newPlan, 1024))
+	require.NoError(t, handler.SwapPipeline(newPlan, 1024))
 
 	recorder := httptest.NewRecorder()
 	handler.ServeHTTP(recorder, httptest.NewRequest(http.MethodGet, "/", nil))

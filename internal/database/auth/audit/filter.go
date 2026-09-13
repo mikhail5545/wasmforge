@@ -18,8 +18,9 @@ package audit
 
 import (
 	"github.com/google/uuid"
-	"github.com/mikhail5545/wasmforge/internal/database/util"
 	auditmodel "github.com/mikhail5545/wasmforge/internal/models/auth/audit"
+	stringsutil "github.com/mikhail5545/wasmforge/internal/util/strings"
+	uuidutil "github.com/mikhail5545/wasmforge/internal/util/uuid"
 )
 
 type filter struct {
@@ -41,25 +42,25 @@ type FilterOption func(*filter)
 
 func WithIDs(ids ...uuid.UUID) FilterOption {
 	return func(filter *filter) {
-		filter.IDs = util.CleanUUIDs(ids)
+		filter.IDs = uuidutil.Clean(ids)
 	}
 }
 
 func WithRouteIDs(routeIDs ...uuid.UUID) FilterOption {
 	return func(filter *filter) {
-		filter.RouteIDs = util.CleanUUIDs(routeIDs)
+		filter.RouteIDs = uuidutil.Clean(routeIDs)
 	}
 }
 
 func WithAuthConfigIDs(authConfigIDs ...uuid.UUID) FilterOption {
 	return func(filter *filter) {
-		filter.AuthConfigIDs = util.CleanUUIDs(authConfigIDs)
+		filter.AuthConfigIDs = uuidutil.Clean(authConfigIDs)
 	}
 }
 
 func WithTokenJTIs(tokenJTIs ...string) FilterOption {
 	return func(filter *filter) {
-		filter.TokenJTIs = util.CleanStrings(tokenJTIs)
+		filter.TokenJTIs = stringsutil.Clean(tokenJTIs)
 	}
 }
 

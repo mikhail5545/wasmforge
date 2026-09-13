@@ -21,7 +21,15 @@ import (
 	projectrepo "github.com/mikhail5545/wasmforge/internal/database/project"
 	routerepo "github.com/mikhail5545/wasmforge/internal/database/route"
 	"github.com/mikhail5545/wasmforge/internal/database/route/auth"
+	"gorm.io/gorm"
 )
+
+func New(db *gorm.DB) UnitOfWork {
+	return &unitOfWork{
+		routes: routerepo.New(db), deployments: deploymentrepo.New(db),
+		authConfigs: auth.New(db), apps: apprepo.New(db), projects: projectrepo.New(db),
+	}
+}
 
 type UnitOfWork interface {
 	Routes() routerepo.Repository

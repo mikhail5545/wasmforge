@@ -199,11 +199,11 @@ func ValidateUUIDv7(value any) error {
 	if value == nil {
 		return nil
 	}
-	var id *uuid.UUID
+	var id uuid.UUID
 	if err := ExtractValue(&id, value); err != nil {
 		return err
 	}
-	if id == nil || *id == uuid.Nil {
+	if id == uuid.Nil {
 		return nil
 	}
 	if id.Version() != uuid.Version(7) {

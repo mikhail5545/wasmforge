@@ -1,3 +1,18 @@
+/*
+ * Copyright (c) 2026. Mikhail Kulik.
+ * Licensed under the Apache License, Version 2.0 (the "License");
+ * you may not use this file except in compliance with the License.
+ * You may obtain a copy of the License at
+ *
+ *     http://www.apache.org/licenses/LICENSE-2.0
+ *
+ * Unless required by applicable law or agreed to in writing, software
+ * distributed under the License is distributed on an "AS IS" BASIS,
+ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+ * See the License for the specific language governing permissions and
+ * limitations under the License.
+ */
+
 package pipeline
 
 import (
@@ -11,6 +26,7 @@ import (
 	"github.com/mikhail5545/wasmforge/internal/runtime/core"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"gorm.io/datatypes"
 )
 
 type runtimeStub struct {
@@ -43,7 +59,7 @@ func TestPipelineExecutesPhasesAndUnwindsAfterUpstream(t *testing.T) {
 		Runtime: runtime,
 		Terminal: terminalFunc(func(_ context.Context, exchange *Exchange) error {
 			calls = append(calls, uuid.Nil)
-			exchange.Response = &Response{StatusCode: http.StatusCreated, Headers: make(http.Header)}
+			exchange.Response = &Response{StatusCode: http.StatusCreated, Header: make(http.Header)}
 			return nil
 		}),
 		Plugins: map[core.ExecutionPhase][]Plugin{
@@ -53,7 +69,7 @@ func TestPipelineExecutesPhasesAndUnwindsAfterUpstream(t *testing.T) {
 		},
 	}
 
-	exchange := &Exchange{Request: core.RequestContext{Headers: make(http.Header)}}
+	exchange := &Exchange{Request: core.RequestContext{Header: make(http.Header)}}
 	require.NoError(t, p.Execute(context.Background(), exchange))
 	assert.Equal(t, []uuid.UUID{ids[0], ids[1], uuid.Nil, ids[3], ids[2]}, calls)
 	assert.Equal(t, http.StatusCreated, exchange.Response.StatusCode)
@@ -74,7 +90,7 @@ func TestPipelineShortCircuitsWithPatchedResponse(t *testing.T) {
 		Plugins:  map[core.ExecutionPhase][]Plugin{core.ExecutionPhaseBeforeAuth: {{}}},
 	}
 
-	exchange := &Exchange{Request: core.RequestContext{Headers: make(http.Header)}}
+	exchange := &Exchange{Request: core.RequestContext{Header: make(http.Header)}}
 	require.NoError(t, p.Execute(context.Background(), exchange))
 	assert.False(t, terminalCalled)
 	assert.Equal(t, status, exchange.Response.StatusCode)
@@ -95,7 +111,7 @@ func TestPipelineOnErrorCanRecover(t *testing.T) {
 		Plugins:  map[core.ExecutionPhase][]Plugin{core.ExecutionPhaseOnError: {{}}},
 	}
 
-	exchange := &Exchange{Request: core.RequestContext{Headers: make(http.Header)}}
+	exchange := &Exchange{Request: core.RequestContext{Header: make(http.Header)}}
 	require.NoError(t, p.Execute(context.Background(), exchange))
 	assert.Equal(t, 1, onErrorCalls)
 	assert.Equal(t, http.StatusBadGateway, exchange.Response.StatusCode)
@@ -115,15 +131,15 @@ func TestPipelineAppliesExplicitEmptyBodyAndHeaderOperations(t *testing.T) {
 		Terminal: terminalFunc(func(context.Context, *Exchange) error { return nil }),
 		Plugins:  map[core.ExecutionPhase][]Plugin{core.ExecutionPhaseBeforeUpstream: {{}}},
 	}
-	exchange := &Exchange{Request: core.RequestContext{Body: []byte("old"), Headers: http.Header{
+	exchange := &Exchange{Request: core.RequestContext{Body: []byte("old"), Header: http.Header{
 		"X-Remove": {"value"}, "X-Set": {"old"}, "X-Add": {"one"},
 	}}}
 
 	require.NoError(t, p.Execute(context.Background(), exchange))
 	assert.Empty(t, exchange.Request.Body)
-	assert.NotContains(t, exchange.Request.Headers, "X-Remove")
-	assert.Equal(t, []string{"new"}, exchange.Request.Headers["X-Set"])
-	assert.Equal(t, []string{"one", "two"}, exchange.Request.Headers["X-Add"])
+	assert.NotContains(t, exchange.Request.Header, "X-Remove")
+	assert.Equal(t, []string{"new"}, exchange.Request.Header["X-Set"])
+	assert.Equal(t, []string{"one", "two"}, exchange.Request.Header["X-Add"])
 }
 
 func TestAfterUpstreamInvocationReceivesResponseAndConfiguration(t *testing.T) {
@@ -138,7 +154,7 @@ func TestAfterUpstreamInvocationReceivesResponseAndConfiguration(t *testing.T) {
 	p := Pipeline{
 		Runtime: runtime,
 		Terminal: terminalFunc(func(_ context.Context, exchange *Exchange) error {
-			exchange.Response = &Response{StatusCode: http.StatusAccepted, Headers: make(http.Header), Body: []byte("upstream")}
+			exchange.Response = &Response{StatusCode: http.StatusAccepted, Header: make(http.Header), Body: []byte("upstream")}
 			return nil
 		}),
 		Plugins: map[core.ExecutionPhase][]Plugin{
@@ -146,7 +162,7 @@ func TestAfterUpstreamInvocationReceivesResponseAndConfiguration(t *testing.T) {
 		},
 	}
 
-	exchange := &Exchange{Request: core.RequestContext{Headers: make(http.Header)}}
+	exchange := &Exchange{Request: core.RequestContext{Header: make(http.Header)}}
 	require.NoError(t, p.Execute(context.Background(), exchange))
 }
 
@@ -171,15 +187,15 @@ func TestDeploymentFailurePolicies(t *testing.T) {
 				}},
 				Terminal: terminalFunc(func(_ context.Context, exchange *Exchange) error {
 					terminalCalled = true
-					exchange.Response = &Response{StatusCode: http.StatusOK, Headers: make(http.Header)}
+					exchange.Response = &Response{StatusCode: http.StatusOK, Header: make(http.Header)}
 					return nil
 				}),
 				Plugins: map[core.ExecutionPhase][]Plugin{core.ExecutionPhaseBeforeUpstream: {{
 					FailurePolicy:   tc.policy,
-					FailureResponse: deploymentmodel.FailureResponse{StatusCode: http.StatusServiceUnavailable, Body: "unavailable"},
+					FailureResponse: &deploymentmodel.FailureResponse{StatusCode: http.StatusServiceUnavailable, Body: datatypes.JSON("unavailable")},
 				}}},
 			}
-			exchange := &Exchange{Request: core.RequestContext{Headers: make(http.Header)}}
+			exchange := &Exchange{Request: core.RequestContext{Header: make(http.Header)}}
 			err := p.Execute(context.Background(), exchange)
 			if tc.wantErr {
 				require.Error(t, err)
@@ -204,14 +220,14 @@ func TestDeploymentRequestBodyLimitSkipsOpenPlugin(t *testing.T) {
 			return core.InvocationResult{Outcome: core.OutcomeContinue}, nil
 		}},
 		Terminal: terminalFunc(func(_ context.Context, exchange *Exchange) error {
-			exchange.Response = &Response{StatusCode: http.StatusNoContent, Headers: make(http.Header)}
+			exchange.Response = &Response{StatusCode: http.StatusNoContent, Header: make(http.Header)}
 			return nil
 		}),
 		Plugins: map[core.ExecutionPhase][]Plugin{core.ExecutionPhaseBeforeUpstream: {{
-			Limits: core.InvocationLimits{MaxRequestBytes: 3}, FailurePolicy: deploymentmodel.FailurePolicyOpen,
+			Limits: core.InvocationLimits{MaxRequestBytes: ptr(uint64(3))}, FailurePolicy: deploymentmodel.FailurePolicyOpen,
 		}}},
 	}
-	exchange := &Exchange{Request: core.RequestContext{Body: []byte("large"), Headers: make(http.Header)}}
+	exchange := &Exchange{Request: core.RequestContext{Body: []byte("large"), Header: make(http.Header)}}
 	require.NoError(t, p.Execute(context.Background(), exchange))
 	assert.False(t, invoked)
 	assert.Equal(t, http.StatusNoContent, exchange.Response.StatusCode)

@@ -1,3 +1,18 @@
+/*
+ * Copyright (c) 2026. Mikhail Kulik.
+ * Licensed under the Apache License, Version 2.0 (the "License");
+ * you may not use this file except in compliance with the License.
+ * You may obtain a copy of the License at
+ *
+ *     http://www.apache.org/licenses/LICENSE-2.0
+ *
+ * Unless required by applicable law or agreed to in writing, software
+ * distributed under the License is distributed on an "AS IS" BASIS,
+ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+ * See the License for the specific language governing permissions and
+ * limitations under the License.
+ */
+
 package wasm
 
 import (
@@ -38,16 +53,18 @@ func New(ctx context.Context, provider artifacts.Provider, cfg Config, logger *z
 	if provider == nil {
 		return nil, errors.New("artifact provider is required")
 	}
-	if logger == nil {
-		logger = zap.NewNop()
-	}
 	rt := wazero.NewRuntimeWithConfig(ctx, wazero.NewRuntimeConfig().WithCloseOnContextDone(true))
 	registry := abi.NewRegistry(cfg.EnableLegacyEnv)
 	if err := registry.Register(ctx, rt); err != nil {
 		_ = rt.Close(ctx)
 		return nil, err
 	}
-	return &Runtime{rt: rt, provider: provider, registry: registry, cache: newCompiledCache(), logger: logger.With(zap.String("component", "wasm-runtime"))}, nil
+	return &Runtime{rt: rt,
+		provider: provider,
+		registry: registry,
+		cache:    newCompiledCache(),
+		logger:   logger.Named("wasm-runtime"),
+	}, nil
 }
 
 func (r *Runtime) CompileModule(ctx context.Context, wasm []byte) (wazero.CompiledModule, error) {
@@ -63,13 +80,13 @@ func (r *Runtime) Invoke(ctx context.Context, request core.InvocationRequest) (c
 		return core.InvocationResult{}, err
 	}
 	defer closeLoaded(loaded)
-	if request.Limits.Fuel > 0 {
+	if request.Limits.Fuel != nil && *request.Limits.Fuel > 0 {
 		return core.InvocationResult{}, errors.New("fuel limits are not supported by the wazero engine")
 	}
 	if err := validateMemoryLimit(compiled, request.Limits.MaxMemoryBytes); err != nil {
 		return core.InvocationResult{}, err
 	}
-	version := abi.Version(loaded.Artifact.Metadata.ABI)
+	version := abi.Version(loaded.ArtifactObject.Metadata.ABI)
 	if !r.registry.Supports(version) {
 		return core.InvocationResult{}, fmt.Errorf("unsupported artifact ABI %q", version)
 	}
@@ -86,7 +103,9 @@ func (r *Runtime) Invoke(ctx context.Context, request core.InvocationRequest) (c
 	}()
 
 	state := &abiv1.State{
-		Context: request.Context, Config: append([]byte(nil), request.Config...), Logger: r.logger,
+		Context:      request.Context,
+		Config:       append([]byte(nil), request.Config...),
+		Logger:       r.logger,
 		Result:       core.InvocationResult{Outcome: core.OutcomeContinue},
 		MaxHostCalls: request.Limits.MaxHostCalls,
 	}
@@ -104,19 +123,19 @@ func (r *Runtime) Invoke(ctx context.Context, request core.InvocationRequest) (c
 	return state.Result, nil
 }
 
-func validateMemoryLimit(compiled wazero.CompiledModule, limit uint64) error {
-	if limit == 0 {
+func validateMemoryLimit(compiled wazero.CompiledModule, limit *uint64) error {
+	if limit == nil || *limit == 0 {
 		return nil
 	}
-	maxPages := limit / 65536
+	maxPages := *limit / 65536
 	for name, memory := range compiled.ExportedMemories() {
-		if err := validateMemoryDefinition(name, memory, maxPages, limit); err != nil {
+		if err := validateMemoryDefinition(name, memory, maxPages, *limit); err != nil {
 			return err
 		}
 	}
 	for _, memory := range compiled.ImportedMemories() {
 		moduleName, name, _ := memory.Import()
-		if err := validateMemoryDefinition(moduleName+"."+name, memory, maxPages, limit); err != nil {
+		if err := validateMemoryDefinition(moduleName+"."+name, memory, maxPages, *limit); err != nil {
 			return err
 		}
 	}
@@ -124,12 +143,12 @@ func validateMemoryLimit(compiled wazero.CompiledModule, limit uint64) error {
 }
 
 func validateMemoryDefinition(name string, memory api.MemoryDefinition, maxPages, limit uint64) error {
-	min := uint64(memory.Min())
-	max, encoded := memory.Max()
-	if min > maxPages {
-		return fmt.Errorf("memory %q requires %d bytes, limit is %d", name, min*65536, limit)
+	minP := uint64(memory.Min())
+	maxP, encoded := memory.Max()
+	if minP > maxPages {
+		return fmt.Errorf("memory %q requires %d bytes, limit is %d", name, minP*65536, limit)
 	}
-	if !encoded || uint64(max) > maxPages {
+	if !encoded || uint64(maxP) > maxPages {
 		return fmt.Errorf("memory %q must declare a maximum no greater than %d pages", name, maxPages)
 	}
 	return nil
@@ -162,7 +181,7 @@ func (r *Runtime) Close(ctx context.Context) error {
 	return errors.Join(cacheErr, runtimeErr)
 }
 
-func (r *Runtime) loadCompiled(ctx context.Context, ref core.ModuleRef) (artifacts.LoadedArtifact, wazero.CompiledModule, error) {
+func (r *Runtime) loadCompiled(ctx context.Context, ref core.ModuleRef) (artifacts.LoadedArtifactObject, wazero.CompiledModule, error) {
 	loaded, err := r.loadArtifact(ctx, ref)
 	if err != nil {
 		return loaded, nil, err
@@ -174,12 +193,12 @@ func (r *Runtime) loadCompiled(ctx context.Context, ref core.ModuleRef) (artifac
 	wasm, err := io.ReadAll(loaded.R)
 	if err != nil {
 		closeLoaded(loaded)
-		return artifacts.LoadedArtifact{}, nil, fmt.Errorf("read artifact: %w", err)
+		return artifacts.LoadedArtifactObject{}, nil, fmt.Errorf("read artifact: %w", err)
 	}
 	compiled, err := r.rt.CompileModule(ctx, wasm)
 	if err != nil {
 		closeLoaded(loaded)
-		return artifacts.LoadedArtifact{}, nil, fmt.Errorf("compile artifact: %w", err)
+		return artifacts.LoadedArtifactObject{}, nil, fmt.Errorf("compile artifact: %w", err)
 	}
 	selected := r.cache.putIfAbsent(key, compiled)
 	if selected != compiled {
@@ -188,8 +207,11 @@ func (r *Runtime) loadCompiled(ctx context.Context, ref core.ModuleRef) (artifac
 	return loaded, selected, nil
 }
 
-func (r *Runtime) loadArtifact(ctx context.Context, ref core.ModuleRef) (artifacts.LoadedArtifact, error) {
-	return r.provider.LoadArtifact(ctx, artifacts.LoadOptions{ID: ref.ID, ProjectID: ref.ProjectID, Name: ref.Name, Version: ref.Version, Ref: ref.Ref})
+func (r *Runtime) loadArtifact(ctx context.Context, ref core.ModuleRef) (artifacts.LoadedArtifactObject, error) {
+	return r.provider.LoadArtifact(ctx, artifacts.LoadOptions{
+		ID:  ref.ID,
+		Ref: ref.Ref,
+	})
 }
 
 func validateInvocation(request core.InvocationRequest) error {
@@ -201,7 +223,7 @@ func validateInvocation(request core.InvocationRequest) error {
 
 func cacheKey(ref storagecore.ObjectRef) string { return ref.Bucket.String() + ":" + ref.Key }
 
-func closeLoaded(loaded artifacts.LoadedArtifact) {
+func closeLoaded(loaded artifacts.LoadedArtifactObject) {
 	if loaded.R != nil {
 		_ = loaded.R.Close()
 	}

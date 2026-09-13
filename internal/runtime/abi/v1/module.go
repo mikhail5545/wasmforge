@@ -1,3 +1,18 @@
+/*
+ * Copyright (c) 2026. Mikhail Kulik.
+ * Licensed under the Apache License, Version 2.0 (the "License");
+ * you may not use this file except in compliance with the License.
+ * You may obtain a copy of the License at
+ *
+ *     http://www.apache.org/licenses/LICENSE-2.0
+ *
+ * Unless required by applicable law or agreed to in writing, software
+ * distributed under the License is distributed on an "AS IS" BASIS,
+ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+ * See the License for the specific language governing permissions and
+ * limitations under the License.
+ */
+
 package v1
 
 import (
@@ -43,7 +58,7 @@ func getHeader(ctx context.Context, mod api.Module, keyPtr, keyLen, outPtr, outL
 	if status != 0 {
 		return status
 	}
-	values := state.Context.Request.Headers[http.CanonicalHeaderKey(key)]
+	values := state.Context.Request.Header[http.CanonicalHeaderKey(key)]
 	if len(values) == 0 {
 		return StatusNotFound
 	}
@@ -122,10 +137,10 @@ func setHeader(ctx context.Context, mod api.Module, keyPtr, keyLen, valuePtr, va
 	if status != 0 {
 		return
 	}
-	if state.Context.Request.Headers == nil {
-		state.Context.Request.Headers = make(map[string][]string)
+	if state.Context.Request.Header == nil {
+		state.Context.Request.Header = make(map[string][]string)
 	}
-	state.Context.Request.Headers[http.CanonicalHeaderKey(key)] = []string{value}
+	state.Context.Request.Header[http.CanonicalHeaderKey(key)] = []string{value}
 }
 
 func sendResponse(ctx context.Context, mod api.Module, status, bodyPtr, bodyLen uint32) {
@@ -242,10 +257,7 @@ func readString(mod api.Module, ptr, size uint32) (string, uint32) {
 }
 
 func writeBytes(mod api.Module, ptr, capacity uint32, value []byte) uint32 {
-	size := uint32(len(value))
-	if size > capacity {
-		size = capacity
-	}
+	size := min(uint32(len(value)), capacity)
 	if !mod.Memory().Write(ptr, value[:size]) {
 		return StatusInvalidMemory
 	}

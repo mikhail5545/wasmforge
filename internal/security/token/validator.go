@@ -28,6 +28,8 @@ import (
 	"go.uber.org/zap"
 )
 
+//go:generate mockgen -destination=../../mocks/security/token/validator.go -package=token . Validator
+
 type ValidatedToken struct {
 	Subject   string         `json:"subject"`
 	KeyID     string         `json:"keyId,omitempty"`

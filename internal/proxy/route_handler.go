@@ -1,6 +1,5 @@
 /*
  * Copyright (c) 2026. Mikhail Kulik.
- *
  * Licensed under the Apache License, Version 2.0 (the "License");
  * you may not use this file except in compliance with the License.
  * You may obtain a copy of the License at
@@ -14,7 +13,7 @@
  * limitations under the License.
  */
 
-package middleware
+package proxy
 
 import (
 	"bytes"
@@ -22,6 +21,7 @@ import (
 	"encoding/json"
 	"maps"
 	"net/http"
+	"slices"
 	"strings"
 	"sync"
 	"time"
@@ -29,6 +29,37 @@ import (
 	methodmodel "github.com/mikhail5545/wasmforge/internal/models/route/method"
 	"golang.org/x/time/rate"
 )
+
+// NewRejectMethodMiddleware returns middleware to reject requests with methods not in the allowedMethods list.
+// If allowedMethods is empty, all methods are allowed.
+func NewRejectMethodMiddleware(allowedMethods ...string) func(http.Handler) http.Handler {
+	normalized := make([]string, 0, len(allowedMethods))
+	for _, method := range allowedMethods {
+		m := strings.ToUpper(strings.TrimSpace(method))
+		if m == "" {
+			continue
+		}
+		if !slices.Contains(normalized, m) {
+			normalized = append(normalized, m)
+		}
+	}
+	allowValue := strings.Join(normalized, ", ")
+
+	return func(next http.Handler) http.Handler {
+		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			if len(normalized) == 0 {
+				next.ServeHTTP(w, r)
+				return
+			}
+			if slices.Contains(normalized, r.Method) {
+				next.ServeHTTP(w, r)
+				return
+			}
+			w.Header().Set("Allow", allowValue)
+			w.WriteHeader(http.StatusMethodNotAllowed)
+		})
+	}
+}
 
 type methodRuntimeConfigKey struct{}
 
@@ -49,10 +80,13 @@ func MethodRuntimeConfigFromContext(ctx context.Context) (*MethodRuntimeConfig, 
 }
 
 // NewMethodConfigMiddleware enforces per-method route settings and exposes
-// method metadata to downstream auth/plugin middleware through request context.
+// method metadata to downstream pipeline stages through request context.
 func NewMethodConfigMiddleware(configMap map[string]*methodmodel.RouteMethod) func(http.Handler) http.Handler {
 	methodConfigs := make(map[string]*MethodRuntimeConfig, len(configMap))
 	for m, cfg := range configMap {
+		if cfg == nil {
+			continue
+		}
 		method := strings.ToUpper(strings.TrimSpace(m))
 		if method == "" {
 			method = strings.ToUpper(strings.TrimSpace(cfg.Method))

@@ -136,7 +136,7 @@ func validateIssuance(value any) error {
 			routemodel.AuthIssuanceBackendGCPKMS,
 		)),
 		validation.Field(&spec.KeyID, validation.Required, validation.Length(1, 300)),
-		validation.Field(&spec.Algorithm, validation.Required, validation.In(routemodel.SupportedAlgorithms...)),
+		validation.Field(&spec.Algorithm, validation.Required, validation.In(routemodel.SupportedAlgorithmsByBackend[spec.Backend]...)),
 		validation.Field(&spec.Issuer, validation.Required, validation.Length(1, 300)),
 		validation.Field(&spec.TTL, validation.Required, validation.Min(1)),
 		validation.Field(&spec.ProviderKeyRef, validation.Length(1, 300), validation.When(

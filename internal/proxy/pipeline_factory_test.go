@@ -1,3 +1,18 @@
+/*
+ * Copyright (c) 2026. Mikhail Kulik.
+ * Licensed under the Apache License, Version 2.0 (the "License");
+ * you may not use this file except in compliance with the License.
+ * You may obtain a copy of the License at
+ *
+ *     http://www.apache.org/licenses/LICENSE-2.0
+ *
+ * Unless required by applicable law or agreed to in writing, software
+ * distributed under the License is distributed on an "AS IS" BASIS,
+ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+ * See the License for the specific language governing permissions and
+ * limitations under the License.
+ */
+
 package proxy
 
 import (
@@ -30,7 +45,7 @@ func (p *planBuilderStub) CompileRoutePlan(_ context.Context, _ uuid.UUID, upstr
 	if upstream == nil {
 		body := p.body
 		terminal = terminalFuncProxy(func(_ context.Context, exchange *pipeline.Exchange) error {
-			exchange.Response = &pipeline.Response{StatusCode: http.StatusOK, Headers: make(http.Header), Body: []byte(body)}
+			exchange.Response = &pipeline.Response{StatusCode: http.StatusOK, Header: make(http.Header), Body: []byte(body)}
 			return nil
 		})
 	}
@@ -44,20 +59,20 @@ func (f terminalFuncProxy) Execute(ctx context.Context, exchange *pipeline.Excha
 }
 
 func TestPipelineFactoryRegistersAndAtomicallyRebuildsRoute(t *testing.T) {
-	builder := NewBuilder()
+	director := NewDirector()
 	plans := &planBuilderStub{body: "first"}
-	factory := NewPipelineFactory(builder, plans, 1024)
+	factory := NewPipelineFactory(director, plans, 1024, nil)
 	route := &routemodel.Route{ID: uuid.New(), Path: "/app"}
 	require.NoError(t, factory.Assemble(context.Background(), route, nil))
 
 	first := httptest.NewRecorder()
-	builder.Director().ServeHTTP(first, httptest.NewRequest(http.MethodGet, "/app", nil))
+	director.ServeHTTP(first, httptest.NewRequest(http.MethodGet, "/app", nil))
 	assert.Equal(t, "first", first.Body.String())
 
 	plans.body = "second"
 	require.NoError(t, factory.Assemble(context.Background(), route, nil))
 	second := httptest.NewRecorder()
-	builder.Director().ServeHTTP(second, httptest.NewRequest(http.MethodGet, "/app", nil))
+	director.ServeHTTP(second, httptest.NewRequest(http.MethodGet, "/app", nil))
 	assert.Equal(t, "second", second.Body.String())
 }
 
@@ -67,13 +82,13 @@ func TestPipelineFactoryBuildsBufferedReverseProxyTerminal(t *testing.T) {
 		_, _ = w.Write([]byte("proxied"))
 	}))
 	defer upstream.Close()
-	builder := NewBuilder()
-	factory := NewPipelineFactory(builder, &planBuilderStub{}, 1024)
+	director := NewDirector()
+	factory := NewPipelineFactory(director, &planBuilderStub{}, 1024, nil)
 	route := &routemodel.Route{ID: uuid.New(), Path: "/api", TargetURL: upstream.URL + "/base"}
 	require.NoError(t, factory.Assemble(context.Background(), route, nil))
 
 	recorder := httptest.NewRecorder()
-	builder.Director().ServeHTTP(recorder, httptest.NewRequest(http.MethodGet, "/api", nil))
+	director.ServeHTTP(recorder, httptest.NewRequest(http.MethodGet, "/api", nil))
 	assert.Equal(t, http.StatusOK, recorder.Code)
 	assert.Equal(t, "proxied", recorder.Body.String())
 }

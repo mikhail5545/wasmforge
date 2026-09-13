@@ -36,6 +36,7 @@ type Repository interface {
 	UnpaginatedList(ctx context.Context, opt ...FilterOption) ([]*versionmodel.AppVersion, error)
 	CreateArtifact(ctx context.Context, artifact *versionmodel.AppVersionArtifact) error
 	GetArtifact(ctx context.Context, versionID uuid.UUID) (*versionmodel.AppVersionArtifact, error)
+	ListArtifacts(ctx context.Context, versionIDs ...uuid.UUID) ([]*versionmodel.AppVersionArtifact, error)
 	Delete(ctx context.Context, opt ...FilterOption) error
 	Create(ctx context.Context, version *versionmodel.AppVersion) error
 }
@@ -112,4 +113,18 @@ func (r *repository) GetArtifact(ctx context.Context, versionID uuid.UUID) (*ver
 		return nil, database.MapGormError(err)
 	}
 	return &artifact, nil
+}
+
+func (r *repository) ListArtifacts(ctx context.Context, versionIDs ...uuid.UUID) ([]*versionmodel.AppVersionArtifact, error) {
+	if len(versionIDs) == 0 {
+		return []*versionmodel.AppVersionArtifact{}, nil
+	}
+	var artifacts []*versionmodel.AppVersionArtifact
+	if err := r.db.WithContext(ctx).
+		Model(&versionmodel.AppVersionArtifact{}).
+		Where("app_version_id IN ?", versionIDs).
+		Find(&artifacts).Error; err != nil {
+		return nil, database.MapGormError(err)
+	}
+	return artifacts, nil
 }

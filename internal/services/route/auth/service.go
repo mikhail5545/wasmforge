@@ -43,6 +43,8 @@ type ServiceParams struct {
 	Rebuilder  proxy.Rebuilder
 }
 
+func (s *Service) ConfigureRebuilder(rebuilder proxy.Rebuilder) { s.rebuilder = rebuilder }
+
 func New(params ServiceParams, logger *zap.Logger) *Service {
 	return &Service{
 		uow:        params.UOW,

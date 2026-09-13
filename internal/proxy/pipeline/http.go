@@ -1,3 +1,18 @@
+/*
+ * Copyright (c) 2026. Mikhail Kulik.
+ * Licensed under the Apache License, Version 2.0 (the "License");
+ * you may not use this file except in compliance with the License.
+ * You may obtain a copy of the License at
+ *
+ *     http://www.apache.org/licenses/LICENSE-2.0
+ *
+ * Unless required by applicable law or agreed to in writing, software
+ * distributed under the License is distributed on an "AS IS" BASIS,
+ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+ * See the License for the specific language governing permissions and
+ * limitations under the License.
+ */
+
 package pipeline
 
 import (
@@ -8,6 +23,7 @@ import (
 	"io"
 	"net/http"
 
+	"github.com/google/uuid"
 	"github.com/mikhail5545/wasmforge/internal/runtime/core"
 )
 
@@ -23,10 +39,15 @@ type requestKey struct{}
 type HTTPHandler struct {
 	Pipeline  *Pipeline
 	BodyLimit int64
+	RouteID   uuid.UUID
 }
 
-func NewHTTPHandler(p *Pipeline, bodyLimit int64) http.Handler {
-	return &HTTPHandler{Pipeline: p, BodyLimit: bodyLimit}
+func NewHTTPHandler(p *Pipeline, bodyLimit int64, routeIDs ...uuid.UUID) http.Handler {
+	var routeID uuid.UUID
+	if len(routeIDs) > 0 {
+		routeID = routeIDs[0]
+	}
+	return &HTTPHandler{Pipeline: p, BodyLimit: bodyLimit, RouteID: routeID}
 }
 
 func (h *HTTPHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
@@ -44,7 +65,7 @@ func (h *HTTPHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	r.Body = io.NopCloser(bytes.NewReader(body))
-	exchange := &Exchange{Request: coreRequest(r, body)}
+	exchange := &Exchange{Request: coreRequest(r, body), RouteID: h.RouteID}
 	ctx := context.WithValue(r.Context(), requestKey{}, r)
 	if err := h.Pipeline.Execute(ctx, exchange); err != nil {
 		http.Error(w, "pipeline execution failed", http.StatusBadGateway)
@@ -79,7 +100,8 @@ func (t HandlerTerminal) Execute(ctx context.Context, exchange *Exchange) error 
 	req := original.Clone(ctx)
 	req.Method = exchange.Request.Method
 	req.URL.Path = exchange.Request.Path
-	req.Header = cloneHTTPHeader(exchange.Request.Headers)
+	req.URL.RawQuery = exchange.Request.RawQuery
+	req.Header = cloneHTTPHeader(exchange.Request.Header)
 	req.Body = io.NopCloser(bytes.NewReader(exchange.Request.Body))
 	req.ContentLength = int64(len(exchange.Request.Body))
 
@@ -90,7 +112,7 @@ func (t HandlerTerminal) Execute(ctx context.Context, exchange *Exchange) error 
 	}
 	exchange.Response = &Response{
 		StatusCode: recorder.statusCode,
-		Headers:    cloneHTTPHeader(recorder.header),
+		Header:     cloneHTTPHeader(recorder.header),
 		Body:       append([]byte(nil), recorder.body.Bytes()...),
 	}
 	return nil
@@ -149,7 +171,7 @@ func readBody(body io.ReadCloser, limit int64) ([]byte, error) {
 
 func coreRequest(r *http.Request, body []byte) core.RequestContext {
 	return core.RequestContext{
-		Path: r.URL.Path, RawQuery: r.URL.RawQuery, Method: r.Method, Body: append([]byte(nil), body...), Headers: cloneHTTPHeader(r.Header),
+		Path: r.URL.Path, RawQuery: r.URL.RawQuery, Method: r.Method, Body: append([]byte(nil), body...), Header: cloneHTTPHeader(r.Header),
 	}
 }
 
@@ -165,7 +187,7 @@ func cloneHTTPHeader(header map[string][]string) http.Header {
 }
 
 func writeResponse(w http.ResponseWriter, response *Response) {
-	for key, values := range response.Headers {
+	for key, values := range response.Header {
 		for _, value := range values {
 			w.Header().Add(key, value)
 		}

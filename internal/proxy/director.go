@@ -1,6 +1,5 @@
 /*
  * Copyright (c) 2026. Mikhail Kulik.
- *
  * Licensed under the Apache License, Version 2.0 (the "License");
  * you may not use this file except in compliance with the License.
  * You may obtain a copy of the License at
@@ -28,7 +27,6 @@ import (
 // lock-free reads and a mutex for safe updates. It allows adding and removing routes at runtime without downtime.
 // It's based on http.ServeMux for zero-dependency efficient path matching but optimized for dynamic route management in a high-concurrency environment,
 // making it suitable for use in a reverse proxy setup where routes may need to be updated frequently without downtime.
-
 type Director struct {
 	// Atomic value to hold the current http.ServeMux for lock-free reads, which allows for hot swapping routes without downtime.
 	mux atomic.Value
@@ -50,7 +48,7 @@ func (d *Director) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	router.ServeHTTP(w, r)
 }
 
-func (d *Director) addRoute(path string, handler http.Handler) {
+func (d *Director) Register(path string, handler http.Handler) error {
 	d.mu.Lock()
 	defer d.mu.Unlock()
 
@@ -61,9 +59,10 @@ func (d *Director) addRoute(path string, handler http.Handler) {
 		newMux.Handle(path, handler)
 	}
 	d.mux.Store(newMux)
+	return nil
 }
 
-func (d *Director) removeRoute(path string) error {
+func (d *Director) Remove(path string) error {
 	d.mu.Lock()
 	defer d.mu.Unlock()
 

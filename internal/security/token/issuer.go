@@ -27,6 +27,8 @@ import (
 	"go.uber.org/zap"
 )
 
+//go:generate mockgen -destination=../../mocks/security/token/issuer.go -package=token . Issuer
+
 type Issuer interface {
 	IssueToken(ctx context.Context, claims map[string]any, config *routemodel.AuthIssuance) (string, error)
 }

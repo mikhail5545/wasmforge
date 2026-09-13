@@ -1,6 +1,5 @@
 /*
  * Copyright (c) 2026. Mikhail Kulik.
- *
  * Licensed under the Apache License, Version 2.0 (the "License");
  * you may not use this file except in compliance with the License.
  * You may obtain a copy of the License at
@@ -18,13 +17,9 @@ package proxy
 
 import "net/http"
 
-//go:generate mockgen -destination=../mocks/proxy/observer.go -package=proxy . RequestObserver,PluginRequestObserver
+//go:generate mockgen -destination=../mocks/proxy/observer.go -package=proxy . RequestObserver
 
 type RequestObserver interface {
 	RouteMiddleware(routePath string) func(http.Handler) http.Handler
 	OverallMiddleware() func(http.Handler) http.Handler
-}
-
-type PluginRequestObserver interface {
-	PluginMiddleware(routePath string, routePluginID string) func(http.Handler) http.Handler
 }

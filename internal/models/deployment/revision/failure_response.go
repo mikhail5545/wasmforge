@@ -16,10 +16,10 @@
 package revision
 
 import (
-	"net/http"
 	"time"
 
 	"github.com/google/uuid"
+	"github.com/mikhail5545/wasmforge/internal/database/sqltypes"
 	"github.com/mikhail5545/wasmforge/internal/models/deployment"
 	"gorm.io/datatypes"
 )
@@ -28,17 +28,13 @@ type FailureResponse struct {
 	DeploymentRevisionID uuid.UUID `gorm:"type:uuid;primaryKey" json:"deploymentRevisionId"`
 	CreatedAt            time.Time `json:"createdAt"`
 
-	StatusCode *int           `json:"statusCode,omitempty"`
-	Headers    datatypes.JSON `gorm:"type:jsonb" json:"headers,omitempty"`
-	Body       *string        `gorm:"type:text" json:"body,omitempty"`
+	StatusCode int                 `json:"statusCode"`
+	Headers    sqltypes.HTTPHeader `gorm:"type:jsonb" json:"headers"`
+	Body       datatypes.JSON      `gorm:"type:text" json:"body,omitempty"`
 }
 
 func (*FailureResponse) TableName() string {
 	return "deployment_revisions_failure_responses"
-}
-
-type FailureResponseHeaders struct {
-	Headers http.Header `json:"headers"`
 }
 
 func FailureResponseFromDeploymentFailureResponse(fr *deployment.FailureResponse, revisionID uuid.UUID) *FailureResponse {

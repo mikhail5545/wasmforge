@@ -1,3 +1,18 @@
+/*
+ * Copyright (c) 2026. Mikhail Kulik.
+ * Licensed under the Apache License, Version 2.0 (the "License");
+ * you may not use this file except in compliance with the License.
+ * You may obtain a copy of the License at
+ *
+ *     http://www.apache.org/licenses/LICENSE-2.0
+ *
+ * Unless required by applicable law or agreed to in writing, software
+ * distributed under the License is distributed on an "AS IS" BASIS,
+ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+ * See the License for the specific language governing permissions and
+ * limitations under the License.
+ */
+
 package pipeline
 
 import (
@@ -30,16 +45,16 @@ type Compiler struct {
 	Runtime core.Runtime
 }
 
-func (c Compiler) Compile(ctx context.Context, spec CompileSpec) (*AtomicHTTPHandler, error) {
+func (c Compiler) Compile(ctx context.Context, spec CompileSpec) (*AtomicHandler, error) {
 	plan, err := c.Build(ctx, spec)
 	if err != nil {
 		return nil, err
 	}
-	return NewAtomicHTTPHandler(plan, spec.BodyLimit)
+	return NewAtomicHandlerFromPipeline(plan, spec.BodyLimit)
 }
 
 // Build validates and preloads a complete immutable execution plan. The plan
-// can be installed into an existing AtomicHTTPHandler with Swap.
+// can be installed into an existing AtomicHandler with Swap.
 func (c Compiler) Build(ctx context.Context, spec CompileSpec) (*Pipeline, error) {
 	if c.Runtime == nil {
 		return nil, errors.New("compiler runtime is required")
@@ -66,7 +81,7 @@ func (c Compiler) Build(ctx context.Context, spec CompileSpec) (*Pipeline, error
 		if !deployment.Enabled {
 			continue
 		}
-		if err := deployment.ValidateFor(item.AppType); err != nil {
+		if err := deployment.Validate(item.AppType); err != nil {
 			rollback()
 			return nil, fmt.Errorf("validate deployment %s: %w", deployment.ID, err)
 		}
@@ -86,17 +101,25 @@ func (c Compiler) Build(ctx context.Context, spec CompileSpec) (*Pipeline, error
 				return nil, errors.New("multiple enabled app terminal deployments")
 			}
 			terminal = AppTerminal{
-				Runtime: c.Runtime, Ref: item.Module, Config: append([]byte(nil), deployment.Config...),
-				Limits: invocationLimits(deployment.Limits), FailurePolicy: deployment.FailurePolicy,
-				FailureResponse: deployment.FailureResponse, limiter: concurrencyLimiter(deployment.Limits.MaxConcurrency),
+				Runtime:         c.Runtime,
+				Ref:             item.Module,
+				Config:          append([]byte(nil), deployment.Config...),
+				Limits:          invocationLimits(deployment.ExecutionLimits),
+				FailurePolicy:   deployment.FailurePolicy,
+				FailureResponse: deployment.FailureResponse,
+				limiter:         concurrencyLimiter(deployment.ExecutionLimits),
 			}
 			continue
 		}
 		phase := core.ExecutionPhase(deployment.ExecutionPhase)
 		plugins[phase] = append(plugins[phase], Plugin{
-			Ref: item.Module, Phase: phase, Config: append([]byte(nil), deployment.Config...),
-			Limits: invocationLimits(deployment.Limits), FailurePolicy: deployment.FailurePolicy,
-			FailureResponse: deployment.FailureResponse, limiter: concurrencyLimiter(deployment.Limits.MaxConcurrency),
+			Ref:             item.Module,
+			Phase:           phase,
+			Config:          append([]byte(nil), deployment.Config...),
+			Limits:          invocationLimits(deployment.ExecutionLimits),
+			FailurePolicy:   deployment.FailurePolicy,
+			FailureResponse: deployment.FailureResponse,
+			limiter:         concurrencyLimiter(deployment.ExecutionLimits),
 		})
 	}
 
@@ -117,38 +140,38 @@ func (c Compiler) Build(ctx context.Context, spec CompileSpec) (*Pipeline, error
 	}, nil
 }
 
-func invocationLimits(l deploymentmodel.ExecutionLimits) core.InvocationLimits {
-	return core.InvocationLimits{
-		Timeout:        time.Duration(l.TimeoutMS) * time.Millisecond,
-		MaxMemoryBytes: l.MaxMemoryBytes, Fuel: l.Fuel,
-		MaxRequestBytes: l.MaxRequestBodyBytes, MaxResponseBytes: l.MaxResponseBodyBytes,
-		MaxHostCalls: l.MaxHostCalls,
+func invocationLimits(l *deploymentmodel.ExecutionLimits) core.InvocationLimits {
+	if l == nil {
+		return core.InvocationLimits{}
 	}
+
+	limits := core.InvocationLimits{
+		MaxMemoryBytes:   l.MaxMemoryBytes,
+		Fuel:             l.Fuel,
+		MaxRequestBytes:  l.MaxRequestBodyBytes,
+		MaxResponseBytes: l.MaxResponseBodyBytes,
+		MaxHostCalls:     l.MaxHostCalls,
+	}
+	if limitDefined(l.TimeoutMS) {
+		timeout := time.Duration(*l.TimeoutMS) * time.Millisecond
+		limits.Timeout = &timeout
+	}
+	return limits
 }
 
-func concurrencyLimiter(max uint32) chan struct{} {
-	if max == 0 {
+func concurrencyLimiter(l *deploymentmodel.ExecutionLimits) chan struct{} {
+	if l == nil {
 		return nil
 	}
-	return make(chan struct{}, max)
+	if limitDefined(l.MaxConcurrency) {
+		return make(chan struct{}, *l.MaxConcurrency)
+	}
+	return nil
 }
 
 func validateModuleRef(ref core.ModuleRef) error {
-	count := 0
-	if ref.ID != nil {
-		count++
-	}
-	if ref.Ref != nil {
-		count++
-	}
-	if ref.ProjectID != nil || ref.Name != nil || ref.Version != nil {
-		if ref.ProjectID == nil || ref.Name == nil || ref.Version == nil {
-			return errors.New("module name reference requires project_id, name, and version")
-		}
-		count++
-	}
-	if count != 1 {
-		return errors.New("module reference must specify exactly one identifier")
+	if ref.ID == nil && ref.Ref == nil {
+		return errors.New("module reference must specify either id or ref")
 	}
 	return nil
 }

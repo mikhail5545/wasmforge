@@ -17,7 +17,6 @@ package deployment
 
 import (
 	"context"
-	"encoding/json"
 	"errors"
 	"fmt"
 
@@ -518,16 +517,12 @@ func (s *Service) CreateOrReplaceFailureResponse(ctx context.Context, cmd Create
 			return serviceerrors.NewConflictError("Cannot update execution limits for archived app.")
 		}
 
-		headersJson, err := json.Marshal(cmd.Headers)
-		if err != nil {
-			s.logger.Error("failed to marshal headers", zap.Error(err), zap.String("deployment_id", deployment.ID.String()))
-			return fmt.Errorf("marshal headers: %w", err)
-		}
+		statusCode, headers, body := failureResponseFields(cmd.StatusCode, cmd.Headers, cmd.Body)
 		response := &deploymentmodel.FailureResponse{
 			DeploymentID: deployment.ID,
-			StatusCode:   cmd.StatusCode,
-			Headers:      headersJson,
-			Body:         cmd.Body,
+			StatusCode:   statusCode,
+			Headers:      headers,
+			Body:         body,
 		}
 		if err := response.Validate(); err != nil {
 			return serviceerrors.NewValidationError("Invalid failure response data.", err)

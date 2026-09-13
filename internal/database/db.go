@@ -6,8 +6,6 @@ import (
 	appmodel "github.com/mikhail5545/wasmforge/internal/models/app"
 	appversionmodel "github.com/mikhail5545/wasmforge/internal/models/app/version"
 	authaudit "github.com/mikhail5545/wasmforge/internal/models/auth/audit"
-	authconfig "github.com/mikhail5545/wasmforge/internal/models/auth/config"
-	authkey "github.com/mikhail5545/wasmforge/internal/models/auth/key"
 	deploymentmodel "github.com/mikhail5545/wasmforge/internal/models/deployment"
 	revisionmodel "github.com/mikhail5545/wasmforge/internal/models/deployment/revision"
 	projectmodel "github.com/mikhail5545/wasmforge/internal/models/project"
@@ -15,6 +13,8 @@ import (
 	proxystatsmodel "github.com/mikhail5545/wasmforge/internal/models/proxy/stats"
 	"github.com/mikhail5545/wasmforge/internal/models/route"
 	"github.com/mikhail5545/wasmforge/internal/models/route/method"
+	cryptoentry "github.com/mikhail5545/wasmforge/internal/models/storage/crypto/entry"
+	cryptomaterial "github.com/mikhail5545/wasmforge/internal/models/storage/crypto/material"
 	objectmodel "github.com/mikhail5545/wasmforge/internal/models/storage/object"
 	"gorm.io/driver/sqlite"
 	"gorm.io/gorm"
@@ -41,8 +41,11 @@ func New() (*gorm.DB, error) {
 		&revisionmodel.FailureResponse{},
 		&revisionmodel.ExecutionLimits{},
 		&revisionmodel.DeploymentRevision{},
-		&authconfig.AuthConfig{},
-		&authkey.Material{},
+		&route.AuthConfig{},
+		&route.AuthValidation{},
+		&route.AuthIssuance{},
+		&cryptomaterial.CryptoMaterial{},
+		&cryptoentry.CryptoMaterialEntry{},
 		&authaudit.AuthAudit{},
 		&config.Config{},
 		&proxystatsmodel.RequestStat{},

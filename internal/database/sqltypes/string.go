@@ -23,6 +23,7 @@ import (
 
 type StringSlice []string
 type StringMap map[string]string
+type HTTPHeader map[string][]string
 
 func (s StringSlice) Value() (driver.Value, error) {
 	if s == nil {
@@ -95,5 +96,42 @@ func (m *StringMap) Scan(src any) error {
 	}
 
 	*m = res
+	return nil
+}
+
+func (h HTTPHeader) Value() (driver.Value, error) {
+	if h == nil {
+		return nil, nil
+	}
+
+	return json.Marshal(map[string][]string(h))
+}
+
+func (h *HTTPHeader) Scan(src any) error {
+	if h == nil {
+		return fmt.Errorf("HTTPHeader.Scan called on a nil receiver")
+	}
+
+	if src == nil {
+		*h = nil
+		return nil
+	}
+
+	var data []byte
+	switch value := src.(type) {
+	case []byte:
+		data = value
+	case string:
+		data = []byte(value)
+	default:
+		return fmt.Errorf("HTTPHeader.Scan: unsupported source type %T", src)
+	}
+
+	var res map[string][]string
+	if err := json.Unmarshal(data, &res); err != nil {
+		return fmt.Errorf("HTTPHeader.Scan: failed to unmarshal JSON: %w", err)
+	}
+
+	*h = res
 	return nil
 }

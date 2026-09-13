@@ -16,6 +16,8 @@
 package deployment
 
 import (
+	"errors"
+	"slices"
 	"time"
 
 	validation "github.com/go-ozzo/ozzo-validation/v4"
@@ -108,12 +110,24 @@ func (d *Deployment) Validate(appType app.Type) error {
 		validation.Field(&d.RouteID, validation.Required, validation.By(validationutil.ValidateUUIDv7)),
 		validation.Field(&d.AppVersionConstraint, validation.Required, validation.By(validationutil.ValidateSemverConstraint)),
 		validation.Field(&d.AppVersionID, validation.By(validationutil.ValidateUUIDv7)),
-		validation.Field(&d.Order, validation.Required, validation.Min(0), validation.When(
+		validation.Field(&d.Order, validation.Min(0), validation.When(
 			appType == app.TypeApp, validation.In(0).Error("app deployment order must be zero"),
 		)),
-		validation.Field(&d.ExecutionPhase, validation.Required, validation.In(AllExecutionPhases), validation.When(
+		validation.Field(&d.ExecutionPhase, validation.Required, validation.By(func(value any) error {
+			phase, ok := value.(ExecutionPhase)
+			if !ok || !slices.Contains(AllExecutionPhases, phase) {
+				return errors.New("must be a valid value")
+			}
+			return nil
+		}), validation.When(
 			appType == app.TypeApp, validation.In(ExecutionPhaseTerminal).Error("app deployment execution phase must be terminal"),
 		)),
-		validation.Field(&d.FailurePolicy, validation.Required, validation.In(AllFailurePolicies)),
+		validation.Field(&d.FailurePolicy, validation.Required, validation.By(func(value any) error {
+			policy, ok := value.(FailurePolicy)
+			if !ok || !slices.Contains(AllFailurePolicies, policy) {
+				return errors.New("must be a valid value")
+			}
+			return nil
+		})),
 	)
 }

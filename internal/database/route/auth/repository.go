@@ -30,6 +30,9 @@ type Repository interface {
 	WithTx(databased database.Databased) Repository
 	Transaction(ctx context.Context, fn func(Repository) error) error
 	GetRouteAuthConfig(ctx context.Context, routeID uuid.UUID) (*routemodel.AuthConfig, error)
+	// GetAuthConfig is the proxy read-model alias. It keeps the request path
+	// independent from the route-auth write API while both use the same data.
+	GetAuthConfig(ctx context.Context, routeID uuid.UUID) (*routemodel.AuthConfig, error)
 	GetRouteAuthValidation(ctx context.Context, routeID uuid.UUID) (*routemodel.AuthValidation, error)
 	GetRouteAuthIssuance(ctx context.Context, routeID uuid.UUID) (*routemodel.AuthIssuance, error)
 	CreateAuthConfig(ctx context.Context, config *routemodel.AuthConfig) error
@@ -107,13 +110,17 @@ func (r *repository) GetRouteAuthConfig(ctx context.Context, routeID uuid.UUID) 
 	var config *routemodel.AuthConfig
 	if err := r.db.WithContext(ctx).
 		Model(&routemodel.AuthConfig{}).
-		Preload("AuthValidation").
-		Preload("AuthIssuance").
+		Preload("Validation").
+		Preload("Issuance").
 		Where("route_id = ?", routeID).
 		First(&config).Error; err != nil {
 		return nil, database.MapGormError(err)
 	}
 	return config, nil
+}
+
+func (r *repository) GetAuthConfig(ctx context.Context, routeID uuid.UUID) (*routemodel.AuthConfig, error) {
+	return r.GetRouteAuthConfig(ctx, routeID)
 }
 
 func (r *repository) GetRouteAuthValidation(ctx context.Context, routeID uuid.UUID) (*routemodel.AuthValidation, error) {

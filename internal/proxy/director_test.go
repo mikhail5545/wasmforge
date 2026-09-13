@@ -1,6 +1,5 @@
 /*
  * Copyright (c) 2026. Mikhail Kulik.
- *
  * Licensed under the Apache License, Version 2.0 (the "License");
  * you may not use this file except in compliance with the License.
  * You may obtain a copy of the License at
@@ -22,6 +21,7 @@ import (
 	"testing"
 
 	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
 )
 
 func TestDirector_ServeHTTP(t *testing.T) {
@@ -37,14 +37,14 @@ func TestDirector_ServeHTTP(t *testing.T) {
 		_, _ = w.Write([]byte("OK"))
 	})
 
-	d.addRoute("/test", handler)
+	require.NoError(t, d.Register("/test", handler))
 
 	w = httptest.NewRecorder()
 	d.ServeHTTP(w, req)
 	assert.Equal(t, http.StatusOK, w.Code)
 	assert.Equal(t, "OK", w.Body.String())
 
-	err := d.removeRoute("/test")
+	err := d.Remove("/test")
 	assert.NoError(t, err)
 	w = httptest.NewRecorder()
 	d.ServeHTTP(w, req)
@@ -59,8 +59,8 @@ func TestDirector_ConcurrentAccess(t *testing.T) {
 
 	go func() {
 		for i := 0; i < 100; i++ {
-			d.addRoute("/test", handler)
-			_ = d.removeRoute("/test")
+			_ = d.Register("/test", handler)
+			_ = d.Remove("/test")
 		}
 	}()
 

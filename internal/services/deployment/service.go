@@ -25,7 +25,7 @@ import (
 	versionrepo "github.com/mikhail5545/wasmforge/internal/database/app/version"
 	deploymentrepo "github.com/mikhail5545/wasmforge/internal/database/deployment"
 	revisionrepo "github.com/mikhail5545/wasmforge/internal/database/deployment/revision"
-	artifactrepo "github.com/mikhail5545/wasmforge/internal/database/storage/artifact"
+	objectrepo "github.com/mikhail5545/wasmforge/internal/database/storage/object"
 	"github.com/mikhail5545/wasmforge/internal/proxy"
 	"github.com/mikhail5545/wasmforge/internal/proxy/pipeline"
 	"github.com/mikhail5545/wasmforge/internal/runtime/core"
@@ -36,7 +36,7 @@ type Service struct {
 	deploymentRepo deploymentrepo.Repository
 	appRepo        apprepo.Repository
 	revisionRepo   revisionrepo.Repository
-	artifactRepo   artifactrepo.Repository
+	objectRepo     objectrepo.Repository
 	appVersionRepo versionrepo.Repository
 	compiler       pipeline.Compiler
 	rebuilder      proxy.Rebuilder
@@ -49,7 +49,7 @@ type ServiceParams struct {
 	DeploymentRepo deploymentrepo.Repository
 	AppRepo        apprepo.Repository
 	RevisionRepo   revisionrepo.Repository
-	ArtifactRepo   artifactrepo.Repository
+	ObjectRepo     objectrepo.Repository
 	AppVersionRepo versionrepo.Repository
 	Runtime        core.Runtime
 }
@@ -59,7 +59,7 @@ func New(params ServiceParams, logger *zap.Logger) *Service {
 		deploymentRepo: params.DeploymentRepo,
 		appRepo:        params.AppRepo,
 		revisionRepo:   params.RevisionRepo,
-		artifactRepo:   params.ArtifactRepo,
+		objectRepo:     params.ObjectRepo,
 		appVersionRepo: params.AppVersionRepo,
 		compiler:       pipeline.Compiler{Runtime: params.Runtime},
 		logger:         logger.Named("deployment-service"),

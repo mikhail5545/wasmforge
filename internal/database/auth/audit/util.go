@@ -21,7 +21,13 @@ import (
 	"gorm.io/gorm"
 )
 
-func ApplyIdentityFilters(db *gorm.DB, filter *filter) *gorm.DB {
+func applyFilters(db *gorm.DB, filter *filter) *gorm.DB {
+	if len(filter.Actions) > 0 {
+		db = db.Where("action IN ?", filter.Actions)
+	}
+	if len(filter.Results) > 0 {
+		db = db.Where("result IN ?", filter.Results)
+	}
 	if len(filter.IDs) > 0 {
 		db = db.Where("id IN ?", filter.IDs)
 	}
@@ -33,16 +39,6 @@ func ApplyIdentityFilters(db *gorm.DB, filter *filter) *gorm.DB {
 	}
 	if len(filter.AuthConfigIDs) > 0 {
 		db = db.Where("auth_config_id IN ?", filter.AuthConfigIDs)
-	}
-	return db
-}
-
-func ApplyFilters(db *gorm.DB, filter *filter) *gorm.DB {
-	if len(filter.Actions) > 0 {
-		db = db.Where("action IN ?", filter.Actions)
-	}
-	if len(filter.Results) > 0 {
-		db = db.Where("result IN ?", filter.Results)
 	}
 	return db
 }

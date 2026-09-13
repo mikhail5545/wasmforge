@@ -1,3 +1,18 @@
+/*
+ * Copyright (c) 2026. Mikhail Kulik.
+ * Licensed under the Apache License, Version 2.0 (the "License");
+ * you may not use this file except in compliance with the License.
+ * You may obtain a copy of the License at
+ *
+ *     http://www.apache.org/licenses/LICENSE-2.0
+ *
+ * Unless required by applicable law or agreed to in writing, software
+ * distributed under the License is distributed on an "AS IS" BASIS,
+ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+ * See the License for the specific language governing permissions and
+ * limitations under the License.
+ */
+
 package proxy
 
 import (
@@ -9,9 +24,11 @@ import (
 	"net/url"
 	"strings"
 	"sync"
+	"time"
 
 	"github.com/google/uuid"
-	"github.com/mikhail5545/wasmforge/internal/models/route"
+	routemodel "github.com/mikhail5545/wasmforge/internal/models/route"
+	methodmodel "github.com/mikhail5545/wasmforge/internal/models/route/method"
 	"github.com/mikhail5545/wasmforge/internal/proxy/pipeline"
 	"go.uber.org/zap"
 )
@@ -20,67 +37,79 @@ type RoutePlanBuilder interface {
 	CompileRoutePlan(context.Context, uuid.UUID, http.Handler, pipeline.Authenticator, int64) (*pipeline.Pipeline, error)
 }
 
+type RouteRegistry interface {
+	Register(path string, handler http.Handler) error
+	Remove(path string) error
+}
+
 // PipelineFactory installs stable route handlers and atomically replaces their
 // complete execution plans on deployment or route changes.
 type PipelineFactory struct {
-	builder   Builder
+	registry  RouteRegistry
 	plans     RoutePlanBuilder
 	bodyLimit int64
 	mu        sync.Mutex
-	installed map[string]*pipeline.AtomicHTTPHandler
+	installed map[string]*pipeline.AtomicHandler
 	logger    *zap.Logger
+	observer  RequestObserver
 }
 
-func NewPipelineFactory(builder Builder, plans RoutePlanBuilder, bodyLimit int64, logger *zap.Logger) *PipelineFactory {
+func NewPipelineFactory(registry RouteRegistry, plans RoutePlanBuilder, bodyLimit int64, logger *zap.Logger, observers ...RequestObserver) *PipelineFactory {
+	if logger == nil {
+		logger = zap.NewNop()
+	}
+	var observer RequestObserver
+	if len(observers) > 0 {
+		observer = observers[0]
+	}
 	return &PipelineFactory{
-		builder:   builder,
+		registry:  registry,
 		plans:     plans,
 		bodyLimit: bodyLimit,
-		installed: make(map[string]*pipeline.AtomicHTTPHandler),
+		installed: make(map[string]*pipeline.AtomicHandler),
 		logger:    logger.Named("pipeline-factory"),
+		observer:  observer,
 	}
 }
 
-func (f *PipelineFactory) Assemble(ctx context.Context, model *route.Route, authenticator pipeline.Authenticator, outer ...func(http.Handler) http.Handler) error {
-	if model == nil {
+func (f *PipelineFactory) Assemble(ctx context.Context, route *routemodel.Route, authenticator pipeline.Authenticator) error {
+	if route == nil {
 		return errors.New("route is required")
 	}
-	if f.builder == nil || f.plans == nil {
-		f.logger.Error("pipeline factory dependencies are incomplete", zap.Bool("builder_nil", f.builder == nil), zap.Bool("plans_nil", f.plans == nil))
+	if f.registry == nil || f.plans == nil {
 		return errors.New("pipeline factory dependencies are incomplete")
 	}
 
-	upstream, err := pipelineUpstream(model)
+	upstream, err := pipelineUpstream(route)
 	if err != nil {
 		return err
 	}
 
-	plan, err := f.plans.CompileRoutePlan(ctx, model.ID, upstream, authenticator, f.bodyLimit)
+	plan, err := f.plans.CompileRoutePlan(ctx, route.ID, upstream, authenticator, f.bodyLimit)
 	if err != nil {
 		return fmt.Errorf("build route plan: %w", err)
+	}
+
+	handler, err := f.buildRouteHandler(route, plan)
+	if err != nil {
+		return err
 	}
 
 	f.mu.Lock()
 	defer f.mu.Unlock()
 
-	if installed := f.installed[model.Path]; installed != nil {
-		return installed.Swap(plan, f.bodyLimit)
+	if existing := f.installed[route.Path]; existing != nil {
+		existing.Swap(handler)
+		return nil
 	}
 
-	handler, err := pipeline.NewAtomicHTTPHandler(plan, f.bodyLimit)
-	if err != nil {
-		f.logger.Error("failed to create atomic HTTP handler", zap.Error(err))
+	atomicHandler := pipeline.NewAtomicHandler(handler)
+
+	if err := f.registry.Register(route.Path, atomicHandler); err != nil {
 		return err
 	}
+	f.installed[route.Path] = atomicHandler
 
-	outer = prependMethodConfigMiddleware(model.Methods, outer)
-	outer = append([]func(http.Handler) http.Handler{createRouteIDMiddleware(model.ID)}, outer...)
-
-	if err := f.builder.BuildAppRoute(model.Path, extractAllowedMethods(model.Methods), handler, outer...); err != nil {
-		f.logger.Error("failed to build app route", zap.String("path", model.Path), zap.Error(err))
-		return fmt.Errorf("register pipeline route: %w", err)
-	}
-	f.installed[model.Path] = handler
 	return nil
 }
 
@@ -90,7 +119,7 @@ func (f *PipelineFactory) Disassemble(path string) error {
 	if _, ok := f.installed[path]; !ok {
 		return fmt.Errorf("pipeline route not found: %s", path)
 	}
-	if err := f.builder.RemoveRoute(path); err != nil {
+	if err := f.registry.Remove(path); err != nil {
 		return err
 	}
 	delete(f.installed, path)
@@ -106,33 +135,111 @@ func (f *PipelineFactory) Owns(path string) bool {
 	return ok
 }
 
-func pipelineUpstream(model *route.Route) (http.Handler, error) {
-	if strings.TrimSpace(model.TargetURL) == "" {
+func pipelineUpstream(route *routemodel.Route) (http.Handler, error) {
+	if strings.TrimSpace(route.TargetURL) == "" {
 		return nil, nil
 	}
 
-	target, err := url.Parse(model.TargetURL)
+	target, err := url.Parse(route.TargetURL)
 	if err != nil {
 		return nil, fmt.Errorf("invalid target URL: %w", err)
 	}
 
 	proxy := httputil.NewSingleHostReverseProxy(target)
-	proxy.Transport = newTransport(TransportConfig{
-		Conn: ConsConfig{
-			MaxIdleCons:        model.MaxIdleCons,
-			MaxIdleConsPerHost: model.MaxIdleConsPerHost,
-			MaxConsPerHost:     model.MaxConsPerHost,
-		},
-		Timeout: TimeoutConfig{
-			IdleConnTimeout:       model.IdleConnTimeout,
-			TLSHandshakeTimeout:   model.TLSHandshakeTimeout,
-			ExpectContinueTimeout: model.ExpectContinueTimeout,
-			ResponseHeaderTimeout: model.ResponseHeaderTimeout,
-		},
-	})
+	proxy.Transport = newTransportFromRoute(route)
+	proxy.Director = nil
 	proxy.Rewrite = func(req *httputil.ProxyRequest) {
-		path := strings.TrimPrefix(req.In.URL.Path, model.Path)
-		req.Out.URL.Path = path
+		req.Out.URL.Scheme = target.Scheme
+		req.Out.URL.Host = target.Host
+		suffix := strings.TrimPrefix(req.In.URL.Path, route.Path)
+		switch {
+		case target.Path == "":
+			req.Out.URL.Path = suffix
+		case suffix == "":
+			req.Out.URL.Path = strings.TrimRight(target.Path, "/") + "/"
+		default:
+			req.Out.URL.Path = strings.TrimRight(target.Path, "/") + "/" + strings.TrimLeft(suffix, "/")
+		}
+		if target.RawQuery == "" || req.In.URL.RawQuery == "" {
+			req.Out.URL.RawQuery = target.RawQuery + req.In.URL.RawQuery
+		} else {
+			req.Out.URL.RawQuery = target.RawQuery + "&" + req.In.URL.RawQuery
+		}
 	}
 	return proxy, nil
+}
+
+func (f *PipelineFactory) buildRouteHandler(route *routemodel.Route, plan *pipeline.Pipeline, outer ...func(http.Handler) http.Handler) (http.Handler, error) {
+	handler := pipeline.NewHTTPHandler(plan, f.bodyLimit, route.ID)
+
+	middlewares := append([]func(http.Handler) http.Handler{}, outer...)
+	middlewares = prependMethodConfigMiddleware(route.Methods, middlewares)
+	middlewares = append([]func(http.Handler) http.Handler{
+		NewRejectMethodMiddleware(extractAllowedMethods(route.Methods)...),
+	}, middlewares...)
+	if f.observer != nil {
+		if middleware := f.observer.RouteMiddleware(route.Path); middleware != nil {
+			middlewares = append([]func(http.Handler) http.Handler{middleware}, middlewares...)
+		}
+	}
+
+	for i := len(middlewares) - 1; i >= 0; i-- {
+		handler = middlewares[i](handler)
+	}
+
+	return handler, nil
+}
+
+func newTransportFromRoute(route *routemodel.Route) *http.Transport {
+	if route == nil {
+		return nil
+	}
+
+	transport := &http.Transport{
+		Proxy:                 http.ProxyFromEnvironment,
+		IdleConnTimeout:       time.Duration(route.IdleConnTimeout) * time.Second,
+		TLSHandshakeTimeout:   time.Duration(route.TLSHandshakeTimeout) * time.Second,
+		ExpectContinueTimeout: time.Duration(route.ExpectContinueTimeout) * time.Second,
+	}
+	if route.ResponseHeaderTimeout != nil {
+		transport.ResponseHeaderTimeout = time.Duration(*route.ResponseHeaderTimeout) * time.Second
+	}
+	if route.MaxIdleCons != nil {
+		transport.MaxIdleConns = *route.MaxIdleCons
+	}
+	if route.MaxIdleConsPerHost != nil {
+		transport.MaxIdleConnsPerHost = *route.MaxIdleConsPerHost
+	}
+	if route.MaxConsPerHost != nil {
+		transport.MaxConnsPerHost = *route.MaxConsPerHost
+	}
+	return transport
+}
+
+// extractAllowedMethods converts RouteMethod objects to a slice of method strings
+func extractAllowedMethods(methods []*methodmodel.RouteMethod) []string {
+	if len(methods) == 0 {
+		return nil
+	}
+
+	allowed := make([]string, 0, len(methods))
+	for _, m := range methods {
+		if m == nil {
+			continue
+		}
+		allowed = append(allowed, m.Method)
+	}
+	return allowed
+}
+
+func prependMethodConfigMiddleware(methods []*methodmodel.RouteMethod, middlewares []func(http.Handler) http.Handler) []func(http.Handler) http.Handler {
+	methodConfigMap := make(map[string]*methodmodel.RouteMethod, len(methods))
+	for _, m := range methods {
+		if m == nil {
+			continue
+		}
+		methodConfigMap[m.Method] = m
+	}
+	methodConfigMw := NewMethodConfigMiddleware(methodConfigMap)
+	return append([]func(http.Handler) http.Handler{methodConfigMw}, middlewares...)
 }

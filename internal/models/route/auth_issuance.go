@@ -47,7 +47,10 @@ type AuthIssuance struct {
 	Issuer        string               `gorm:"type:varchar(300);not null" json:"issuer"`
 	Audiences     sqltypes.StringSlice `gorm:"type:jsonb" json:"audiences,omitempty"`
 	ClaimsMapping sqltypes.StringMap   `gorm:"type:jsonb" json:"claimsMapping,omitempty"`
-	TTL           int                  `gorm:"not null" json:"ttl"`
+	// UpstreamAuthHeaderOverride is an optional field that allows overriding the default Authorization header sent to the upstream service.
+	// By default, the Authorization header is set to "Bearer <token>". If this field is provided, it will replace the default header with the specified value.
+	UpstreamAuthHeaderOverride *string `gorm:"type:varchar(300)" json:"upstreamAuthHeaderOverride,omitempty"`
+	TTL                        int     `gorm:"not null" json:"ttl"`
 }
 
 func (i *AuthIssuance) Validate() error {

@@ -42,7 +42,7 @@ func (*ExecutionLimits) TableName() string {
 
 func (l *ExecutionLimits) Validate() error {
 	return validation.ValidateStruct(l,
-		validation.Field(&l.MaxMemoryBytes, validation.Min(65536)),
+		validation.Field(&l.MaxMemoryBytes, validation.Min(65536), validation.MultipleOf(65536)),
 		validation.Field(&l.TimeoutMS, validation.Min(0)),
 		validation.Field(&l.Fuel, validation.Min(0)),
 		validation.Field(&l.MaxRequestBodyBytes, validation.Min(0)),

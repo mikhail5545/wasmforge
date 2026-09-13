@@ -1,3 +1,18 @@
+/*
+ * Copyright (c) 2026. Mikhail Kulik.
+ * Licensed under the Apache License, Version 2.0 (the "License");
+ * you may not use this file except in compliance with the License.
+ * You may obtain a copy of the License at
+ *
+ *     http://www.apache.org/licenses/LICENSE-2.0
+ *
+ * Unless required by applicable law or agreed to in writing, software
+ * distributed under the License is distributed on an "AS IS" BASIS,
+ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+ * See the License for the specific language governing permissions and
+ * limitations under the License.
+ */
+
 package pipeline
 
 import (
@@ -30,7 +45,7 @@ type Plugin struct {
 	Config          []byte
 	Limits          core.InvocationLimits
 	FailurePolicy   deploymentmodel.FailurePolicy
-	FailureResponse deploymentmodel.FailureResponse
+	FailureResponse *deploymentmodel.FailureResponse
 	limiter         chan struct{}
 }
 
@@ -44,7 +59,7 @@ type Exchange struct {
 
 type Response struct {
 	StatusCode int
-	Headers    http.Header
+	Header     http.Header
 	Body       []byte
 }
 
@@ -55,6 +70,7 @@ type Pipeline struct {
 	Plugins       map[core.ExecutionPhase][]Plugin
 }
 
+// Execute executes deployments in phases.
 func (p *Pipeline) Execute(ctx context.Context, exchange *Exchange) error {
 	if p.Runtime == nil {
 		return fmt.Errorf("pipeline runtime is required")
@@ -123,17 +139,17 @@ func (p *Pipeline) runPhase(ctx context.Context, exchange *Exchange, phase core.
 		if exchange.Response != nil {
 			response = &core.ResponseContext{
 				StatusCode: exchange.Response.StatusCode,
-				Headers:    cloneHeaders(exchange.Response.Headers),
+				Header:     cloneHeaders(exchange.Response.Header),
 				Body:       append([]byte(nil), exchange.Response.Body...),
 			}
 		}
 		request := exchange.Request
-		request.Headers = cloneHeaders(exchange.Request.Headers)
+		request.Header = cloneHeaders(exchange.Request.Header)
 		request.Body = append([]byte(nil), exchange.Request.Body...)
 		invokeCtx := ctx
 		var cancel context.CancelFunc
-		if plugin.Limits.Timeout > 0 {
-			invokeCtx, cancel = context.WithTimeout(ctx, plugin.Limits.Timeout)
+		if limitDefined(plugin.Limits.Timeout) {
+			invokeCtx, cancel = context.WithTimeout(ctx, *plugin.Limits.Timeout)
 		}
 		result, err := p.Runtime.Invoke(invokeCtx, core.InvocationRequest{
 			Context: core.Context{Request: &request, Response: response, Auth: exchange.Auth, RouteID: exchange.RouteID},
@@ -200,12 +216,19 @@ func release(limiter chan struct{}) {
 	}
 }
 
-func (p *Pipeline) handleDeploymentFailure(exchange *Exchange, policy deploymentmodel.FailurePolicy, response deploymentmodel.FailureResponse, cause error) (bool, error) {
+func (p *Pipeline) handleDeploymentFailure(exchange *Exchange, policy deploymentmodel.FailurePolicy, response *deploymentmodel.FailureResponse, cause error) (bool, error) {
 	switch policy {
 	case deploymentmodel.FailurePolicyOpen, deploymentmodel.FailurePolicyContinuePipeline:
 		return false, nil
 	case deploymentmodel.FailurePolicyReturnResponse:
-		exchange.Response = &Response{StatusCode: response.StatusCode, Headers: cloneHTTPHeader(response.Headers), Body: []byte(response.Body)}
+		if response == nil {
+			return true, fmt.Errorf("failure response is not defined for deployment with failure policy: %s", policy)
+		}
+		exchange.Response = &Response{
+			StatusCode: response.StatusCode,
+			Header:     cloneHTTPHeader(response.Headers),
+			Body:       response.Body,
+		}
 		return true, nil
 	default:
 		exchange.Err = cause
@@ -214,10 +237,10 @@ func (p *Pipeline) handleDeploymentFailure(exchange *Exchange, policy deployment
 }
 
 func enforceBodyLimits(exchange *Exchange, limits core.InvocationLimits) error {
-	if limits.MaxRequestBytes > 0 && uint64(len(exchange.Request.Body)) > limits.MaxRequestBytes {
+	if limitDefined(limits.MaxRequestBytes) && uint64(len(exchange.Request.Body)) > *limits.MaxRequestBytes {
 		return fmt.Errorf("request body exceeds deployment limit of %d bytes", limits.MaxRequestBytes)
 	}
-	if exchange.Response != nil && limits.MaxResponseBytes > 0 && uint64(len(exchange.Response.Body)) > limits.MaxResponseBytes {
+	if exchange.Response != nil && limitDefined(limits.MaxResponseBytes) && uint64(len(exchange.Response.Body)) > *limits.MaxResponseBytes {
 		return fmt.Errorf("response body exceeds deployment limit of %d bytes", limits.MaxResponseBytes)
 	}
 	return nil
@@ -228,7 +251,7 @@ func enforceResultBodyLimits(exchange *Exchange, result core.InvocationResult, l
 	if result.RequestPatch != nil && result.RequestPatch.Body != nil {
 		requestBytes = uint64(len(*result.RequestPatch.Body))
 	}
-	if limits.MaxRequestBytes > 0 && requestBytes > limits.MaxRequestBytes {
+	if limitDefined(limits.MaxRequestBytes) && requestBytes > *limits.MaxRequestBytes {
 		return fmt.Errorf("request body exceeds deployment limit of %d bytes", limits.MaxRequestBytes)
 	}
 	responseBytes := uint64(0)
@@ -238,7 +261,7 @@ func enforceResultBodyLimits(exchange *Exchange, result core.InvocationResult, l
 	if result.ResponsePatch != nil && result.ResponsePatch.Body != nil {
 		responseBytes = uint64(len(*result.ResponsePatch.Body))
 	}
-	if limits.MaxResponseBytes > 0 && responseBytes > limits.MaxResponseBytes {
+	if limitDefined(limits.MaxResponseBytes) && responseBytes > *limits.MaxResponseBytes {
 		return fmt.Errorf("response body exceeds deployment limit of %d bytes", limits.MaxResponseBytes)
 	}
 	return nil
@@ -261,20 +284,20 @@ func applyResult(exchange *Exchange, result core.InvocationResult) {
 		if patch.Method != nil {
 			exchange.Request.Method = *patch.Method
 		}
-		applyHeaders(exchange.Request.Headers, patch.Headers)
+		applyHeaders(exchange.Request.Header, patch.Headers)
 		if patch.Body != nil {
-			exchange.Request.Body = append([]byte(nil), (*patch.Body)...)
+			exchange.Request.Body = append([]byte(nil), *patch.Body...)
 		}
 	}
 	if patch := result.ResponsePatch; patch != nil {
 		ensureResponse(exchange, http.StatusOK)
-		applyHeaders(exchange.Response.Headers, patch.Headers)
+		applyHeaders(exchange.Response.Header, patch.Headers)
 		if patch.StatusCode != nil {
 			exchange.Response.StatusCode = *patch.StatusCode
 		}
 		if patch.Body != nil {
-			exchange.Response.Body = append([]byte(nil), (*patch.Body)...)
-			exchange.Response.Headers.Del("Content-Length")
+			exchange.Response.Body = append([]byte(nil), *patch.Body...)
+			exchange.Response.Header.Del("Content-Length")
 		}
 	}
 }
@@ -296,10 +319,10 @@ func applyHeaders(headers map[string][]string, patch core.HeaderPatch) {
 
 func ensureResponse(exchange *Exchange, defaultStatus int) {
 	if exchange.Response == nil {
-		exchange.Response = &Response{StatusCode: defaultStatus, Headers: make(http.Header)}
+		exchange.Response = &Response{StatusCode: defaultStatus, Header: make(http.Header)}
 	}
-	if exchange.Response.Headers == nil {
-		exchange.Response.Headers = make(http.Header)
+	if exchange.Response.Header == nil {
+		exchange.Response.Header = make(http.Header)
 	}
 	if exchange.Response.StatusCode == 0 {
 		exchange.Response.StatusCode = defaultStatus
@@ -315,4 +338,8 @@ func cloneHeaders(headers map[string][]string) map[string][]string {
 		clone[key] = append([]string(nil), values...)
 	}
 	return clone
+}
+
+func limitDefined[T ~uint64 | ~uint32 | ~int64](limit *T) bool {
+	return limit != nil && *limit > 0
 }

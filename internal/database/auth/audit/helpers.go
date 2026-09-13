@@ -19,6 +19,7 @@ package audit
 import (
 	"context"
 
+	"github.com/mikhail5545/wasmforge/internal/database"
 	"github.com/mikhail5545/wasmforge/internal/database/pagination"
 	auditmodel "github.com/mikhail5545/wasmforge/internal/models/auth/audit"
 )
@@ -29,12 +30,13 @@ func (r *repository) get(ctx context.Context, filter *filter) (*auditmodel.AuthA
 	}
 
 	db := r.db.WithContext(ctx).Model(&auditmodel.AuthAudit{})
-	db = ApplyIdentityFilters(db, filter)
-	db = ApplyFilters(db, filter)
+	db = applyFilters(db, filter)
 
 	var audit auditmodel.AuthAudit
-	err := db.First(&audit).Error
-	return &audit, err
+	if err := db.First(&audit).Error; err != nil {
+		return nil, database.MapGormError(err)
+	}
+	return &audit, nil
 }
 
 func (r *repository) list(ctx context.Context, filter *filter) ([]*auditmodel.AuthAudit, string, error) {
@@ -43,21 +45,21 @@ func (r *repository) list(ctx context.Context, filter *filter) ([]*auditmodel.Au
 	}
 
 	db := r.db.WithContext(ctx).Model(&auditmodel.AuthAudit{})
-	db = ApplyIdentityFilters(db, filter)
-	db = ApplyFilters(db, filter)
+	db = applyFilters(db, filter)
 
 	db, err := pagination.ApplyCursor(db, pagination.ApplyCursorParams{
-		PageSize:   filter.PageSize,
-		PageToken:  filter.PageToken,
-		OrderDir:   filter.OrderDirection,
-		OrderField: string(filter.OrderField),
+		PageSize:       filter.PageSize,
+		PageToken:      filter.PageToken,
+		OrderDirection: filter.OrderDirection,
+		OrderField:     string(filter.OrderField),
+		TableName:      (&auditmodel.AuthAudit{}).TableName(),
 	})
 	if err != nil {
 		return nil, "", err
 	}
 	var audits []*auditmodel.AuthAudit
 	if err := db.Find(&audits).Error; err != nil {
-		return nil, "", err
+		return nil, "", database.MapGormError(err)
 	}
 
 	var nextPageToken string
@@ -77,10 +79,11 @@ func (r *repository) unpaginatedList(ctx context.Context, filter *filter) ([]*au
 	}
 
 	db := r.db.WithContext(ctx).Model(&auditmodel.AuthAudit{})
-	db = ApplyIdentityFilters(db, filter)
-	db = ApplyFilters(db, filter)
+	db = applyFilters(db, filter)
 
 	var audits []*auditmodel.AuthAudit
-	err := db.Find(&audits).Error
-	return audits, err
+	if err := db.Find(&audits).Error; err != nil {
+		return nil, database.MapGormError(err)
+	}
+	return audits, nil
 }

@@ -26,8 +26,9 @@ import (
 
 	"github.com/mikhail5545/wasmforge/internal/admin"
 	"github.com/mikhail5545/wasmforge/internal/database"
-	artifactrepo "github.com/mikhail5545/wasmforge/internal/database/storage/artifact"
-	legacymigration "github.com/mikhail5545/wasmforge/internal/migrations/legacy"
+	routerepo "github.com/mikhail5545/wasmforge/internal/database/route"
+	objectrepo "github.com/mikhail5545/wasmforge/internal/database/storage/object"
+	routemodel "github.com/mikhail5545/wasmforge/internal/models/route"
 	"github.com/mikhail5545/wasmforge/internal/proxy/server"
 	"github.com/mikhail5545/wasmforge/internal/runtime/core"
 	runtimewasm "github.com/mikhail5545/wasmforge/internal/runtime/wasm"
@@ -82,7 +83,7 @@ func (a *App) Init(ctx context.Context) error {
 	objectStore := fs.New(fs.Config{DataRoot: a.cfg.UploadsConfig.PluginsDirectory, MaxSizeBytes: 100 << 20}, a.logger)
 	if a.runtime == nil {
 		provider := artifacts.NewProvider(artifacts.ProviderParams{
-			DataRoot: a.cfg.UploadsConfig.PluginsDirectory, ArtifactRepo: artifactrepo.New(a.db), ObjectStore: objectStore,
+			DataRoot: a.cfg.UploadsConfig.PluginsDirectory, ObjectRepo: objectrepo.New(a.db), ObjectStore: objectStore,
 		}, a.logger)
 		a.runtime, err = runtimewasm.New(ctx, provider, runtimewasm.Config{EnableLegacyEnv: true}, a.logger)
 		if err != nil {
@@ -92,7 +93,7 @@ func (a *App) Init(ctx context.Context) error {
 	if compiler, ok := a.runtime.(artifacts.ModuleCompiler); ok {
 		a.artifactManager = artifacts.NewManager(artifacts.Config{
 			DataRoot: a.cfg.UploadsConfig.PluginsDirectory, MaxUploadSizeBytes: 100 << 20,
-		}, artifacts.ManagerParams{ArtifactRepo: artifactrepo.New(a.db), ObjectStore: objectStore}, compiler, a.logger)
+		}, artifacts.ManagerParams{ObjectRepo: objectrepo.New(a.db), ObjectStore: objectStore}, compiler, a.logger)
 	}
 
 	if err := a.uploadsManager.EnsureDirectory(uploads.CertUpload); err != nil {
@@ -103,10 +104,6 @@ func (a *App) Init(ctx context.Context) error {
 		a.logger.Error("failed to ensure uploads directory", zap.Error(err))
 		return err
 	}
-	if err := legacymigration.Backfill(ctx, a.db, a.cfg.UploadsConfig.PluginsDirectory); err != nil {
-		return fmt.Errorf("backfill legacy plugins: %w", err)
-	}
-
 	a.setupRepositories()
 
 	a.statsCollector = statsservice.NewCollector(a.repos.ProxyStatsRepo, statsservice.DefaultCollectorConfig(), a.logger)
@@ -131,10 +128,8 @@ func (a *App) Init(ctx context.Context) error {
 	}
 	a.proxyServer.ConfigureDeployments(a.services.DeploymentSvc, 0)
 	a.proxyServer.ConfigureAuth(a.repos.AuthConfigRepo, a.services.TokenValidator, a.services.TokenIssuer, a.repos.AuthAuditRepo)
-	a.services.DeploymentSvc.ConfigureRebuilder(deploymentRebuilder{db: a.db, factory: a.proxyServer.PipelineFactory(), auth: a.proxyServer.PipelineAuthenticator()})
-	routeFactory := a.configureMigrationFactory()
-	a.configureRouteFactory(routeFactory)
-	if err := a.restoreEnabledRoutes(ctx, routeFactory); err != nil {
+	rebuilder := a.configureRebuilder()
+	if err := a.restoreEnabledRoutes(ctx, rebuilder); err != nil {
 		return fmt.Errorf("restore enabled routes: %w", err)
 	}
 
@@ -146,18 +141,32 @@ func (a *App) Init(ctx context.Context) error {
 	a.adminServer = admin.New(&admin.Dependencies{
 		AppSvc:         a.services.AppSvc,
 		DeploymentSvc:  a.services.DeploymentSvc,
-		PluginSvc:      a.services.PluginSvc,
-		RoutePluginSvc: a.services.RoutePluginSvc,
 		RouteMethodSvc: a.services.RouteMethodSvc,
 		RouteSvc:       a.services.RouteSvc,
-		AuthConfigSvc:  a.services.AuthConfigSvc,
-		AuthKeySvc:     a.services.AuthKeySvc,
 		ProxyServer:    a.proxyServer,
 		CertSvc:        a.services.ProxyCertSvc,
 		ServerSvc:      a.services.ProxyServerSvc,
 		ConfigSvc:      a.services.ProxyConfigSvc,
 		ProxyStatsSvc:  a.services.ProxyStatsSvc,
 	}, a.logger)
+	return nil
+}
+
+func (a *App) restoreEnabledRoutes(ctx context.Context, rebuilder interface {
+	AssembleRoute(context.Context, *routemodel.Route) error
+}) error {
+	enabled := true
+	routes, err := a.repos.RouteRepo.UnpaginatedList(ctx,
+		routerepo.WithEnabled(&enabled), routerepo.WithPreloads(routerepo.PreloadMethods),
+	)
+	if err != nil {
+		return err
+	}
+	for _, route := range routes {
+		if err := rebuilder.AssembleRoute(ctx, route); err != nil {
+			return fmt.Errorf("assemble route %s: %w", route.Path, err)
+		}
+	}
 	return nil
 }
 

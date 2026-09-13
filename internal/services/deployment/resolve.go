@@ -24,22 +24,23 @@ import (
 	apprepo "github.com/mikhail5545/wasmforge/internal/database/app"
 	versionrepo "github.com/mikhail5545/wasmforge/internal/database/app/version"
 	deploymentrepo "github.com/mikhail5545/wasmforge/internal/database/deployment"
-	artifactrepo "github.com/mikhail5545/wasmforge/internal/database/storage/artifact"
+	objectrepo "github.com/mikhail5545/wasmforge/internal/database/storage/object"
 	serviceerrors "github.com/mikhail5545/wasmforge/internal/errors"
 	appmodel "github.com/mikhail5545/wasmforge/internal/models/app"
 	versionmodel "github.com/mikhail5545/wasmforge/internal/models/app/version"
 	deploymentmodel "github.com/mikhail5545/wasmforge/internal/models/deployment"
-	artifactmodel "github.com/mikhail5545/wasmforge/internal/models/storage/artifact"
+	objectmodel "github.com/mikhail5545/wasmforge/internal/models/storage/object"
 	storagecore "github.com/mikhail5545/wasmforge/internal/storage/core"
 	"go.uber.org/zap"
 )
 
 type ResolvedDeployment struct {
-	Deployment *deploymentmodel.Deployment
-	App        *appmodel.App
-	Version    *versionmodel.AppVersion
-	Artifact   *artifactmodel.Artifact
-	ObjectRef  storagecore.ObjectRef
+	Deployment      *deploymentmodel.Deployment
+	App             *appmodel.App
+	Version         *versionmodel.AppVersion
+	ArtifactObject  *objectmodel.ArtifactObject
+	VersionArtifact *versionmodel.AppVersionArtifact
+	ObjectRef       storagecore.ObjectRef
 }
 
 func (s *Service) listResolvedByRoute(ctx context.Context, routeID uuid.UUID) ([]ResolvedDeployment, error) {
@@ -140,18 +141,31 @@ func (s *Service) listResolvedByRoute(ctx context.Context, routeID uuid.UUID) ([
 		r.Version = version
 	}
 
-	artifactIDs := make(uuid.UUIDs, 0, len(resolved))
+	allResolvedVersionIDs := make(uuid.UUIDs, 0, len(resolved))
 	for _, r := range resolved {
 		if r.Version != nil {
-			artifactIDs = append(artifactIDs, r.Version.ArtifactID)
+			allResolvedVersionIDs = append(allResolvedVersionIDs, r.Version.ID)
 		}
 	}
 
-	mappedArtifacts, err := s.getMappedArtifacts(ctx, artifactIDs)
+	mappedVersionArtifacts, err := s.getMappedVersionArtifacts(ctx, allResolvedVersionIDs)
 	if err != nil {
 		return nil, err
 	}
-	if len(mappedArtifacts) == 0 {
+	if len(mappedVersionArtifacts) == 0 {
+		return []ResolvedDeployment{}, nil
+	}
+
+	artefactObjectIDs := make(uuid.UUIDs, 0, len(mappedVersionArtifacts))
+	for _, a := range mappedVersionArtifacts {
+		artefactObjectIDs = append(artefactObjectIDs, a.ArtifactObjectID)
+	}
+
+	mappedObjects, err := s.getMappedArtifactObjects(ctx, artefactObjectIDs)
+	if err != nil {
+		return nil, err
+	}
+	if len(mappedObjects) == 0 {
 		return []ResolvedDeployment{}, nil
 	}
 
@@ -162,31 +176,37 @@ func (s *Service) listResolvedByRoute(ctx context.Context, routeID uuid.UUID) ([
 			continue
 		}
 
-		artifact, ok := mappedArtifacts[r.Version.ArtifactID]
+		versionArtifact, ok := mappedVersionArtifacts[r.Version.ID]
 		if !ok {
-			s.logger.Error("artifact not found for version",
-				zap.String("version_id", r.Version.ID.String()),
-				zap.String("artifact_id", r.Version.ArtifactID.String()))
+			s.logger.Error("app version artifact not found for version", zap.String("version_id", r.Version.ID.String()))
 			return nil, serviceerrors.NewNotFoundError(fmt.Sprintf(
-				"artifact %s not found for version %s",
-				r.Version.ArtifactID, r.Version.ID,
+				"app version artifact not found for version %s",
+				r.Version.ID,
 			))
 		}
-		if artifact.AppID != nil && *artifact.AppID != r.Deployment.AppID {
-			return nil, fmt.Errorf("artifact %s belongs to a different app than deployment %s", artifact.ID, r.Deployment.ID)
+
+		obj, ok := mappedObjects[versionArtifact.ArtifactObjectID]
+		if !ok {
+			s.logger.Error("artifact not found for version artifact",
+				zap.String("version_id", r.Version.ID.String()),
+				zap.String("artifact_id", r.Version.Artifact.ArtifactObjectID.String()))
+			return nil, serviceerrors.NewNotFoundError(fmt.Sprintf(
+				"artifact %s not found for version artifact %s",
+				r.Version.Artifact.ArtifactObjectID, r.Version.ID,
+			))
 		}
 		objRef := storagecore.ObjectRef{
-			Bucket: storagecore.BucketType(artifact.ObjectRefBucket),
-			Key:    artifact.ObjectRefKey,
+			Bucket: storagecore.BucketType(obj.Bucket),
+			Key:    obj.Key,
 		}
 		if objRef.Bucket == "" || objRef.Key == "" {
-			return nil, fmt.Errorf("artifact %s object reference is incomplete", artifact.ID)
+			return nil, fmt.Errorf("artifact %s object reference is incomplete", obj.ID)
 		}
 
-		if r.Version != nil {
-			r.Artifact = artifact
-			r.ObjectRef = objRef
-		}
+		r.ArtifactObject = obj
+		r.ObjectRef = objRef
+		r.VersionArtifact = versionArtifact
+		r.ArtifactObject = obj
 	}
 
 	return resolved, nil
@@ -211,6 +231,10 @@ func (s *Service) resolveVersion(
 	for _, version := range versions {
 		parsed, err := semver.NewVersion(version.Version)
 		if err != nil || !constraint.Check(parsed) {
+			continue
+		}
+
+		if version.AppID != deployment.AppID {
 			continue
 		}
 
@@ -241,7 +265,7 @@ func (s *Service) getMappedApps(ctx context.Context, appIDs []uuid.UUID) (map[uu
 }
 
 func (s *Service) getMappedVersions(ctx context.Context, versionIDs []uuid.UUID) (map[uuid.UUID]*versionmodel.AppVersion, error) {
-	versions, err := s.appVersionRepo.UnpaginatedList(ctx, versionrepo.WithIDs(versionIDs...))
+	versions, err := s.appVersionRepo.UnpaginatedList(ctx, versionrepo.WithIDs(versionIDs...), versionrepo.WithPreloads(versionrepo.PreloadArtifact))
 	if err != nil {
 		s.logger.Error("failed to list app versions by IDs", zap.Error(err))
 		return nil, fmt.Errorf("list app versions by IDs: %w", err)
@@ -253,15 +277,28 @@ func (s *Service) getMappedVersions(ctx context.Context, versionIDs []uuid.UUID)
 	return mappedVersions, nil
 }
 
-func (s *Service) getMappedArtifacts(ctx context.Context, artifactIDs []uuid.UUID) (map[uuid.UUID]*artifactmodel.Artifact, error) {
-	artifacts, err := s.artifactRepo.UnpaginatedList(ctx, artifactrepo.WithIDs(artifactIDs...))
+func (s *Service) getMappedArtifactObjects(ctx context.Context, artifactIDs []uuid.UUID) (map[uuid.UUID]*objectmodel.ArtifactObject, error) {
+	objects, err := s.objectRepo.UnpaginatedList(ctx, objectrepo.WithIDs(artifactIDs...))
 	if err != nil {
 		s.logger.Error("failed to list artifacts by IDs", zap.Error(err))
 		return nil, fmt.Errorf("list artifacts by IDs: %w", err)
 	}
-	mappedArtifacts := make(map[uuid.UUID]*artifactmodel.Artifact, len(artifacts))
-	for _, a := range artifacts {
-		mappedArtifacts[a.ID] = a
+	mappedArtifacts := make(map[uuid.UUID]*objectmodel.ArtifactObject, len(objects))
+	for _, o := range objects {
+		mappedArtifacts[o.ID] = o
+	}
+	return mappedArtifacts, nil
+}
+
+func (s *Service) getMappedVersionArtifacts(ctx context.Context, versionIDs uuid.UUIDs) (map[uuid.UUID]*versionmodel.AppVersionArtifact, error) {
+	versionArtifacts, err := s.appVersionRepo.ListArtifacts(ctx, versionIDs...)
+	if err != nil {
+		s.logger.Error("failed to list app version artifacts", zap.Error(err))
+		return nil, fmt.Errorf("failed to list app version artifacts: %w", err)
+	}
+	mappedArtifacts := make(map[uuid.UUID]*versionmodel.AppVersionArtifact, len(versionArtifacts))
+	for _, a := range versionArtifacts {
+		mappedArtifacts[a.AppVersionID] = a
 	}
 	return mappedArtifacts, nil
 }

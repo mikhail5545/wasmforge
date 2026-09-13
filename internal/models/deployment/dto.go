@@ -17,9 +17,14 @@ package deployment
 
 import (
 	"encoding/json"
+	"net/http"
 
 	"github.com/mikhail5545/wasmforge/internal/util/patch"
 )
+
+type FailureResponseHeaders struct {
+	Headers http.Header `json:"headers"`
+}
 
 type OrderField string
 

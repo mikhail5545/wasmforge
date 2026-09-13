@@ -158,6 +158,8 @@ func (r *repository) GetAuthConfig(ctx context.Context, routeID uuid.UUID) (*rou
 
 	if err := r.db.WithContext(ctx).
 		Model(&routemodel.AuthConfig{}).
+		Preload("Validation").
+		Preload("Issuance").
 		Where("route_id = ?", routeID).
 		First(&config).Error; err != nil {
 		return nil, database.MapGormError(err)

@@ -16,11 +16,11 @@
 package deployment
 
 import (
-	"net/http"
 	"time"
 
 	validation "github.com/go-ozzo/ozzo-validation/v4"
 	"github.com/google/uuid"
+	"github.com/mikhail5545/wasmforge/internal/database/sqltypes"
 	"gorm.io/datatypes"
 )
 
@@ -29,22 +29,19 @@ type FailureResponse struct {
 	CreatedAt    time.Time `json:"createdAt"`
 	UpdatedAt    time.Time `json:"updatedAt"`
 
-	StatusCode *int           `json:"statusCode,omitempty"`
-	Headers    datatypes.JSON `gorm:"type:jsonb" json:"headers,omitempty"`
-	Body       *string        `gorm:"type:text" json:"body,omitempty"`
+	StatusCode int                 `json:"statusCode"`
+	Headers    sqltypes.HTTPHeader `gorm:"type:jsonb" json:"headers"`
+	Body       datatypes.JSON      `gorm:"type:text" json:"body,omitempty"`
 }
 
 func (*FailureResponse) TableName() string {
 	return "deployment_failure_responses"
 }
 
-type FailureResponseHeaders struct {
-	Headers http.Header `json:"headers"`
-}
-
 func (r *FailureResponse) Validate() error {
 	return validation.ValidateStruct(r,
-		validation.Field(&r.StatusCode, validation.Min(100), validation.Max(599)),
+		validation.Field(&r.StatusCode, validation.Required, validation.Min(100), validation.Max(599)),
+		validation.Field(&r.Headers, validation.Required),
 		validation.Field(&r.Body, validation.Length(0, 1024*1024)),
 	)
 }

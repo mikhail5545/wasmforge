@@ -111,3 +111,7 @@ func validateJWKSUrl(value any) error {
 
 	return nil
 }
+
+func (s AudienceMatchingStrategy) String() string {
+	return string(s)
+}

@@ -17,7 +17,6 @@ package deployment
 
 import (
 	"context"
-	"encoding/json"
 	"errors"
 	"fmt"
 
@@ -27,6 +26,7 @@ import (
 	versionrepo "github.com/mikhail5545/wasmforge/internal/database/app/version"
 	deploymentrepo "github.com/mikhail5545/wasmforge/internal/database/deployment"
 	revisionrepo "github.com/mikhail5545/wasmforge/internal/database/deployment/revision"
+	"github.com/mikhail5545/wasmforge/internal/database/sqltypes"
 	serviceerrors "github.com/mikhail5545/wasmforge/internal/errors"
 	appmodel "github.com/mikhail5545/wasmforge/internal/models/app"
 	deploymentmodel "github.com/mikhail5545/wasmforge/internal/models/deployment"
@@ -131,17 +131,29 @@ func buildFailureResponse(cmd *CreateCommandFailureResponse, deploymentID uuid.U
 		return nil, nil
 	}
 
-	headersJson, err := json.Marshal(cmd.Headers)
-	if err != nil {
-		return nil, fmt.Errorf("marshal failure response headers: %w", err)
-	}
-
+	statusCode, headers, body := failureResponseFields(cmd.StatusCode, cmd.Headers, cmd.Body)
 	return &deploymentmodel.FailureResponse{
 		DeploymentID: deploymentID,
-		StatusCode:   cmd.StatusCode,
-		Headers:      headersJson,
-		Body:         cmd.Body,
+		StatusCode:   statusCode,
+		Headers:      headers,
+		Body:         body,
 	}, nil
+}
+
+func failureResponseFields(statusCode *int, headers *deploymentmodel.FailureResponseHeaders, body *string) (int, sqltypes.HTTPHeader, datatypes.JSON) {
+	status := 0
+	if statusCode != nil {
+		status = *statusCode
+	}
+	resultHeaders := sqltypes.HTTPHeader{}
+	if headers != nil {
+		resultHeaders = sqltypes.HTTPHeader(headers.Headers)
+	}
+	resultBody := datatypes.JSON(nil)
+	if body != nil {
+		resultBody = datatypes.JSON(*body)
+	}
+	return status, resultHeaders, resultBody
 }
 
 func (s *Service) createFailureResponse(ctx context.Context, txRepo deploymentrepo.Repository, cmd *CreateCommandFailureResponse, deploymentID uuid.UUID) (*deploymentmodel.FailureResponse, error) {

@@ -62,30 +62,30 @@ type OverviewResponse struct {
 	To   time.Time `json:"to"`
 
 	Scope        Scope      `json:"scope"`
-	RouteID      *uuid.UUID `json:"route_id,omitempty"`
-	AppID        *uuid.UUID `json:"app_id,omitempty"`
-	ProjectID    *uuid.UUID `json:"project_id,omitempty"`
-	DeploymentID *uuid.UUID `json:"deployment_id,omitempty"`
+	RouteID      *uuid.UUID `json:"routeId,omitempty"`
+	AppID        *uuid.UUID `json:"appId,omitempty"`
+	ProjectID    *uuid.UUID `json:"projectId,omitempty"`
+	DeploymentID *uuid.UUID `json:"deploymentId,omitempty"`
 
-	TotalRequests         int64              `json:"total_requests"`
-	AverageRPS            float64            `json:"avg_rps"`
-	AverageLatencyMs      float64            `json:"avg_latency_ms"`
-	StatusCodeCounts      map[string]int64   `json:"status_code_counts"`
-	StatusCodePercentages map[string]float64 `json:"status_code_percentages"`
-	MethodCounts          map[string]int64   `json:"method_counts"`
+	TotalRequests         int64              `json:"totalRequests"`
+	AverageRPS            float64            `json:"avgRps"`
+	AverageLatencyMs      float64            `json:"avgLatencyMs"`
+	StatusCodeCounts      map[string]int64   `json:"statusCodeCounts"`
+	StatusCodePercentages map[string]float64 `json:"statusCodePercentages"`
+	MethodCounts          map[string]int64   `json:"methodCounts"`
 
 	DroppedEvents uint64 `json:"dropped_events"`
 }
 
 type RouteSummary struct {
-	RoutePath string `json:"route_path"`
+	RoutePath string `json:"routePath"`
 
-	TotalRequests         int64              `json:"total_requests"`
-	AverageRPS            float64            `json:"avg_rps"`
-	AverageLatencyMs      float64            `json:"avg_latency_ms"`
-	StatusCodeCounts      map[string]int64   `json:"status_code_counts"`
-	StatusCodePercentages map[string]float64 `json:"status_code_percentages"`
-	MethodCounts          map[string]int64   `json:"method_counts"`
+	TotalRequests         int64              `json:"totalRequests"`
+	AverageRPS            float64            `json:"avgRps"`
+	AverageLatencyMs      float64            `json:"avgLatencyMs"`
+	StatusCodeCounts      map[string]int64   `json:"statusCodeCounts"`
+	StatusCodePercentages map[string]float64 `json:"statusCodePercentages"`
+	MethodCounts          map[string]int64   `json:"methodCounts"`
 }
 
 type RouteSummaryResponse struct {
@@ -103,12 +103,12 @@ type RoutesResponse struct {
 }
 
 type TimeseriesPoint struct {
-	BucketStart time.Time `json:"bucket_start"`
+	BucketStart time.Time `json:"bucketStart"`
 
-	TotalRequests    int64            `json:"total_requests"`
-	AverageLatencyMs float64          `json:"avg_latency_ms"`
-	StatusCodeCounts map[string]int64 `json:"status_code_counts"`
-	MethodCounts     map[string]int64 `json:"method_counts"`
+	TotalRequests    int64            `json:"totalRequests"`
+	AverageLatencyMs float64          `json:"avgLatencyMs"`
+	StatusCodeCounts map[string]int64 `json:"statusCodeCounts"`
+	MethodCounts     map[string]int64 `json:"methodCounts"`
 }
 
 type TimeseriesResponse struct {
@@ -116,12 +116,12 @@ type TimeseriesResponse struct {
 	To   time.Time `json:"to"`
 
 	Scope         Scope      `json:"scope"`
-	RoutePath     *string    `json:"route_path,omitempty"`
-	RouteID       *uuid.UUID `json:"route_id,omitempty"`
-	AppID         *uuid.UUID `json:"app_id,omitempty"`
-	ProjectID     *uuid.UUID `json:"project_id,omitempty"`
-	DeploymentID  *uuid.UUID `json:"deployment_id,omitempty"`
-	BucketSeconds int        `json:"bucket_seconds"`
+	RoutePath     *string    `json:"routePath,omitempty"`
+	RouteID       *uuid.UUID `json:"routeId,omitempty"`
+	AppID         *uuid.UUID `json:"appId,omitempty"`
+	ProjectID     *uuid.UUID `json:"projectId,omitempty"`
+	DeploymentID  *uuid.UUID `json:"deploymentId,omitempty"`
+	BucketSeconds int        `json:"bucketSeconds"`
 
 	Points []*TimeseriesPoint `json:"points"`
 }

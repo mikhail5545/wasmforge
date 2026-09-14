@@ -33,7 +33,6 @@ type Repository interface {
 	WithTx(databased database.Databased) Repository
 	Transaction(ctx context.Context, fn func(Repository) error) error
 	UpsertBatch(ctx context.Context, rows []*statsmodel.RequestStat) error
-	ListWindow(ctx context.Context, scope statsmodel.Scope, routePath *string, from, to time.Time) ([]*statsmodel.RequestStat, error)
 	PruneOlderThan(ctx context.Context, cutoff time.Time) (int64, error)
 	List(ctx context.Context, from, to time.Time, opt ...FilterOption) ([]*statsmodel.RequestStat, error)
 }
@@ -88,22 +87,6 @@ func (r *repository) UpsertBatch(ctx context.Context, rows []*statsmodel.Request
 		return database.MapGormError(err)
 	}
 	return nil
-}
-
-func (r *repository) ListWindow(ctx context.Context, scope statsmodel.Scope, routePath *string, from, to time.Time) ([]*statsmodel.RequestStat, error) {
-	db := r.db.WithContext(ctx).
-		Where("scope = ?", scope).
-		Where("bucket_start >= ?", from.UTC()).
-		Where("bucket_start < ?", to.UTC())
-	if routePath != nil {
-		db = db.Where("route_path = ?", *routePath)
-	}
-
-	var rows []*statsmodel.RequestStat
-	if err := db.Order("bucket_start ASC").Find(&rows).Error; err != nil {
-		return nil, err
-	}
-	return rows, nil
 }
 
 func (r *repository) List(ctx context.Context, from, to time.Time, opt ...FilterOption) ([]*statsmodel.RequestStat, error) {

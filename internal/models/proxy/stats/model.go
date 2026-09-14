@@ -36,19 +36,19 @@ type RequestStat struct {
 	Scope Scope `gorm:"type:varchar(16);primaryKey;not null;index:idx_proxy_request_stats_scope_route_bucket,priority:1;index:idx_proxy_request_stats_scope_status_bucket,priority:1" json:"scope"`
 
 	RoutePath    string    `gorm:"type:varchar(1024);primaryKey;not null;default:'';index:idx_proxy_request_stats_scope_route_bucket,priority:2" json:"route_path,omitempty"`
-	RouteID      uuid.UUID `gorm:"type:uuid;primaryKey;not null;default:'00000000-0000-0000-0000-000000000000';index:idx_proxy_request_stats_route_id_bucket,priority:1" json:"route_id,omitempty"`
-	AppID        uuid.UUID `gorm:"type:uuid;primaryKey;not null;default:'00000000-0000-0000-0000-000000000000';index:idx_proxy_request_stats_app_id_bucket,priority:1" json:"app_id,omitempty"`
-	ProjectID    uuid.UUID `gorm:"type:uuid;primaryKey;not null;default:'00000000-0000-0000-0000-000000000000';index:idx_proxy_request_stats_project_id_bucket,priority:1" json:"project_id,omitempty"`
-	DeploymentID uuid.UUID `gorm:"type:uuid;primaryKey;not null;default:'00000000-0000-0000-0000-000000000000';index:idx_proxy_request_stats_deployment_id_bucket,priority:1" json:"deployment_id,omitempty"`
+	RouteID      uuid.UUID `gorm:"type:uuid;primaryKey;not null;default:'00000000-0000-0000-0000-000000000000';index:idx_proxy_request_stats_route_id_bucket,priority:1" json:"routeId,omitempty"`
+	AppID        uuid.UUID `gorm:"type:uuid;primaryKey;not null;default:'00000000-0000-0000-0000-000000000000';index:idx_proxy_request_stats_app_id_bucket,priority:1" json:"appId,omitempty"`
+	ProjectID    uuid.UUID `gorm:"type:uuid;primaryKey;not null;default:'00000000-0000-0000-0000-000000000000';index:idx_proxy_request_stats_project_id_bucket,priority:1" json:"projectId,omitempty"`
+	DeploymentID uuid.UUID `gorm:"type:uuid;primaryKey;not null;default:'00000000-0000-0000-0000-000000000000';index:idx_proxy_request_stats_deployment_id_bucket,priority:1" json:"deploymentId,omitempty"`
 
-	BucketStart time.Time `gorm:"primaryKey;not null;index:idx_proxy_request_stats_scope_route_bucket,priority:3;index:idx_proxy_request_stats_scope_status_bucket,priority:3" json:"bucket_start"`
-	StatusCode  int       `gorm:"primaryKey;not null;index:idx_proxy_request_stats_scope_status_bucket,priority:2" json:"status_code"`
+	BucketStart time.Time `gorm:"primaryKey;not null;index:idx_proxy_request_stats_scope_route_bucket,priority:3;index:idx_proxy_request_stats_scope_status_bucket,priority:3" json:"bucketStart"`
+	StatusCode  int       `gorm:"primaryKey;not null;index:idx_proxy_request_stats_scope_status_bucket,priority:2" json:"statusCode"`
 	Method      string    `gorm:"type:varchar(16);primaryKey;not null;default:'UNKNOWN'" json:"method,omitempty"`
 
-	RequestCount int64 `gorm:"not null" json:"request_count"`
-	LatencySumNS int64 `gorm:"not null" json:"latency_sum_ns"`
-	LatencyMinNS int64 `gorm:"not null" json:"latency_min_ns"`
-	LatencyMaxNS int64 `gorm:"not null" json:"latency_max_ns"`
+	RequestCount int64 `gorm:"not null" json:"requestCount"`
+	LatencySumNS int64 `gorm:"not null" json:"latencySumNs"`
+	LatencyMinNS int64 `gorm:"not null" json:"latencyMinNs"`
+	LatencyMaxNS int64 `gorm:"not null" json:"latencyMaxNs"`
 }
 
 func (*RequestStat) TableName() string {

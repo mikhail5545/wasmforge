@@ -61,7 +61,7 @@ func (s *Service) Overview(ctx context.Context, cmd OverviewCommand) (*statsmode
 		return nil, err
 	}
 
-	id, err := resovleFilterIdentifier(cmd.Scope, cmd.RouteID, cmd.AppID, cmd.ProjectID, cmd.DeploymentID)
+	id, err := resolveFilterIdentifier(cmd.Scope, cmd.RouteID, cmd.AppID, cmd.ProjectID, cmd.DeploymentID)
 	if err != nil {
 		return nil, err
 	}
@@ -193,7 +193,7 @@ func (s *Service) Timeseries(ctx context.Context, cmd TimeseriesCommand) (*stats
 		bucketSeconds = *cmd.BucketSeconds
 	}
 
-	id, err := resovleFilterIdentifier(cmd.Scope, cmd.RouteID, cmd.AppID, cmd.ProjectID, cmd.DeploymentID)
+	id, err := resolveFilterIdentifier(cmd.Scope, cmd.RouteID, cmd.AppID, cmd.ProjectID, cmd.DeploymentID)
 	if err != nil {
 		return nil, err
 	}
@@ -274,7 +274,7 @@ func resolveWindow(from, to *time.Time) (time.Time, time.Time, error) {
 	return resolvedFrom, resolvedTo, nil
 }
 
-func resovleFilterIdentifier(scope statsmodel.Scope, routeID, appID, projectID, deploymentID *uuid.UUID) (statsrepo.FilterOption, error) {
+func resolveFilterIdentifier(scope statsmodel.Scope, routeID, appID, projectID, deploymentID *uuid.UUID) (statsrepo.FilterOption, error) {
 	switch scope {
 	case statsmodel.ScopeRoute:
 		if routeID == nil {
@@ -296,6 +296,8 @@ func resovleFilterIdentifier(scope statsmodel.Scope, routeID, appID, projectID, 
 			return nil, inerrors.NewValidationError("DeploymentID is required for ScopeDeployment.")
 		}
 		return statsrepo.WithDeploymentID(*deploymentID), nil
+	case statsmodel.ScopeOverall:
+		return nil, nil
 	default:
 		return nil, inerrors.NewValidationError("Invalid scope: %s", scope)
 	}

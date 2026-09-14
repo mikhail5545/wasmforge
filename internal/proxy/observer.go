@@ -15,11 +15,39 @@
 
 package proxy
 
-import "net/http"
+import (
+	"net/http"
+
+	"github.com/google/uuid"
+)
 
 //go:generate mockgen -destination=../mocks/proxy/observer.go -package=proxy . RequestObserver
 
 type RequestObserver interface {
 	RouteMiddleware(routePath string) func(http.Handler) http.Handler
 	OverallMiddleware() func(http.Handler) http.Handler
+}
+
+// RequestMetadata identifies the resources that own a route request. It is
+// intentionally immutable: a route handler may be rebuilt while requests are
+// in flight, so the metadata must stay attached to the handler that accepted
+// the request.
+type RequestMetadata struct {
+	RouteID   uuid.UUID
+	RoutePath string
+
+	Deployments []DeploymentMetadata
+}
+
+type DeploymentMetadata struct {
+	DeploymentID uuid.UUID
+	AppID        uuid.UUID
+	ProjectID    uuid.UUID
+}
+
+// DimensionedRequestObserver is an optional extension to RequestObserver.
+// Keeping it separate preserves compatibility with observers that only need
+// the legacy overall/route views.
+type DimensionedRequestObserver interface {
+	RequestMiddleware(metadata RequestMetadata) func(http.Handler) http.Handler
 }

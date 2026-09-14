@@ -29,6 +29,7 @@ func New() (*gorm.DB, error) {
 	if err != nil {
 		return nil, fmt.Errorf("failed to connect to database: %v", err)
 	}
+
 	err = db.AutoMigrate(
 		&projectmodel.Project{},
 		&appmodel.App{},

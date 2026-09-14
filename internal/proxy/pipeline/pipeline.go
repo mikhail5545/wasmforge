@@ -68,6 +68,7 @@ type Pipeline struct {
 	Authenticator Authenticator
 	Terminal      Terminal
 	Plugins       map[core.ExecutionPhase][]Plugin
+	Deployments   []DeploymentMetadata
 }
 
 // Execute executes deployments in phases.

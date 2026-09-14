@@ -22,7 +22,11 @@ import (
 )
 
 func (req OverviewRequest) Validate() error {
-	return validation.ValidateStruct(&req)
+	return validation.ValidateStruct(&req,
+		validation.Field(&req.Scope, validation.When(req.Scope != "", validation.In(
+			ScopeOverall, ScopeRoute, ScopeApp, ScopeProject, ScopeDeployment,
+		))),
+	)
 }
 
 func (req RoutesRequest) Validate() error {
@@ -39,6 +43,9 @@ func (req RouteSummaryRequest) Validate() error {
 
 func (req TimeseriesRequest) Validate() error {
 	return validation.ValidateStruct(&req,
+		validation.Field(&req.Scope, validation.When(req.Scope != "", validation.In(
+			ScopeOverall, ScopeRoute, ScopeApp, ScopeProject, ScopeDeployment,
+		))),
 		validation.Field(&req.BucketSeconds, validation.NilOrNotEmpty, validation.Min(1), validation.Max(3600)),
 	)
 }

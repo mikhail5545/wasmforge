@@ -22,6 +22,7 @@ import (
 	"net/http"
 	"net/http/httputil"
 	"net/url"
+	"slices"
 	"strings"
 	"sync"
 	"time"
@@ -178,16 +179,35 @@ func (f *PipelineFactory) buildRouteHandler(route *routemodel.Route, plan *pipel
 		NewRejectMethodMiddleware(extractAllowedMethods(route.Methods)...),
 	}, middlewares...)
 	if f.observer != nil {
-		if middleware := f.observer.RouteMiddleware(route.Path); middleware != nil {
+		middleware := f.routeObserver(route, plan)
+		if middleware != nil {
 			middlewares = append([]func(http.Handler) http.Handler{middleware}, middlewares...)
 		}
 	}
 
-	for i := len(middlewares) - 1; i >= 0; i-- {
-		handler = middlewares[i](handler)
+	for _, middleware := range slices.Backward(middlewares) {
+		handler = middleware(handler)
 	}
 
 	return handler, nil
+}
+
+func (f *PipelineFactory) routeObserver(route *routemodel.Route, plan *pipeline.Pipeline) func(http.Handler) http.Handler {
+	if dimensioned, ok := f.observer.(DimensionedRequestObserver); ok {
+		metadata := RequestMetadata{RouteID: route.ID, RoutePath: route.Path}
+		if plan != nil {
+			metadata.Deployments = make([]DeploymentMetadata, 0, len(plan.Deployments))
+			for _, deployment := range plan.Deployments {
+				metadata.Deployments = append(metadata.Deployments, DeploymentMetadata{
+					DeploymentID: deployment.DeploymentID,
+					AppID:        deployment.AppID,
+					ProjectID:    deployment.ProjectID,
+				})
+			}
+		}
+		return dimensioned.RequestMiddleware(metadata)
+	}
+	return f.observer.RouteMiddleware(route.Path)
 }
 
 func newTransportFromRoute(route *routemodel.Route) *http.Transport {

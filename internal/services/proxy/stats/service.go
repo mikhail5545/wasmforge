@@ -23,10 +23,10 @@ import (
 	"strconv"
 	"time"
 
+	"github.com/google/uuid"
 	statsrepo "github.com/mikhail5545/wasmforge/internal/database/proxy/stats"
 	inerrors "github.com/mikhail5545/wasmforge/internal/errors"
 	statsmodel "github.com/mikhail5545/wasmforge/internal/models/proxy/stats"
-	validationutil "github.com/mikhail5545/wasmforge/internal/util/validation"
 	"go.uber.org/zap"
 )
 
@@ -51,43 +51,42 @@ func New(repo statsrepo.Repository, collector *Collector, logger *zap.Logger) *S
 	}
 }
 
-func (s *Service) Overview(ctx context.Context, req *statsmodel.OverviewRequest) (*statsmodel.OverviewResponse, error) {
-	if err := req.Validate(); err != nil {
-		return nil, inerrors.NewValidationErrorUndetailed(err)
-	}
-	if req.RoutePath != nil {
-		if err := validationutil.ValidatePath(req.RoutePath); err != nil {
-			return nil, inerrors.NewValidationErrorUndetailed(fmt.Errorf("route path is invalid: %w", err))
-		}
+func (s *Service) Overview(ctx context.Context, cmd OverviewCommand) (*statsmodel.OverviewResponse, error) {
+	if err := cmd.Validate(); err != nil {
+		return nil, inerrors.NewValidationError("", err)
 	}
 
-	from, to, err := resolveWindow(req.From, req.To)
+	from, to, err := resolveWindow(cmd.From, cmd.To)
 	if err != nil {
-		return nil, inerrors.NewValidationErrorUndetailed(err)
+		return nil, err
 	}
 
-	scope := statsmodel.ScopeOverall
-	if req.RoutePath != nil {
-		scope = statsmodel.ScopeRoute
+	id, err := resovleFilterIdentifier(cmd.Scope, cmd.RouteID, cmd.AppID, cmd.ProjectID, cmd.DeploymentID)
+	if err != nil {
+		return nil, err
 	}
 
-	rows, err := s.repo.ListWindow(ctx, scope, req.RoutePath, from, to)
+	rows, err := s.repo.List(ctx, from, to, id, statsrepo.WithScope(cmd.Scope))
 	if err != nil {
 		s.logger.Error("failed to list stats rows for overview", zap.Error(err))
 		return nil, fmt.Errorf("failed to retrieve proxy stats overview: %w", err)
 	}
 
-	totalRequests, avgLatencyMs, statusCounts := summarizeRows(rows)
+	totalRequests, avgLatencyMs, statusCounts, methodCounts := summarizeRowsWithMethods(rows)
 	resp := &statsmodel.OverviewResponse{
 		From:                  from,
 		To:                    to,
-		Scope:                 scope,
-		RoutePath:             req.RoutePath,
+		Scope:                 cmd.Scope,
+		RouteID:               cmd.RouteID,
+		AppID:                 cmd.AppID,
+		ProjectID:             cmd.ProjectID,
+		DeploymentID:          cmd.DeploymentID,
 		TotalRequests:         totalRequests,
 		AverageRPS:            averageRPS(totalRequests, from, to),
 		AverageLatencyMs:      avgLatencyMs,
 		StatusCodeCounts:      statusCounts,
 		StatusCodePercentages: buildStatusPercentages(statusCounts, totalRequests),
+		MethodCounts:          methodCounts,
 	}
 	if s.collector != nil {
 		resp.DroppedEvents = s.collector.DroppedEvents()
@@ -95,17 +94,22 @@ func (s *Service) Overview(ctx context.Context, req *statsmodel.OverviewRequest)
 	return resp, nil
 }
 
-func (s *Service) Routes(ctx context.Context, req *statsmodel.RoutesRequest) (*statsmodel.RoutesResponse, error) {
-	if err := req.Validate(); err != nil {
-		return nil, inerrors.NewValidationErrorUndetailed(err)
+func (s *Service) Routes(ctx context.Context, cmd RoutesCommand) (*statsmodel.RoutesResponse, error) {
+	if err := cmd.Validate(); err != nil {
+		return nil, inerrors.NewValidationError("", err)
 	}
 
-	from, to, err := resolveWindow(req.From, req.To)
+	from, to, err := resolveWindow(cmd.From, cmd.To)
 	if err != nil {
-		return nil, inerrors.NewValidationErrorUndetailed(err)
+		return nil, err
 	}
 
-	rows, err := s.repo.ListWindow(ctx, statsmodel.ScopeRoute, nil, from, to)
+	limit := defaultRouteLimit
+	if cmd.Limit != nil {
+		limit = *cmd.Limit
+	}
+
+	rows, err := s.repo.List(ctx, from, to, statsrepo.WithScope(statsmodel.ScopeRoute), statsrepo.WithLimit(limit))
 	if err != nil {
 		s.logger.Error("failed to list stats rows for route breakdown", zap.Error(err))
 		return nil, fmt.Errorf("failed to retrieve route stats breakdown: %w", err)
@@ -118,7 +122,7 @@ func (s *Service) Routes(ctx context.Context, req *statsmodel.RoutesRequest) (*s
 
 	summaries := make([]*statsmodel.RouteSummary, 0, len(grouped))
 	for routePath, routeRows := range grouped {
-		totalRequests, avgLatencyMs, statusCounts := summarizeRows(routeRows)
+		totalRequests, avgLatencyMs, statusCounts, methodCounts := summarizeRowsWithMethods(routeRows)
 		summaries = append(summaries, &statsmodel.RouteSummary{
 			RoutePath:             routePath,
 			TotalRequests:         totalRequests,
@@ -126,6 +130,7 @@ func (s *Service) Routes(ctx context.Context, req *statsmodel.RoutesRequest) (*s
 			AverageLatencyMs:      avgLatencyMs,
 			StatusCodeCounts:      statusCounts,
 			StatusCodePercentages: buildStatusPercentages(statusCounts, totalRequests),
+			MethodCounts:          methodCounts,
 		})
 	}
 
@@ -136,14 +141,6 @@ func (s *Service) Routes(ctx context.Context, req *statsmodel.RoutesRequest) (*s
 		return summaries[i].TotalRequests > summaries[j].TotalRequests
 	})
 
-	limit := defaultRouteLimit
-	if req.Limit != nil {
-		limit = *req.Limit
-	}
-	if len(summaries) > limit {
-		summaries = summaries[:limit]
-	}
-
 	return &statsmodel.RoutesResponse{
 		From:   from,
 		To:     to,
@@ -151,61 +148,57 @@ func (s *Service) Routes(ctx context.Context, req *statsmodel.RoutesRequest) (*s
 	}, nil
 }
 
-func (s *Service) RouteSummary(ctx context.Context, req *statsmodel.RouteSummaryRequest) (*statsmodel.RouteSummary, error) {
-	if err := req.Validate(); err != nil {
-		return nil, inerrors.NewValidationErrorUndetailed(err)
+func (s *Service) RouteSummary(ctx context.Context, cmd RouteSummaryCommand) (*statsmodel.RouteSummary, error) {
+	if err := cmd.Validate(); err != nil {
+		return nil, inerrors.NewValidationError("", err)
 	}
 
-	from, to, err := resolveWindow(req.From, req.To)
+	from, to, err := resolveWindow(cmd.From, cmd.To)
 	if err != nil {
-		return nil, inerrors.NewValidationErrorUndetailed(err)
+		return nil, err
 	}
 
-	rows, err := s.repo.ListWindow(ctx, statsmodel.ScopeRoute, &req.Path, from, to)
+	rows, err := s.repo.List(ctx, from, to, statsrepo.WithScope(statsmodel.ScopeRoute), statsrepo.WithRoutePath(cmd.RoutePath))
 	if err != nil {
 		s.logger.Error("failed to list stats rows for route breakdown", zap.Error(err))
 		return nil, fmt.Errorf("failed to retrieve route stats breakdown: %w", err)
 	}
 
-	totalRequests, avgLatencyMs, statusCounts := summarizeRows(rows)
+	totalRequests, avgLatencyMs, statusCounts, methodCounts := summarizeRowsWithMethods(rows)
 	summary := &statsmodel.RouteSummary{
-		RoutePath:             req.Path,
+		RoutePath:             cmd.RoutePath,
 		TotalRequests:         totalRequests,
 		AverageRPS:            averageRPS(totalRequests, from, to),
 		AverageLatencyMs:      avgLatencyMs,
 		StatusCodeCounts:      statusCounts,
 		StatusCodePercentages: buildStatusPercentages(statusCounts, totalRequests),
+		MethodCounts:          methodCounts,
 	}
 
 	return summary, nil
 }
 
-func (s *Service) Timeseries(ctx context.Context, req *statsmodel.TimeseriesRequest) (*statsmodel.TimeseriesResponse, error) {
-	if err := req.Validate(); err != nil {
-		return nil, inerrors.NewValidationErrorUndetailed(err)
-	}
-	if req.RoutePath != nil {
-		if err := validationutil.ValidatePath(req.RoutePath); err != nil {
-			return nil, inerrors.NewValidationErrorUndetailed(fmt.Errorf("route path is invalid: %w", err))
-		}
+func (s *Service) Timeseries(ctx context.Context, cmd TimeseriesCommand) (*statsmodel.TimeseriesResponse, error) {
+	if err := cmd.Validate(); err != nil {
+		return nil, inerrors.NewValidationError("", err)
 	}
 
-	from, to, err := resolveWindow(req.From, req.To)
+	from, to, err := resolveWindow(cmd.From, cmd.To)
 	if err != nil {
-		return nil, inerrors.NewValidationErrorUndetailed(err)
+		return nil, err
 	}
 
 	bucketSeconds := defaultBucketSeconds
-	if req.BucketSeconds != nil {
-		bucketSeconds = *req.BucketSeconds
+	if cmd.BucketSeconds != nil {
+		bucketSeconds = *cmd.BucketSeconds
 	}
 
-	scope := statsmodel.ScopeOverall
-	if req.RoutePath != nil {
-		scope = statsmodel.ScopeRoute
+	id, err := resovleFilterIdentifier(cmd.Scope, cmd.RouteID, cmd.AppID, cmd.ProjectID, cmd.DeploymentID)
+	if err != nil {
+		return nil, err
 	}
 
-	rows, err := s.repo.ListWindow(ctx, scope, req.RoutePath, from, to)
+	rows, err := s.repo.List(ctx, from, to, id, statsrepo.WithScope(cmd.Scope))
 	if err != nil {
 		s.logger.Error("failed to list stats rows for timeseries", zap.Error(err))
 		return nil, fmt.Errorf("failed to retrieve stats timeseries: %w", err)
@@ -228,66 +221,89 @@ func (s *Service) Timeseries(ctx context.Context, req *statsmodel.TimeseriesRequ
 
 	points := make([]*statsmodel.TimeseriesPoint, 0, len(keys))
 	for _, key := range keys {
-		totalRequests, avgLatencyMs, statusCounts := summarizeRows(grouped[key])
+		totalRequests, avgLatencyMs, statusCounts, methodCounts := summarizeRowsWithMethods(grouped[key])
 		points = append(points, &statsmodel.TimeseriesPoint{
 			BucketStart:      key,
 			TotalRequests:    totalRequests,
 			AverageLatencyMs: avgLatencyMs,
 			StatusCodeCounts: statusCounts,
+			MethodCounts:     methodCounts,
 		})
 	}
 
 	return &statsmodel.TimeseriesResponse{
 		From:          from,
 		To:            to,
-		Scope:         scope,
-		RoutePath:     req.RoutePath,
+		Scope:         cmd.Scope,
+		RouteID:       cmd.RouteID,
+		AppID:         cmd.AppID,
+		ProjectID:     cmd.ProjectID,
+		DeploymentID:  cmd.DeploymentID,
 		BucketSeconds: bucketSeconds,
 		Points:        points,
 	}, nil
 }
 
-func resolveWindow(fromRaw, toRaw string) (time.Time, time.Time, error) {
+func resolveWindow(from, to *time.Time) (time.Time, time.Time, error) {
 	now := time.Now().UTC()
 
 	var (
-		from time.Time
-		to   time.Time
-		err  error
+		resolvedFrom time.Time
+		resolvedTo   time.Time
 	)
 
-	if toRaw == "" {
-		to = now
+	if to == nil || to.IsZero() {
+		resolvedTo = now
 	} else {
-		to, err = time.Parse(time.RFC3339, toRaw)
-		if err != nil {
-			return time.Time{}, time.Time{}, fmt.Errorf("to must be RFC3339 timestamp: %w", err)
-		}
-		to = to.UTC()
+		resolvedTo = to.UTC()
 	}
 
-	if fromRaw == "" {
-		from = to.Add(-defaultWindowDuration)
+	if from == nil || from.IsZero() {
+		resolvedFrom = resolvedTo.Add(-defaultWindowDuration)
 	} else {
-		from, err = time.Parse(time.RFC3339, fromRaw)
-		if err != nil {
-			return time.Time{}, time.Time{}, fmt.Errorf("from must be RFC3339 timestamp: %w", err)
-		}
-		from = from.UTC()
+		resolvedFrom = from.UTC()
 	}
 
-	if !to.After(from) {
-		return time.Time{}, time.Time{}, fmt.Errorf("to must be greater than from")
+	if !resolvedTo.After(resolvedFrom) {
+		return time.Time{}, time.Time{}, inerrors.NewValidationError("To must be greater than from.")
 	}
-	if to.Sub(from) > maxWindowDuration {
-		return time.Time{}, time.Time{}, fmt.Errorf("time window exceeds maximum supported range of %s", maxWindowDuration)
+	if resolvedTo.Sub(resolvedFrom) > maxWindowDuration {
+		return time.Time{}, time.Time{}, inerrors.NewValidationError("Time window exceeds maximum supported range of %s.", maxWindowDuration)
 	}
 
-	return from, to, nil
+	return resolvedFrom, resolvedTo, nil
 }
 
-func summarizeRows(rows []*statsmodel.RequestStat) (int64, float64, map[string]int64) {
+func resovleFilterIdentifier(scope statsmodel.Scope, routeID, appID, projectID, deploymentID *uuid.UUID) (statsrepo.FilterOption, error) {
+	switch scope {
+	case statsmodel.ScopeRoute:
+		if routeID == nil {
+			return nil, inerrors.NewValidationError("RouteID is required for ScopeRoute.")
+		}
+		return statsrepo.WithRouteID(*routeID), nil
+	case statsmodel.ScopeApp:
+		if appID == nil {
+			return nil, inerrors.NewValidationError("AppID is required for ScopeApp.")
+		}
+		return statsrepo.WithAppID(*appID), nil
+	case statsmodel.ScopeProject:
+		if projectID == nil {
+			return nil, inerrors.NewValidationError("ProjectID is required for ScopeProject.")
+		}
+		return statsrepo.WithProjectID(*projectID), nil
+	case statsmodel.ScopeDeployment:
+		if deploymentID == nil {
+			return nil, inerrors.NewValidationError("DeploymentID is required for ScopeDeployment.")
+		}
+		return statsrepo.WithDeploymentID(*deploymentID), nil
+	default:
+		return nil, inerrors.NewValidationError("Invalid scope: %s", scope)
+	}
+}
+
+func summarizeRowsWithMethods(rows []*statsmodel.RequestStat) (int64, float64, map[string]int64, map[string]int64) {
 	statusCounts := make(map[string]int64)
+	methodCounts := make(map[string]int64)
 	var totalRequests int64
 	var latencySum int64
 
@@ -295,6 +311,11 @@ func summarizeRows(rows []*statsmodel.RequestStat) (int64, float64, map[string]i
 		totalRequests += row.RequestCount
 		latencySum += row.LatencySumNS
 		statusCounts[strconv.Itoa(row.StatusCode)] += row.RequestCount
+		method := row.Method
+		if method == "" {
+			method = "UNKNOWN"
+		}
+		methodCounts[method] += row.RequestCount
 	}
 
 	var avgLatencyMs float64
@@ -302,7 +323,7 @@ func summarizeRows(rows []*statsmodel.RequestStat) (int64, float64, map[string]i
 		avgLatencyMs = float64(latencySum) / float64(totalRequests) / float64(time.Millisecond)
 	}
 
-	return totalRequests, avgLatencyMs, statusCounts
+	return totalRequests, avgLatencyMs, statusCounts, methodCounts
 }
 
 func buildStatusPercentages(statusCounts map[string]int64, totalRequests int64) map[string]float64 {

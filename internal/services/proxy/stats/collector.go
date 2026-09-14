@@ -23,12 +23,15 @@ import (
 	"io"
 	"net"
 	"net/http"
+	"strings"
 	"sync"
 	"sync/atomic"
 	"time"
 
+	"github.com/google/uuid"
 	statsrepo "github.com/mikhail5545/wasmforge/internal/database/proxy/stats"
 	statsmodel "github.com/mikhail5545/wasmforge/internal/models/proxy/stats"
+	"github.com/mikhail5545/wasmforge/internal/proxy"
 	"go.uber.org/zap"
 )
 
@@ -51,18 +54,28 @@ func DefaultCollectorConfig() CollectorConfig {
 }
 
 type Event struct {
-	Scope      statsmodel.Scope
-	RoutePath  string
-	StatusCode int
-	Duration   time.Duration
-	Timestamp  time.Time
+	Scope        statsmodel.Scope
+	RoutePath    string
+	RouteID      uuid.UUID
+	AppID        uuid.UUID
+	ProjectID    uuid.UUID
+	DeploymentID uuid.UUID
+	Method       string
+	StatusCode   int
+	Duration     time.Duration
+	Timestamp    time.Time
 }
 
 type aggregateKey struct {
-	Scope      statsmodel.Scope
-	RoutePath  string
-	Bucket     time.Time
-	StatusCode int
+	Scope        statsmodel.Scope
+	RoutePath    string
+	RouteID      uuid.UUID
+	AppID        uuid.UUID
+	ProjectID    uuid.UUID
+	DeploymentID uuid.UUID
+	Method       string
+	Bucket       time.Time
+	StatusCode   int
 }
 
 type aggregateValue struct {
@@ -167,6 +180,76 @@ func (c *Collector) OverallMiddleware() func(http.Handler) http.Handler {
 	return c.middleware(statsmodel.ScopeOverall, "")
 }
 
+// RequestMiddleware records the request in each resource view. The same
+// request is deliberately represented in multiple scopes; this makes every
+// scope independently queryable and avoids reconstructing ownership from
+// mutable deployment tables later.
+func (c *Collector) RequestMiddleware(metadata proxy.RequestMetadata) func(http.Handler) http.Handler {
+	metadata.Deployments = append([]proxy.DeploymentMetadata(nil), metadata.Deployments...)
+	return func(next http.Handler) http.Handler {
+		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			start := time.Now().UTC()
+			recorder := newStatusCapturingResponseWriter(w)
+			next.ServeHTTP(recorder, r)
+
+			base := Event{
+				RoutePath:  metadata.RoutePath,
+				RouteID:    metadata.RouteID,
+				Method:     r.Method,
+				StatusCode: recorder.StatusCode(),
+				Duration:   time.Since(start),
+				Timestamp:  start,
+			}
+			c.recordRequest(base, metadata.Deployments)
+		})
+	}
+}
+
+func (c *Collector) recordRequest(base Event, deployments []proxy.DeploymentMetadata) {
+	c.record(baseForScope(base, statsmodel.ScopeRoute))
+
+	apps := make(map[uuid.UUID]struct{}, len(deployments))
+	projects := make(map[uuid.UUID]struct{}, len(deployments))
+	for _, deployment := range deployments {
+		if deployment.AppID != uuid.Nil {
+			apps[deployment.AppID] = struct{}{}
+		}
+		if deployment.ProjectID != uuid.Nil {
+			projects[deployment.ProjectID] = struct{}{}
+		}
+	}
+	for appID := range apps {
+		event := baseForScope(base, statsmodel.ScopeApp)
+		event.AppID = appID
+		c.record(event)
+	}
+	for projectID := range projects {
+		event := baseForScope(base, statsmodel.ScopeProject)
+		event.ProjectID = projectID
+		c.record(event)
+	}
+	for _, deployment := range deployments {
+		if deployment.DeploymentID == uuid.Nil {
+			continue
+		}
+		event := baseForScope(base, statsmodel.ScopeDeployment)
+		event.DeploymentID = deployment.DeploymentID
+		c.record(event)
+	}
+}
+
+func baseForScope(event Event, scope statsmodel.Scope) Event {
+	event.Scope = scope
+	event.AppID = uuid.Nil
+	event.ProjectID = uuid.Nil
+	event.DeploymentID = uuid.Nil
+	if scope != statsmodel.ScopeRoute {
+		event.RouteID = uuid.Nil
+		event.RoutePath = ""
+	}
+	return event
+}
+
 func (c *Collector) middleware(scope statsmodel.Scope, routePath string) func(http.Handler) http.Handler {
 	return func(next http.Handler) http.Handler {
 		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -177,6 +260,7 @@ func (c *Collector) middleware(scope statsmodel.Scope, routePath string) func(ht
 			c.record(Event{
 				Scope:      scope,
 				RoutePath:  routePath,
+				Method:     r.Method,
 				StatusCode: recorder.StatusCode(),
 				Duration:   time.Since(start),
 				Timestamp:  start,
@@ -257,10 +341,15 @@ func (c *Collector) drainPending(aggregates map[aggregateKey]*aggregateValue) {
 
 func (c *Collector) aggregateEvent(aggregates map[aggregateKey]*aggregateValue, event Event) {
 	key := aggregateKey{
-		Scope:      event.Scope,
-		RoutePath:  event.RoutePath,
-		Bucket:     event.Timestamp.UTC().Truncate(time.Second),
-		StatusCode: event.StatusCode,
+		Scope:        event.Scope,
+		RoutePath:    event.RoutePath,
+		RouteID:      event.RouteID,
+		AppID:        event.AppID,
+		ProjectID:    event.ProjectID,
+		DeploymentID: event.DeploymentID,
+		Method:       normalizeMethod(event.Method),
+		Bucket:       event.Timestamp.UTC().Truncate(time.Second),
+		StatusCode:   event.StatusCode,
 	}
 	current, exists := aggregates[key]
 	if !exists {
@@ -305,8 +394,13 @@ func (c *Collector) flushAggregates(ctx context.Context, aggregates map[aggregat
 		rows = append(rows, &statsmodel.RequestStat{
 			Scope:        key.Scope,
 			RoutePath:    key.RoutePath,
+			RouteID:      key.RouteID,
+			AppID:        key.AppID,
+			ProjectID:    key.ProjectID,
+			DeploymentID: key.DeploymentID,
 			BucketStart:  key.Bucket,
 			StatusCode:   key.StatusCode,
+			Method:       key.Method,
 			RequestCount: value.RequestCount,
 			LatencySumNS: value.LatencySumNS,
 			LatencyMinNS: value.LatencyMinNS,
@@ -321,6 +415,20 @@ func (c *Collector) flushAggregates(ctx context.Context, aggregates map[aggregat
 
 	for key := range aggregates {
 		delete(aggregates, key)
+	}
+}
+
+func normalizeMethod(method string) string {
+	method = strings.ToUpper(strings.TrimSpace(method))
+	switch method {
+	case http.MethodConnect, http.MethodDelete, http.MethodGet, http.MethodHead,
+		http.MethodOptions, http.MethodPatch, http.MethodPost, http.MethodPut,
+		http.MethodTrace:
+		return method
+	case "":
+		return "UNKNOWN"
+	default:
+		return "OTHER"
 	}
 }
 

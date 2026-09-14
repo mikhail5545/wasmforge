@@ -23,6 +23,7 @@ import (
 	"sort"
 	"time"
 
+	"github.com/google/uuid"
 	appmodel "github.com/mikhail5545/wasmforge/internal/models/app"
 	deploymentmodel "github.com/mikhail5545/wasmforge/internal/models/deployment"
 	"github.com/mikhail5545/wasmforge/internal/runtime/core"
@@ -31,6 +32,7 @@ import (
 type ResolvedDeployment struct {
 	Deployment deploymentmodel.Deployment
 	AppType    appmodel.Type
+	ProjectID  uuid.UUID
 	Module     core.ModuleRef
 }
 
@@ -39,6 +41,15 @@ type CompileSpec struct {
 	Upstream      http.Handler
 	Authenticator Authenticator
 	BodyLimit     int64
+}
+
+// DeploymentMetadata is the identity portion of a resolved deployment. It is
+// kept on the immutable pipeline so request observers can attribute traffic to
+// the exact plan that handled it.
+type DeploymentMetadata struct {
+	DeploymentID uuid.UUID
+	AppID        uuid.UUID
+	ProjectID    uuid.UUID
 }
 
 type Compiler struct {
@@ -69,6 +80,7 @@ func (c Compiler) Build(ctx context.Context, spec CompileSpec) (*Pipeline, error
 	})
 
 	plugins := make(map[core.ExecutionPhase][]Plugin)
+	metadata := make([]DeploymentMetadata, 0, len(resolved))
 	var terminal Terminal
 	preloaded := make([]core.ModuleRef, 0, len(resolved))
 	rollback := func() {
@@ -81,6 +93,11 @@ func (c Compiler) Build(ctx context.Context, spec CompileSpec) (*Pipeline, error
 		if !deployment.Enabled {
 			continue
 		}
+		metadata = append(metadata, DeploymentMetadata{
+			DeploymentID: deployment.ID,
+			AppID:        deployment.AppID,
+			ProjectID:    item.ProjectID,
+		})
 		if err := deployment.Validate(item.AppType); err != nil {
 			rollback()
 			return nil, fmt.Errorf("validate deployment %s: %w", deployment.ID, err)
@@ -137,6 +154,7 @@ func (c Compiler) Build(ctx context.Context, spec CompileSpec) (*Pipeline, error
 
 	return &Pipeline{
 		Runtime: c.Runtime, Authenticator: spec.Authenticator, Terminal: terminal, Plugins: plugins,
+		Deployments: metadata,
 	}, nil
 }
 

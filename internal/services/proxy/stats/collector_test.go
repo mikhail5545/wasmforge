@@ -18,12 +18,16 @@ package stats
 
 import (
 	"context"
+	"net/http"
+	"net/http/httptest"
 	"sync"
 	"testing"
 	"time"
 
+	"github.com/google/uuid"
 	statsrepo "github.com/mikhail5545/wasmforge/internal/database/proxy/stats"
 	statsmodel "github.com/mikhail5545/wasmforge/internal/models/proxy/stats"
+	"github.com/mikhail5545/wasmforge/internal/proxy"
 	"github.com/stretchr/testify/require"
 	"go.uber.org/zap"
 	"gorm.io/gorm"
@@ -63,6 +67,55 @@ func TestCollectorFlushesAggregatedRows(t *testing.T) {
 	require.Equal(t, "/api", rows[0].RoutePath)
 	require.Equal(t, 200, rows[0].StatusCode)
 	require.Equal(t, int64(3), rows[0].RequestCount)
+}
+
+func TestCollectorAttributesRequestAcrossResourceScopes(t *testing.T) {
+	repo := &collectingRepo{}
+	cfg := DefaultCollectorConfig()
+	cfg.FlushInterval = 20 * time.Millisecond
+	cfg.PruneInterval = time.Hour
+
+	collector := NewCollector(repo, cfg, zap.NewNop())
+	collector.Start(context.Background())
+	defer collector.Shutdown(context.Background())
+
+	routeID := uuid.New()
+	appID := uuid.New()
+	projectID := uuid.New()
+	deploymentOneID := uuid.New()
+	deploymentTwoID := uuid.New()
+	middleware := collector.RequestMiddleware(proxy.RequestMetadata{
+		RouteID: routeID, RoutePath: "/api",
+		Deployments: []proxy.DeploymentMetadata{
+			{DeploymentID: deploymentOneID, AppID: appID, ProjectID: projectID},
+			{DeploymentID: deploymentTwoID, AppID: appID, ProjectID: projectID},
+		},
+	})(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		w.WriteHeader(http.StatusCreated)
+	}))
+
+	recorder := httptest.NewRecorder()
+	middleware.ServeHTTP(recorder, httptest.NewRequest(http.MethodPost, "http://example.test/api", nil))
+
+	require.Eventually(t, func() bool {
+		return len(repo.snapshot()) >= 5
+	}, time.Second, 20*time.Millisecond)
+
+	rows := repo.snapshot()
+	require.Len(t, rows, 5)
+	byScope := make(map[statsmodel.Scope][]*statsmodel.RequestStat)
+	for _, row := range rows {
+		byScope[row.Scope] = append(byScope[row.Scope], row)
+		require.Equal(t, "POST", row.Method)
+		require.Equal(t, int64(1), row.RequestCount)
+	}
+	require.Len(t, byScope[statsmodel.ScopeRoute], 1)
+	require.Len(t, byScope[statsmodel.ScopeApp], 1)
+	require.Len(t, byScope[statsmodel.ScopeProject], 1)
+	require.Len(t, byScope[statsmodel.ScopeDeployment], 2)
+	require.Equal(t, routeID, byScope[statsmodel.ScopeRoute][0].RouteID)
+	require.Equal(t, appID, byScope[statsmodel.ScopeApp][0].AppID)
+	require.Equal(t, projectID, byScope[statsmodel.ScopeProject][0].ProjectID)
 }
 
 type collectingRepo struct {

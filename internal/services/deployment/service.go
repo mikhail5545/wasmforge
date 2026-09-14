@@ -87,6 +87,7 @@ func (s *Service) BuildPlan(ctx context.Context, params BuildParams) (*pipeline.
 		resolved = append(resolved, pipeline.ResolvedDeployment{
 			Deployment: *item.Deployment,
 			AppType:    item.App.Type,
+			ProjectID:  item.App.ProjectID,
 			Module:     core.ModuleRef{Ref: &ref},
 		})
 	}

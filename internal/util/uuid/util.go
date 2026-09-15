@@ -57,10 +57,10 @@ func ParseSlice(s []string) (uuid.UUIDs, error) {
 	return uuids, nil
 }
 
-// Clean removes any Nil UUIDs from the input slice, returning a new slice
+// OmitEmpty removes any Nil UUIDs from the input slice, returning a new slice
 // containing only valid UUIDs. This is useful for sanitizing input where
 // Nil UUIDs may be present due to parsing errors or uninitialized values.
-func Clean(in uuid.UUIDs) uuid.UUIDs {
+func OmitEmpty(in uuid.UUIDs) uuid.UUIDs {
 	cleaned := make(uuid.UUIDs, 0, len(in))
 	for i := range in {
 		if in[i] != uuid.Nil {

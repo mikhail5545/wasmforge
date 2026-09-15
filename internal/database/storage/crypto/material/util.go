@@ -21,6 +21,16 @@ import (
 	"gorm.io/gorm"
 )
 
+func applyPreloads(db *gorm.DB, f *filter) *gorm.DB {
+	if len(f.Preloads) == 0 {
+		return db
+	}
+	for _, p := range f.Preloads {
+		db = db.Preload(string(p))
+	}
+	return db
+}
+
 func applyFilters(db *gorm.DB, filter *filter) *gorm.DB {
 	if len(filter.IDs) > 0 {
 		db = db.Where("id IN ?", filter.IDs)

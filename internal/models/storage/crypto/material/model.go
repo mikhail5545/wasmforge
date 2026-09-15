@@ -20,6 +20,7 @@ import (
 	"time"
 
 	"github.com/google/uuid"
+	entrymodel "github.com/mikhail5545/wasmforge/internal/models/storage/crypto/entry"
 	"gorm.io/datatypes"
 	"gorm.io/gorm"
 )
@@ -50,6 +51,8 @@ type CryptoMaterial struct {
 
 	Encrypted          bool `gorm:"default:false" json:"encrypted"`
 	HasPrivateMaterial bool `gorm:"default:false" json:"hasPrivateMaterial"`
+
+	Entries []*entrymodel.CryptoMaterialEntry `gorm:"foreignKey:MaterialID;constraint:OnDelete:CASCADE" json:"entries,omitempty"`
 
 	SummaryJSON datatypes.JSON `gorm:"type:jsonb;default:'{}'" json:"summaryJson,omitempty"`
 }

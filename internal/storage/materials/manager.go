@@ -30,6 +30,7 @@ import (
 	"github.com/mikhail5545/wasmforge/internal/database"
 	entryrepo "github.com/mikhail5545/wasmforge/internal/database/storage/crypto/entry"
 	materialrepo "github.com/mikhail5545/wasmforge/internal/database/storage/crypto/material"
+	"github.com/mikhail5545/wasmforge/internal/database/uow"
 	entrymodel "github.com/mikhail5545/wasmforge/internal/models/storage/crypto/entry"
 	materialmodel "github.com/mikhail5545/wasmforge/internal/models/storage/crypto/material"
 	"github.com/mikhail5545/wasmforge/internal/security/encryption"
@@ -124,10 +125,10 @@ type (
 // but all of them will be converted into a common format with readers and passed to the main Upload method.
 // Currently supported uploads are:
 //
-// - Public cert: single cert file, unencrypted
-// - Key Pair: single CA pair (matching certificate + private key) or 1 private and 1 public key (total 2 files, encrypted)
-// - CA Bundle: multiple certificates, no keys, all CAs, no private material, unencrypted
-// - Trust Bundle: multiple certificates, no keys, not all CAs, no private material, unencrypted
+//   - Public cert: single cert file, unencrypted
+//   - Key Pair: single CA pair (matching certificate + private key) or 1 private and 1 public key (total 2 files, encrypted)
+//   - CA Bundle: multiple certificates, no keys, all CAs, no private material, unencrypted
+//   - Trust Bundle: multiple certificates, no keys, not all CAs, no private material, unencrypted
 type Manager interface {
 	// UploadFromMultipart wraps Upload and creates readers from provided [UploadFromMultipartPart.File] entries.
 	UploadFromMultipart(ctx context.Context, params UploadFromMultipartParams) (MaterialInfo, error)
@@ -145,6 +146,7 @@ type Manager interface {
 	//
 	// Upload cycle: temporary file(s) -> validation -> move file(s) to permanent location -> determinicstic processing (db entries)
 	Upload(ctx context.Context, params UploadParams) (MaterialInfo, error)
+	Delete(ctx context.Context, id uuid.UUID) error
 }
 
 type manager struct {
@@ -155,6 +157,8 @@ type manager struct {
 	materialRepo      materialrepo.Repository
 	encryptionService encryption.Service
 	validator         *Validator
+	uow               uow.UnitOfWork
+	transactor        uow.Transactor
 	logger            *zap.Logger
 }
 
@@ -773,4 +777,50 @@ func (m *manager) saveEntry(
 	}
 
 	return entry, nil
+}
+
+func (m *manager) Delete(ctx context.Context, id uuid.UUID) error {
+	return m.transactor.WithinTransaction(ctx, func(uow uow.UnitOfWork) error {
+		material, err := uow.CryptoMaterials().Get(ctx, materialrepo.WithIDs(id))
+		if err != nil {
+			if errors.Is(err, database.ErrNotFound) {
+				return core.NewObjectNotFoundError("crypto material not found")
+			}
+			m.logger.Error("failed to get crypto material", zap.Error(err))
+			return fmt.Errorf("failed to get crypto material: %w", err)
+		}
+
+		entries, err := uow.CryptoEntries().UnpaginatedList(ctx, entryrepo.WithMaterialIDs(id))
+		if err != nil {
+			m.logger.Error("failed to list crypto material entries", zap.Error(err))
+			return fmt.Errorf("failed to list crypto material entries: %w", err)
+		}
+
+		var refs []core.ObjectRef
+		for _, entry := range entries {
+			refs = append(refs, core.ObjectRef{
+				Bucket: core.BucketType(entry.Bucket),
+				Key:    entry.Key,
+			})
+		}
+
+		if _, err := uow.CryptoEntries().Delete(ctx, entryrepo.WithMaterialIDs(id)); err != nil {
+			m.logger.Error("failed to delete crypto material entries", zap.Error(err))
+			return fmt.Errorf("failed to delete crypto material entries: %w", err)
+		}
+
+		if _, err := uow.CryptoMaterials().Delete(ctx, materialrepo.WithIDs(material.ID)); err != nil {
+			m.logger.Error("failed to delete crypto material", zap.Error(err))
+			return fmt.Errorf("failed to delete crypto material: %w", err)
+		}
+
+		for _, ref := range refs {
+			if err := m.objectStore.Delete(ctx, ref); err != nil {
+				m.logger.Error("failed to delete object from object store", zap.Error(err), zap.Any("object_ref", ref))
+				return fmt.Errorf("failed to delete object from object store: %w", err)
+			}
+		}
+
+		return nil
+	})
 }

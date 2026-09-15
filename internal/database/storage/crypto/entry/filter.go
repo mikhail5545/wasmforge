@@ -43,19 +43,19 @@ type FilterOption func(*filter)
 
 func WithIDs(ids ...uuid.UUID) FilterOption {
 	return func(filter *filter) {
-		filter.IDs = uuidutil.Clean(ids)
+		filter.IDs = uuidutil.OmitEmpty(ids)
 	}
 }
 
 func WithMaterialIDs(ids ...uuid.UUID) FilterOption {
 	return func(filter *filter) {
-		filter.MaterialIDs = uuidutil.Clean(ids)
+		filter.MaterialIDs = uuidutil.OmitEmpty(ids)
 	}
 }
 
 func WithProjectIDs(ids ...uuid.UUID) FilterOption {
 	return func(filter *filter) {
-		filter.ProjectIDs = uuidutil.Clean(ids)
+		filter.ProjectIDs = uuidutil.OmitEmpty(ids)
 	}
 }
 

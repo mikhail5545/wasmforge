@@ -326,13 +326,13 @@ func (m *manager) saveArtifact(ctx context.Context, validationRes ValidationResu
 
 func (m *manager) Delete(ctx context.Context, id uuid.UUID) error {
 	return m.objectRepo.Transaction(ctx, func(txRepo objectrepo.Repository) error {
-		object, err := txRepo.LockForUpdate(ctx, id)
+		object, err := txRepo.Get(ctx, objectrepo.WithIDs(id))
 		if err != nil {
 			if errors.Is(err, database.ErrNotFound) {
 				return core.NewObjectNotFoundError("Artifact not found.")
 			}
-			m.logger.Error("failed to lock artifact object for deletion", zap.Error(err))
-			return fmt.Errorf("failed to lock artifact object for deletion: %w", err)
+			m.logger.Error("failed to get artifact object for deletion", zap.Error(err))
+			return fmt.Errorf("failed to get artifact object for deletion: %w", err)
 		}
 
 		ref := core.ObjectRef{

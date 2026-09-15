@@ -31,6 +31,7 @@ func (r *repository) get(ctx context.Context, filter *filter) (*materialmodel.Cr
 	}
 
 	db := r.db.WithContext(ctx).Model(&materialmodel.CryptoMaterial{})
+	db = applyPreloads(db, filter)
 	db = applyFilters(db, filter)
 
 	var material materialmodel.CryptoMaterial
@@ -42,6 +43,7 @@ func (r *repository) get(ctx context.Context, filter *filter) (*materialmodel.Cr
 
 func (r *repository) list(ctx context.Context, filter *filter) ([]*materialmodel.CryptoMaterial, string, error) {
 	db := r.db.WithContext(ctx).Model(&materialmodel.CryptoMaterial{})
+	db = applyPreloads(db, filter)
 	db = applyFilters(db, filter)
 
 	db, err := pagination.ApplyCursor(db, pagination.ApplyCursorParams{
@@ -73,6 +75,7 @@ func (r *repository) list(ctx context.Context, filter *filter) ([]*materialmodel
 
 func (r *repository) unpaginatedList(ctx context.Context, filter *filter) ([]*materialmodel.CryptoMaterial, error) {
 	db := r.db.WithContext(ctx).Model(&materialmodel.CryptoMaterial{})
+	db = applyPreloads(db, filter)
 	db = applyFilters(db, filter)
 
 	var materials []*materialmodel.CryptoMaterial

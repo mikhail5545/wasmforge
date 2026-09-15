@@ -30,6 +30,8 @@ type filter struct {
 	ProjectIDs uuid.UUIDs
 	KeyIDs     []string
 
+	Preloads []Preload
+
 	Encrypted          *bool
 	HasPrivateMaterial *bool
 
@@ -44,19 +46,25 @@ type FilterOption func(*filter)
 
 func WithIDs(ids ...uuid.UUID) FilterOption {
 	return func(filter *filter) {
-		filter.IDs = uuidutil.Clean(ids)
+		filter.IDs = uuidutil.OmitEmpty(ids)
 	}
 }
 
 func WithProjectIDs(projectIDs ...uuid.UUID) FilterOption {
 	return func(filter *filter) {
-		filter.ProjectIDs = uuidutil.Clean(projectIDs)
+		filter.ProjectIDs = uuidutil.OmitEmpty(projectIDs)
+	}
+}
+
+func WithPreloads(preloads ...Preload) FilterOption {
+	return func(filter *filter) {
+		filter.Preloads = stringsutil.OmitEmpty(preloads)
 	}
 }
 
 func WithKeyIDs(keyIDs ...string) FilterOption {
 	return func(filter *filter) {
-		filter.KeyIDs = stringsutil.Clean(keyIDs)
+		filter.KeyIDs = stringsutil.OmitEmpty(keyIDs)
 	}
 }
 

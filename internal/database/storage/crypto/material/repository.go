@@ -36,6 +36,12 @@ type Repository interface {
 	Delete(ctx context.Context, opts ...FilterOption) (int64, error)
 }
 
+type Preload string
+
+const (
+	PreloadEntries = "Entries"
+)
+
 type repository struct {
 	db *gorm.DB
 }

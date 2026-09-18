@@ -46,7 +46,7 @@ type FilterOption func(*filter)
 
 func WithIDs(ids ...uuid.UUID) FilterOption {
 	return func(f *filter) {
-		f.IDs = uuidutil.Clean(ids)
+		f.IDs = uuidutil.OmitEmpty(ids)
 	}
 }
 
@@ -58,7 +58,7 @@ func WithSlugs(slugs ...string) FilterOption {
 
 func WithProjectIDs(projectIDs ...uuid.UUID) FilterOption {
 	return func(f *filter) {
-		f.ProjectIDs = uuidutil.Clean(projectIDs)
+		f.ProjectIDs = uuidutil.OmitEmpty(projectIDs)
 	}
 }
 

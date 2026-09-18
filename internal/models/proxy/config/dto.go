@@ -16,13 +16,13 @@
 
 package config
 
-type UpdateRequest struct {
-	ListenPort        *int `json:"listen_port,omitempty"`
-	ReadHeaderTimeout *int `json:"read_header_timeout,omitempty"` // In seconds
-}
+import (
+	"github.com/google/uuid"
+)
 
-type GenerateCertificatesRequest struct {
-	CommonName string `json:"common_name"`
-	ValidDays  int    `json:"valid_days"`
-	RsaBits    int    `json:"rsa_bits"`
+type UpdateRequest struct {
+	ListenPort        *int       `json:"listen_port,omitempty"`
+	ReadHeaderTimeout *int       `json:"read_header_timeout,omitempty"` // In seconds
+	TLSEnabled        *bool      `json:"tls_enabled,omitempty"`
+	TLSMaterialID     *uuid.UUID `json:"tls_material_id,omitempty"`
 }

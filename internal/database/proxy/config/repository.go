@@ -19,6 +19,7 @@ package config
 import (
 	"context"
 
+	"github.com/mikhail5545/wasmforge/internal/database"
 	proxymodel "github.com/mikhail5545/wasmforge/internal/models/proxy/config"
 	"gorm.io/gorm"
 )
@@ -26,12 +27,9 @@ import (
 //go:generate mockgen -destination=../../../mocks/database/proxy/config/repository.go -package=config . Repository
 
 type Repository interface {
-	DB() *gorm.DB
-	WithTx(tx *gorm.DB) Repository
 	Get(ctx context.Context) (*proxymodel.Config, error)
 	Create(ctx context.Context, cfg *proxymodel.Config) error
-	Update(ctx context.Context, cfg *proxymodel.Config) error
-	Updates(ctx context.Context, updates map[string]any) error
+	Update(ctx context.Context, fields []string, cfg *proxymodel.Config) error
 }
 
 type repository struct {
@@ -42,28 +40,35 @@ func New(db *gorm.DB) Repository {
 	return &repository{db: db}
 }
 
-func (r *repository) DB() *gorm.DB {
-	return r.db
-}
-
-func (r *repository) WithTx(tx *gorm.DB) Repository {
-	return &repository{db: tx}
-}
-
 func (r *repository) Get(ctx context.Context) (*proxymodel.Config, error) {
 	var cfg proxymodel.Config
-	err := r.db.WithContext(ctx).First(&cfg).Error
-	return &cfg, err
+	err := r.db.WithContext(ctx).Preload("TLSMaterial").First(&cfg).Error
+	if err != nil {
+		return nil, database.MapGormError(err)
+	}
+	return &cfg, nil
 }
 
 func (r *repository) Create(ctx context.Context, cfg *proxymodel.Config) error {
-	return r.db.WithContext(ctx).Create(cfg).Error
+	if err := r.db.WithContext(ctx).Create(cfg).Error; err != nil {
+		return database.MapGormError(err)
+	}
+	return nil
 }
 
-func (r *repository) Update(ctx context.Context, cfg *proxymodel.Config) error {
-	return r.db.WithContext(ctx).Save(cfg).Error
-}
+func (r *repository) Update(ctx context.Context, fields []string, cfg *proxymodel.Config) error {
+	if len(fields) == 0 {
+		return nil
+	}
 
-func (r *repository) Updates(ctx context.Context, updates map[string]any) error {
-	return r.db.WithContext(ctx).Model(&proxymodel.Config{}).Where("id = 1").Updates(updates).Error
+	err := r.db.WithContext(ctx).
+		Model(&proxymodel.Config{}).
+		Where("id = 1").
+		Select(fields).
+		Updates(cfg).Error
+
+	if err != nil {
+		return database.MapGormError(err)
+	}
+	return nil
 }

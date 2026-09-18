@@ -49,19 +49,19 @@ type FilterOption func(*filter)
 
 func WithIDs(ids ...uuid.UUID) FilterOption {
 	return func(f *filter) {
-		f.IDs = uuidutil.Clean(ids)
+		f.IDs = uuidutil.OmitEmpty(ids)
 	}
 }
 
 func WithAppIDs(ids ...uuid.UUID) FilterOption {
 	return func(f *filter) {
-		f.AppIDs = uuidutil.Clean(ids)
+		f.AppIDs = uuidutil.OmitEmpty(ids)
 	}
 }
 
 func WithArtifactObjectIDs(ids ...uuid.UUID) FilterOption {
 	return func(f *filter) {
-		f.ArtifactObjectIDs = uuidutil.Clean(ids)
+		f.ArtifactObjectIDs = uuidutil.OmitEmpty(ids)
 	}
 }
 
@@ -73,7 +73,7 @@ func WithPreloads(preloads ...Preload) FilterOption {
 
 func WithProjectIDs(ids ...uuid.UUID) FilterOption {
 	return func(f *filter) {
-		f.ProjectIDs = uuidutil.Clean(ids)
+		f.ProjectIDs = uuidutil.OmitEmpty(ids)
 	}
 }
 

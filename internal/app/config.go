@@ -37,7 +37,6 @@ type (
 
 	UploadsConfig struct {
 		PluginsDirectory string
-		CertsDirectory   string
 	}
 
 	AuthEncryptionConfig struct {

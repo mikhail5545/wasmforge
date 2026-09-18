@@ -46,6 +46,7 @@ type Repository interface {
 	DeleteAuthIssuance(ctx context.Context, routeID uuid.UUID) error
 	ReplaceAuthConfig(ctx context.Context, spec ConfigSpec, routeID uuid.UUID, version int64) error
 	SetEnabled(ctx context.Context, routeID uuid.UUID, enabled bool, version int64) error
+	AuthIssuanceReferencingCryptoMaterialCount(ctx context.Context, keyID string) (int64, error)
 }
 
 type repository struct {
@@ -429,4 +430,16 @@ func (r *repository) SetEnabled(ctx context.Context, routeID uuid.UUID, enabled 
 	}
 
 	return nil
+}
+
+func (r *repository) AuthIssuanceReferencingCryptoMaterialCount(ctx context.Context, keyID string) (int64, error) {
+	var count int64
+
+	if err := r.db.WithContext(ctx).
+		Model(&routemodel.AuthIssuance{}).
+		Where("key_id = ?", keyID).
+		Count(&count).Error; err != nil {
+		return 0, database.MapGormError(err)
+	}
+	return count, nil
 }

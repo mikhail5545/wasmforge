@@ -20,7 +20,6 @@ import (
 	"github.com/labstack/echo/v5"
 	apphandler "github.com/mikhail5545/wasmforge/internal/admin/handlers/app"
 	deploymenthandler "github.com/mikhail5545/wasmforge/internal/admin/handlers/deployment"
-	certhandler "github.com/mikhail5545/wasmforge/internal/admin/handlers/proxy/cert"
 	cfghandler "github.com/mikhail5545/wasmforge/internal/admin/handlers/proxy/config"
 	serverhandler "github.com/mikhail5545/wasmforge/internal/admin/handlers/proxy/server"
 	statshandler "github.com/mikhail5545/wasmforge/internal/admin/handlers/proxy/stats"
@@ -29,7 +28,6 @@ import (
 	"github.com/mikhail5545/wasmforge/internal/proxy/server"
 	appservice "github.com/mikhail5545/wasmforge/internal/services/app"
 	deploymentservice "github.com/mikhail5545/wasmforge/internal/services/deployment"
-	certservice "github.com/mikhail5545/wasmforge/internal/services/proxy/cert"
 	cfgservice "github.com/mikhail5545/wasmforge/internal/services/proxy/config"
 	serverservice "github.com/mikhail5545/wasmforge/internal/services/proxy/server"
 	statsservice "github.com/mikhail5545/wasmforge/internal/services/proxy/stats"
@@ -41,7 +39,6 @@ type (
 	Dependencies struct {
 		RouteSvc       *routeservice.Service
 		ProxyServer    *server.Server
-		CertSvc        *certservice.Service
 		ConfigSvc      *cfgservice.Service
 		ServerSvc      *serverservice.Service
 		ProxyStatsSvc  *statsservice.Service
@@ -93,12 +90,6 @@ func (r *router) registerAppRoutes(e *echo.Group) {
 
 func (r *router) registerProxy(e *echo.Group) {
 	proxy := e.Group("/proxy")
-
-	certHandler := certhandler.New(r.deps.CertSvc)
-	certsGroup := proxy.Group("/certs")
-	certsGroup.POST("", certHandler.Upload)
-	certsGroup.DELETE("", certHandler.Remove)
-	certsGroup.POST("/generate", certHandler.Generate)
 
 	serverHandler := serverhandler.New(r.deps.ServerSvc)
 	serverGroup := proxy.Group("/server")

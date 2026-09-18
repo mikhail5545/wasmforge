@@ -17,22 +17,14 @@
 package config
 
 import (
-	"regexp"
-
 	validation "github.com/go-ozzo/ozzo-validation/v4"
+	validationutil "github.com/mikhail5545/wasmforge/internal/util/validation"
 )
 
 func (req UpdateRequest) Validate() error {
 	return validation.ValidateStruct(&req,
 		validation.Field(&req.ListenPort, validation.NilOrNotEmpty, validation.Min(1), validation.Max(65535)),
 		validation.Field(&req.ReadHeaderTimeout, validation.NilOrNotEmpty, validation.Min(1)),
-	)
-}
-
-func (req GenerateCertificatesRequest) Validate() error {
-	return validation.ValidateStruct(&req,
-		validation.Field(&req.CommonName, validation.Required, validation.Match(regexp.MustCompile(`^[a-z0-9]+(?:_[&?a-z0-9]+)*$`))),
-		validation.Field(&req.ValidDays, validation.Required, validation.Min(1)),
-		validation.Field(&req.RsaBits, validation.Required, validation.In(2048, 4096)),
+		validation.Field(&req.TLSMaterialID, validation.By(validationutil.ValidateUUIDv7)),
 	)
 }

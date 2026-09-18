@@ -45,7 +45,7 @@ type FilterOption func(*filter)
 
 func WithIDs(ids ...uuid.UUID) FilterOption {
 	return func(f *filter) {
-		f.IDs = uuidutil.Clean(ids)
+		f.IDs = uuidutil.OmitEmpty(ids)
 	}
 }
 

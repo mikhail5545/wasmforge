@@ -16,15 +16,42 @@
 
 package config
 
+import (
+	validation "github.com/go-ozzo/ozzo-validation/v4"
+	"github.com/google/uuid"
+	materialmodel "github.com/mikhail5545/wasmforge/internal/models/storage/crypto/material"
+	validationutil "github.com/mikhail5545/wasmforge/internal/util/validation"
+)
+
 type Config struct {
 	ID         int `gorm:"primaryKey;autoIncrement" json:"-"`
 	ListenPort int `gorm:"not null;default:9000" json:"listen_port"`
 
 	ReadHeaderTimeout int `gorm:"not null;default:5" json:"read_header_timeout,omitempty"` // In seconds
 
-	TLSEnabled  bool    `gorm:"not null;default:false" json:"tls_enabled"`
-	TLSCertPath *string `gorm:"type:varchar(512)" json:"tls_cert_path"`
-	TLSCertHash *string `gorm:"type:varchar(64)" json:"tls_cert_hash"`
-	TLSKeyPath  *string `gorm:"type:varchar(512)" json:"tls_key_path"`
-	TLSKeyHash  *string `gorm:"type:varchar(64)" json:"tls_key_hash"`
+	TLSEnabled    bool                          `gorm:"not null;default:false" json:"tls_enabled"`
+	TLSMaterialID *uuid.UUID                    `gorm:"type:uuid;index" json:"tls_material_id,omitempty"`
+	TLSMaterial   *materialmodel.CryptoMaterial `gorm:"foreignKey:TLSMaterialID;references:ID;constraint:OnDelete:SET NULL" json:"tls_material,omitempty"`
+}
+
+func (*Config) TableName() string {
+	return "configs"
+}
+
+func NewDefault() *Config {
+	return &Config{
+		ListenPort:        9000,
+		ReadHeaderTimeout: 5,
+		TLSEnabled:        false,
+	}
+}
+
+func (c *Config) Validate() error {
+	return validation.ValidateStruct(c,
+		validation.Field(&c.ReadHeaderTimeout, validation.Required, validation.Min(1)),
+		validation.Field(&c.ListenPort, validation.Required, validation.Min(1), validation.Max(65535)),
+		validation.Field(&c.TLSMaterialID, validation.By(validationutil.ValidateUUIDv7), validation.When(
+			c.TLSEnabled, validation.Required,
+		)),
+	)
 }

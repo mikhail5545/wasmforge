@@ -57,7 +57,6 @@ func parseArgs() *app.Config {
 
 	pflag.Int64VarP(&cfg.AdminServerConfig.Port, "admin-port", "a", 8080, "Port for the admin server")
 	pflag.StringVarP(&cfg.UploadsConfig.PluginsDirectory, "plugins-uploads-dir", "p", "./uploads", "Directory for uploaded WASM modules")
-	pflag.StringVarP(&cfg.UploadsConfig.CertsDirectory, "certs-uploads-dir", "c", "./certs", "Directory for uploaded TLS certificates")
 	pflag.BoolVar(&cfg.LogConfig.FileLogs, "log-files", true, "Enable logging to files")
 	pflag.StringVarP(&cfg.LogConfig.Directory, "logs-dir", "l", "./logs", "Directory for log files")
 	pflag.BoolVarP(&cfg.LogConfig.UseTimestamp, "use-timestamps", "t", true, "Use timestamps in logs filenames")

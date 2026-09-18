@@ -20,28 +20,32 @@ import (
 	"context"
 	"crypto/tls"
 	"fmt"
+	"io"
 	"time"
 
 	configrepo "github.com/mikhail5545/wasmforge/internal/database/proxy/config"
 	inerrors "github.com/mikhail5545/wasmforge/internal/errors"
+	configmodel "github.com/mikhail5545/wasmforge/internal/models/proxy/config"
+	entrymodel "github.com/mikhail5545/wasmforge/internal/models/storage/crypto/entry"
+	materialmodel "github.com/mikhail5545/wasmforge/internal/models/storage/crypto/material"
 	"github.com/mikhail5545/wasmforge/internal/proxy/server"
-	"github.com/mikhail5545/wasmforge/internal/services/proxy/cert"
+	"github.com/mikhail5545/wasmforge/internal/storage/materials"
 	"go.uber.org/zap"
 )
 
 type Service struct {
-	server     *server.Server
-	certSvc    *cert.Service
-	configRepo configrepo.Repository
-	logger     *zap.Logger
+	server           *server.Server
+	materialProvider materials.Provider
+	configRepo       configrepo.Repository
+	logger           *zap.Logger
 }
 
-func New(server *server.Server, certSvc *cert.Service, configRepo configrepo.Repository, logger *zap.Logger) *Service {
+func New(server *server.Server, materialProvider materials.Provider, configRepo configrepo.Repository, logger *zap.Logger) *Service {
 	return &Service{
-		server:     server,
-		certSvc:    certSvc,
-		configRepo: configRepo,
-		logger:     logger.With(zap.String("component", "proxy_server_service")),
+		server:           server,
+		materialProvider: materialProvider,
+		configRepo:       configRepo,
+		logger:           logger.With(zap.String("component", "proxy_server_service")),
 	}
 }
 
@@ -55,10 +59,10 @@ func (s *Service) StartServer(ctx context.Context) error {
 
 	var tlsCfg *tls.Config
 	if config.TLSEnabled {
-		tlsCfg, err = s.certSvc.LoadCerts(config)
+		tlsCfg, err = s.loadTLSConfig(ctx, config)
 		if err != nil {
-			s.logger.Error("failed to load TLS certs for server start", zap.Error(err))
-			return fmt.Errorf("failed to load TLS certs for server start: %w", err)
+			s.logger.Error("failed to load TLS material for server start", zap.Error(err))
+			return fmt.Errorf("failed to load TLS material for server start: %w", err)
 		}
 	}
 
@@ -72,9 +76,67 @@ func (s *Service) StartServer(ctx context.Context) error {
 			return fmt.Errorf("failed to start proxy server: %w", err)
 		}
 	case <-time.After(5 * time.Second):
-		return inerrors.NewCanceledErrorUndetailed("proxy server startup timed out")
+		return inerrors.NewCanceledError("Proxy server startup timed out.")
 	}
 	return nil
+}
+
+func (s *Service) loadTLSConfig(ctx context.Context, config *configmodel.Config) (*tls.Config, error) {
+	if config == nil {
+		return nil, fmt.Errorf("proxy config is nil")
+	}
+	if config.TLSMaterialID == nil {
+		return nil, fmt.Errorf("TLS is enabled but no TLS crypto material is associated with proxy config")
+	}
+	if s.materialProvider == nil {
+		return nil, fmt.Errorf("crypto material provider is not configured")
+	}
+
+	loaded, err := s.materialProvider.LoadMaterial(ctx, materials.LoadMaterialParams{
+		MaterialID: config.TLSMaterialID,
+	})
+	if err != nil {
+		return nil, fmt.Errorf("load TLS crypto material: %w", err)
+	}
+	if loaded.Material.Kind != materialmodel.CryptoMaterialKindKeyPair {
+		return nil, fmt.Errorf("TLS crypto material must be a key pair, got %q", loaded.Material.Kind)
+	}
+
+	var certPEM, keyPEM []byte
+	for _, entry := range loaded.Entries {
+		if entry.Reader == nil {
+			return nil, fmt.Errorf("TLS crypto material entry %s has no readable content", entry.ID)
+		}
+		data, err := io.ReadAll(entry.Reader)
+		if err != nil {
+			return nil, fmt.Errorf("read TLS crypto material entry %s: %w", entry.ID, err)
+		}
+		switch entry.EntryType {
+		case entrymodel.CryptoMaterialEntryTypeCertificate:
+			if certPEM != nil {
+				return nil, fmt.Errorf("TLS crypto material contains multiple certificates")
+			}
+			certPEM = data
+		case entrymodel.CryptoMaterialEntryTypePrivateKey:
+			if keyPEM != nil {
+				return nil, fmt.Errorf("TLS crypto material contains multiple private keys")
+			}
+			keyPEM = data
+		case entrymodel.CryptoMaterialEntryTypePublicKey:
+			return nil, fmt.Errorf("TLS crypto material must contain a certificate, not a public key")
+		default:
+			return nil, fmt.Errorf("unsupported TLS crypto material entry type %q", entry.EntryType)
+		}
+	}
+	if len(certPEM) == 0 || len(keyPEM) == 0 {
+		return nil, fmt.Errorf("TLS crypto material must contain one certificate and one private key")
+	}
+
+	certificate, err := tls.X509KeyPair(certPEM, keyPEM)
+	if err != nil {
+		return nil, fmt.Errorf("parse TLS certificate and private key: %w", err)
+	}
+	return &tls.Config{Certificates: []tls.Certificate{certificate}}, nil
 }
 
 func (s *Service) StopServer(ctx context.Context) error {

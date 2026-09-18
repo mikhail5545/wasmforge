@@ -54,31 +54,31 @@ type FilterOption func(*filter)
 
 func WithIDs(ids ...uuid.UUID) FilterOption {
 	return func(f *filter) {
-		f.IDs = uuidutil.Clean(ids)
+		f.IDs = uuidutil.OmitEmpty(ids)
 	}
 }
 
 func WithAppIDs(appIDs ...uuid.UUID) FilterOption {
 	return func(f *filter) {
-		f.AppIDs = uuidutil.Clean(appIDs)
+		f.AppIDs = uuidutil.OmitEmpty(appIDs)
 	}
 }
 
 func WithRouteIDs(routeIDs ...uuid.UUID) FilterOption {
 	return func(f *filter) {
-		f.RouteIDs = uuidutil.Clean(routeIDs)
+		f.RouteIDs = uuidutil.OmitEmpty(routeIDs)
 	}
 }
 
 func WithProjectIDs(projectIDs ...uuid.UUID) FilterOption {
 	return func(f *filter) {
-		f.ProjectIDs = uuidutil.Clean(projectIDs)
+		f.ProjectIDs = uuidutil.OmitEmpty(projectIDs)
 	}
 }
 
 func WithAppVersionIDs(appVersionIDs ...uuid.UUID) FilterOption {
 	return func(f *filter) {
-		f.AppVersionIDs = uuidutil.Clean(appVersionIDs)
+		f.AppVersionIDs = uuidutil.OmitEmpty(appVersionIDs)
 	}
 }
 

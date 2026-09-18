@@ -9,7 +9,6 @@ import (
 	appservice "github.com/mikhail5545/wasmforge/internal/services/app"
 	deploymentservice "github.com/mikhail5545/wasmforge/internal/services/deployment"
 	objectservice "github.com/mikhail5545/wasmforge/internal/services/object"
-	certservice "github.com/mikhail5545/wasmforge/internal/services/proxy/cert"
 	configservice "github.com/mikhail5545/wasmforge/internal/services/proxy/config"
 	serverservice "github.com/mikhail5545/wasmforge/internal/services/proxy/server"
 	statsservice "github.com/mikhail5545/wasmforge/internal/services/proxy/stats"
@@ -28,7 +27,6 @@ type Services struct {
 	ObjectSvc      *objectservice.Service
 	ProxyConfigSvc *configservice.Service
 	ProxyServerSvc *serverservice.Service
-	ProxyCertSvc   *certservice.Service
 	ProxyStatsSvc  *statsservice.Service
 	TokenValidator token.Validator
 	TokenIssuer    token.Issuer
@@ -60,9 +58,8 @@ func (a *App) setupServices(_ context.Context) error {
 		AppVersionRepo: a.repos.AppVersionRepo, Runtime: a.runtime,
 	}, a.logger)
 	a.services.ProxyConfigSvc = configservice.New(a.proxyServer, a.repos.ProxyConfigRepo, a.logger)
-	a.services.ProxyCertSvc = certservice.New(a.proxyServer, a.repos.ProxyConfigRepo, a.uploadsManager, a.logger)
 	a.services.ProxyStatsSvc = statsservice.New(a.repos.ProxyStatsRepo, a.statsCollector, a.logger)
-	a.services.ProxyServerSvc = serverservice.New(a.proxyServer, a.services.ProxyCertSvc, a.repos.ProxyConfigRepo, a.logger)
+	a.services.ProxyServerSvc = serverservice.New(a.proxyServer, a.materialProvider, a.repos.ProxyConfigRepo, a.logger)
 	return nil
 }
 

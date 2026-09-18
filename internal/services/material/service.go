@@ -133,6 +133,15 @@ func (s *Service) Delete(ctx context.Context, cmd DeleteCommand) error {
 		return inerrors.NewValidationError("", err)
 	}
 
+	material, err := s.uow.CryptoMaterials().Get(ctx, materialrepo.WithIDs(cmd.ID))
+	if err != nil {
+		if errors.Is(err, database.ErrNotFound) {
+			return inerrors.NewNotFoundError("Crypto material not found.")
+		}
+		s.logger.Error("failed to get crypto material", zap.String("id", cmd.ID.String()), zap.Error(err))
+		return fmt.Errorf("failed to get crypto material: %w", err)
+	}
+
 	config, err := s.uow.Config().Get(ctx)
 	if err != nil {
 		s.logger.Error("failed to get proxy server config", zap.Error(err))
@@ -142,5 +151,15 @@ func (s *Service) Delete(ctx context.Context, cmd DeleteCommand) error {
 		return inerrors.NewConflictError("Material is currently being used for the proxy server TLS configuration and cannot be deleted.")
 	}
 
+	if material.KeyID != nil {
+		issuanceConfigCount, err := s.uow.AuthConfig().AuthIssuanceReferencingCryptoMaterialCount(ctx, *material.KeyID)
+		if err != nil {
+			s.logger.Error("failed to count auth issuance configs referencing crypto material", zap.String("key_id", *material.KeyID), zap.Error(err))
+			return fmt.Errorf("failed to count auth issuance configs referencing crypto material: %w", err)
+		}
+		if issuanceConfigCount > 0 {
+			return inerrors.NewConflictError("Material is currently being used by one or more auth issuance configurations and cannot be deleted.")
+		}
+	}
 	return s.manager.Delete(ctx, cmd.ID)
 }

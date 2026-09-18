@@ -42,13 +42,13 @@ type FilterOption func(*filter)
 
 func WithIDs(ids ...uuid.UUID) FilterOption {
 	return func(f *filter) {
-		f.IDs = uuidutil.Clean(ids)
+		f.IDs = uuidutil.OmitEmpty(ids)
 	}
 }
 
 func WithDeploymentIDs(deploymentIDs ...uuid.UUID) FilterOption {
 	return func(f *filter) {
-		f.DeploymentIDs = uuidutil.Clean(deploymentIDs)
+		f.DeploymentIDs = uuidutil.OmitEmpty(deploymentIDs)
 	}
 }
 

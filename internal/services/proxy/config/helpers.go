@@ -26,6 +26,12 @@ func buildUpdates(existing *configmodel.Config, req *configmodel.UpdateRequest) 
 
 	patch.UpdateIfChanged(updates, "listen_port", req.ListenPort, &existing.ListenPort)
 	patch.UpdateIfChanged(updates, "read_header_timeout", req.ReadHeaderTimeout, &existing.ReadHeaderTimeout)
+	patch.UpdateIfChanged(updates, "tls_enabled", req.TLSEnabled, &existing.TLSEnabled)
+	if req.TLSMaterialID != nil {
+		if existing.TLSMaterialID == nil || *existing.TLSMaterialID != *req.TLSMaterialID {
+			updates["tls_material_id"] = *req.TLSMaterialID
+		}
+	}
 
 	return updates
 }

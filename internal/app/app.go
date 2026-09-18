@@ -35,25 +35,25 @@ import (
 	statsservice "github.com/mikhail5545/wasmforge/internal/services/proxy/stats"
 	"github.com/mikhail5545/wasmforge/internal/storage/artifacts"
 	"github.com/mikhail5545/wasmforge/internal/storage/fs"
-	"github.com/mikhail5545/wasmforge/internal/uploads"
+	"github.com/mikhail5545/wasmforge/internal/storage/materials"
 	"go.uber.org/zap"
 	"gorm.io/gorm"
 )
 
 type App struct {
-	adminServer     *admin.Server
-	proxyServer     *server.Server
-	db              *gorm.DB
-	logger          *zap.Logger
-	repos           *Repositories
-	services        *Services
-	uploadsManager  uploads.Manager
-	statsCollector  *statsservice.Collector
-	runtime         core.Runtime
-	artifactManager artifacts.Manager
-	statsCancel     context.CancelFunc
-	cleanup         func()
-	cfg             *Config
+	adminServer      *admin.Server
+	proxyServer      *server.Server
+	db               *gorm.DB
+	logger           *zap.Logger
+	repos            *Repositories
+	services         *Services
+	statsCollector   *statsservice.Collector
+	runtime          core.Runtime
+	artifactManager  artifacts.Manager
+	materialProvider materials.Provider
+	statsCancel      context.CancelFunc
+	cleanup          func()
+	cfg              *Config
 }
 
 func New(cfg *Config, runtimes ...core.Runtime) (*App, error) {
@@ -62,10 +62,9 @@ func New(cfg *Config, runtimes ...core.Runtime) (*App, error) {
 		return nil, err
 	}
 	app := &App{
-		logger:         logger,
-		uploadsManager: uploads.New(cfg.UploadsConfig.PluginsDirectory, cfg.UploadsConfig.CertsDirectory, logger),
-		cleanup:        cleanup,
-		cfg:            cfg,
+		logger:  logger,
+		cleanup: cleanup,
+		cfg:     cfg,
 	}
 	if len(runtimes) > 0 {
 		app.runtime = runtimes[0]
@@ -96,15 +95,19 @@ func (a *App) Init(ctx context.Context) error {
 		}, artifacts.ManagerParams{ObjectRepo: objectrepo.New(a.db), ObjectStore: objectStore}, compiler, a.logger)
 	}
 
-	if err := a.uploadsManager.EnsureDirectory(uploads.CertUpload); err != nil {
-		a.logger.Error("failed to ensure uploads directory", zap.Error(err))
-		return err
-	}
-	if err := a.uploadsManager.EnsureDirectory(uploads.PluginUpload); err != nil {
-		a.logger.Error("failed to ensure uploads directory", zap.Error(err))
-		return err
-	}
 	a.setupRepositories()
+	materialEncryption, err := a.buildMaterialEncryption(ctx)
+	if err != nil {
+		return fmt.Errorf("initialize crypto material encryption: %w", err)
+	}
+	a.materialProvider = materials.NewProvider(materials.ProviderParams{
+		DataRoot:          a.cfg.UploadsConfig.PluginsDirectory,
+		EntryRepo:         a.repos.CryptoEntryRepo,
+		MaterialRepo:      a.repos.CryptoMaterialRepo,
+		EncryptionService: materialEncryption,
+		RefBuilder:        materials.NewRefBuilder(a.cfg.UploadsConfig.PluginsDirectory),
+		ObjectStore:       objectStore,
+	}, a.logger)
 
 	a.statsCollector = statsservice.NewCollector(a.repos.ProxyStatsRepo, statsservice.DefaultCollectorConfig(), a.logger)
 	collectorCtx, collectorCancel := context.WithCancel(context.Background())
@@ -144,7 +147,6 @@ func (a *App) Init(ctx context.Context) error {
 		RouteMethodSvc: a.services.RouteMethodSvc,
 		RouteSvc:       a.services.RouteSvc,
 		ProxyServer:    a.proxyServer,
-		CertSvc:        a.services.ProxyCertSvc,
 		ServerSvc:      a.services.ProxyServerSvc,
 		ConfigSvc:      a.services.ProxyConfigSvc,
 		ProxyStatsSvc:  a.services.ProxyStatsSvc,

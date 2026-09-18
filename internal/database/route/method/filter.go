@@ -34,13 +34,13 @@ type FilterOption func(*filter)
 
 func WithIDs(ids ...uuid.UUID) FilterOption {
 	return func(filter *filter) {
-		filter.IDs = uuidutil.Clean(ids)
+		filter.IDs = uuidutil.OmitEmpty(ids)
 	}
 }
 
 func WithRouteIDs(routeIDs ...uuid.UUID) FilterOption {
 	return func(filter *filter) {
-		filter.RouteIDs = uuidutil.Clean(routeIDs)
+		filter.RouteIDs = uuidutil.OmitEmpty(routeIDs)
 	}
 }
 

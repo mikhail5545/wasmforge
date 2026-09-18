@@ -23,7 +23,7 @@ import (
 	"io"
 	"time"
 
-	configrepo "github.com/mikhail5545/wasmforge/internal/database/proxy/config"
+	"github.com/mikhail5545/wasmforge/internal/database/uow"
 	inerrors "github.com/mikhail5545/wasmforge/internal/errors"
 	configmodel "github.com/mikhail5545/wasmforge/internal/models/proxy/config"
 	entrymodel "github.com/mikhail5545/wasmforge/internal/models/storage/crypto/entry"
@@ -36,22 +36,22 @@ import (
 type Service struct {
 	server           *server.Server
 	materialProvider materials.Provider
-	configRepo       configrepo.Repository
+	uow              uow.UnitOfWork
 	logger           *zap.Logger
 }
 
-func New(server *server.Server, materialProvider materials.Provider, configRepo configrepo.Repository, logger *zap.Logger) *Service {
+func New(server *server.Server, materialProvider materials.Provider, uow uow.UnitOfWork, logger *zap.Logger) *Service {
 	return &Service{
 		server:           server,
 		materialProvider: materialProvider,
-		configRepo:       configRepo,
+		uow:              uow,
 		logger:           logger.With(zap.String("component", "proxy_server_service")),
 	}
 }
 
 func (s *Service) StartServer(ctx context.Context) error {
 	s.logger.Info("starting proxy server")
-	config, err := s.configRepo.Get(ctx)
+	config, err := s.uow.Config().Get(ctx)
 	if err != nil {
 		s.logger.Error("failed to get proxy config for server start", zap.Error(err))
 		return fmt.Errorf("failed to get proxy config for server start: %w", err)

@@ -43,10 +43,19 @@ type Service struct {
 	logger     *zap.Logger
 }
 
-func New(server *server.Server, configRepo configrepo.Repository, logger *zap.Logger) *Service {
+type ServiceParams struct {
+	Server     *server.Server
+	ConfigRepo configrepo.Repository
+	Uow        uow.UnitOfWork
+	Transactor uow.Transactor
+}
+
+func New(params ServiceParams, logger *zap.Logger) *Service {
 	return &Service{
-		server:     server,
-		configRepo: configRepo,
+		server:     params.Server,
+		configRepo: params.ConfigRepo,
+		uow:        params.Uow,
+		transactor: params.Transactor,
 		logger:     logger.With(zap.String("component", "proxy_config_service")),
 	}
 }

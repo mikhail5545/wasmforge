@@ -1,6 +1,5 @@
 /*
  * Copyright (c) 2026. Mikhail Kulik.
- *
  * Licensed under the Apache License, Version 2.0 (the "License");
  * you may not use this file except in compliance with the License.
  * You may obtain a copy of the License at
@@ -17,6 +16,8 @@
 package audit
 
 import (
+	"strings"
+
 	"github.com/google/uuid"
 	auditmodel "github.com/mikhail5545/wasmforge/internal/models/auth/audit"
 	stringsutil "github.com/mikhail5545/wasmforge/internal/util/strings"
@@ -60,25 +61,25 @@ func WithAuthConfigIDs(authConfigIDs ...uuid.UUID) FilterOption {
 
 func WithTokenJTIs(tokenJTIs ...string) FilterOption {
 	return func(filter *filter) {
-		filter.TokenJTIs = stringsutil.Clean(tokenJTIs)
+		filter.TokenJTIs = stringsutil.OmitEmpty(tokenJTIs)
 	}
 }
 
 func WithActions(actions ...auditmodel.Action) FilterOption {
 	return func(filter *filter) {
-		filter.Actions = actions
+		filter.Actions = stringsutil.OmitEmpty(actions)
 	}
 }
 
 func WithResults(results ...auditmodel.Result) FilterOption {
 	return func(filter *filter) {
-		filter.Results = results
+		filter.Results = stringsutil.OmitEmpty(results)
 	}
 }
 
 func WithOrder(orderDirection string, orderField auditmodel.OrderField) FilterOption {
 	return func(filter *filter) {
-		filter.OrderDirection = orderDirection
+		filter.OrderDirection = strings.ToUpper(orderDirection)
 		filter.OrderField = orderField
 	}
 }

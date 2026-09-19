@@ -16,6 +16,8 @@
 package project
 
 import (
+	"strings"
+
 	"github.com/google/uuid"
 	projectmodel "github.com/mikhail5545/wasmforge/internal/models/project"
 	stringsutil "github.com/mikhail5545/wasmforge/internal/util/strings"
@@ -47,13 +49,13 @@ func WithIDs(ids ...uuid.UUID) FilterOption {
 
 func WithSlugs(slugs ...string) FilterOption {
 	return func(f *filter) {
-		f.Slugs = stringsutil.Clean(slugs)
+		f.Slugs = stringsutil.OmitEmpty(slugs)
 	}
 }
 
 func WithStatuses(statuses ...projectmodel.Status) FilterOption {
 	return func(f *filter) {
-		f.Statuses = statuses
+		f.Statuses = stringsutil.OmitEmpty(statuses)
 	}
 }
 
@@ -66,7 +68,7 @@ func WithForceBatch() FilterOption {
 func WithOrder(field projectmodel.OrderField, direction string) FilterOption {
 	return func(f *filter) {
 		f.OrderField = field
-		f.OrderDirection = direction
+		f.OrderDirection = strings.ToUpper(direction)
 	}
 }
 

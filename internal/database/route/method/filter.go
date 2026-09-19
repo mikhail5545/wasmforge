@@ -1,6 +1,5 @@
 /*
  * Copyright (c) 2026. Mikhail Kulik.
- *
  * Licensed under the Apache License, Version 2.0 (the "License");
  * you may not use this file except in compliance with the License.
  * You may obtain a copy of the License at
@@ -46,7 +45,7 @@ func WithRouteIDs(routeIDs ...uuid.UUID) FilterOption {
 
 func WithMethods(methods ...string) FilterOption {
 	return func(filter *filter) {
-		filter.Methods = stringsutil.Clean(methods)
+		filter.Methods = stringsutil.OmitEmpty(methods)
 	}
 }
 

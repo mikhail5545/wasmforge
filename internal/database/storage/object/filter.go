@@ -21,6 +21,7 @@ import (
 	"github.com/google/uuid"
 	objectmodel "github.com/mikhail5545/wasmforge/internal/models/storage/object"
 	"github.com/mikhail5545/wasmforge/internal/storage/core"
+	stringsutil "github.com/mikhail5545/wasmforge/internal/util/strings"
 	uuidutil "github.com/mikhail5545/wasmforge/internal/util/uuid"
 )
 
@@ -29,8 +30,6 @@ type filter struct {
 	ProjectIDs uuid.UUIDs
 
 	ObjectRef *core.ObjectRef
-
-	ForceBatch bool
 
 	Statuses []objectmodel.Status
 
@@ -63,7 +62,7 @@ func WithObjectRef(ref core.ObjectRef) FilterOption {
 
 func WithStatuses(statuses ...objectmodel.Status) FilterOption {
 	return func(filter *filter) {
-		filter.Statuses = statuses
+		filter.Statuses = stringsutil.OmitEmpty(statuses)
 	}
 }
 
@@ -78,12 +77,6 @@ func WithPagination(pageSize int, pageToken string) FilterOption {
 	return func(filter *filter) {
 		filter.PageSize = pageSize
 		filter.PageToken = pageToken
-	}
-}
-
-func WithForceBatch() FilterOption {
-	return func(filter *filter) {
-		filter.ForceBatch = true
 	}
 }
 

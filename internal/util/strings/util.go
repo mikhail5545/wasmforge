@@ -17,16 +17,6 @@
 
 package strings
 
-func Clean(s []string) []string {
-	res := make([]string, 0, len(s))
-	for _, str := range s {
-		if str != "" {
-			res = append(res, str)
-		}
-	}
-	return res
-}
-
 func OmitEmpty[T ~string](s []T) []T {
 	res := make([]T, 0, len(s))
 	for _, str := range s {

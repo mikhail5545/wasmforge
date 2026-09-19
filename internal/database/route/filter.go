@@ -1,6 +1,5 @@
 /*
  * Copyright (c) 2026. Mikhail Kulik.
- *
  * Licensed under the Apache License, Version 2.0 (the "License");
  * you may not use this file except in compliance with the License.
  * You may obtain a copy of the License at
@@ -17,6 +16,8 @@
 package route
 
 import (
+	"strings"
+
 	"github.com/google/uuid"
 	"github.com/mikhail5545/wasmforge/internal/models/route"
 	stringsutil "github.com/mikhail5545/wasmforge/internal/util/strings"
@@ -29,8 +30,6 @@ type filter struct {
 	TargetURLs []string
 
 	Enabled *bool
-
-	ForceBatch bool
 
 	Preloads []Preload
 
@@ -51,13 +50,13 @@ func WithIDs(ids ...uuid.UUID) FilterOption {
 
 func WithPaths(paths ...string) FilterOption {
 	return func(f *filter) {
-		f.Paths = stringsutil.Clean(paths)
+		f.Paths = stringsutil.OmitEmpty(paths)
 	}
 }
 
 func WithTargetURLs(targetURLs ...string) FilterOption {
 	return func(f *filter) {
-		f.TargetURLs = stringsutil.Clean(targetURLs)
+		f.TargetURLs = stringsutil.OmitEmpty(targetURLs)
 	}
 }
 
@@ -67,22 +66,16 @@ func WithEnabled(enabled *bool) FilterOption {
 	}
 }
 
-func WithForceBatch() FilterOption {
-	return func(f *filter) {
-		f.ForceBatch = true
-	}
-}
-
 func WithPreloads(preloads ...Preload) FilterOption {
 	return func(f *filter) {
-		f.Preloads = preloads
+		f.Preloads = stringsutil.OmitEmpty(preloads)
 	}
 }
 
 func WithOrder(field route.OrderField, direction string) FilterOption {
 	return func(f *filter) {
 		f.OrderField = field
-		f.OrderDirection = direction
+		f.OrderDirection = strings.ToUpper(direction)
 	}
 }
 

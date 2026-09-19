@@ -66,8 +66,8 @@ func (c ListCommand) Validate() error {
 			objectmodel.OrderFieldSizeBytes,
 			objectmodel.OrderFieldStatus,
 		)),
-		validation.Field(&c.OrderDirection, validation.In("asc", "desc")),
-		validation.Field(&c.PageSize, validation.Min(1)),
+		validation.Field(&c.OrderDirection, validation.In("asc", "desc", "ASC", "DESC")),
+		validation.Field(&c.PageSize, validation.Min(1), validation.Max(100)),
 	)
 }
 

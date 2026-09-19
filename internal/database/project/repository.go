@@ -22,7 +22,6 @@ import (
 	"github.com/mikhail5545/wasmforge/internal/database"
 	projectmodel "github.com/mikhail5545/wasmforge/internal/models/project"
 	"gorm.io/gorm"
-	"gorm.io/gorm/clause"
 )
 
 type Repository interface {
@@ -34,11 +33,10 @@ type Repository interface {
 	UnpaginatedList(ctx context.Context, opt ...FilterOption) ([]*projectmodel.Project, error)
 	Count(ctx context.Context, opt ...FilterOption) (int64, error)
 	Create(ctx context.Context, project *projectmodel.Project) error
-	Update(ctx context.Context, fields []string, model *projectmodel.Project, id uuid.UUID) error
-	Archive(ctx context.Context, opt ...FilterOption) error
-	Restore(ctx context.Context, opt ...FilterOption) error
-	Delete(ctx context.Context, opt ...FilterOption) error
-	LockForUpdate(ctx context.Context, id uuid.UUID) (*projectmodel.Project, error)
+	Update(ctx context.Context, fields []string, model *projectmodel.Project, id uuid.UUID, version int64) error
+	Archive(ctx context.Context, id uuid.UUID, version int64) error
+	Restore(ctx context.Context, id uuid.UUID, version int64) error
+	Delete(ctx context.Context, id uuid.UUID, version int64) error
 }
 
 type repository struct {
@@ -86,45 +84,48 @@ func (r *repository) Create(ctx context.Context, project *projectmodel.Project) 
 	return nil
 }
 
-func (r *repository) Update(ctx context.Context, fields []string, model *projectmodel.Project, id uuid.UUID) error {
+func (r *repository) Update(ctx context.Context, fields []string, model *projectmodel.Project, id uuid.UUID, version int64) error {
 	if len(fields) == 0 {
 		return nil
 	}
 
-	db := r.db.WithContext(ctx).
-		Model(&projectmodel.Project{}).
-		Where("id = ?", id).
-		Select(fields)
+	fields = append(fields, "version")
+	model.Version += 1
 
-	if err := db.Updates(model).Error; err != nil {
-		return database.MapGormError(err)
+	res := r.db.WithContext(ctx).
+		Model(&projectmodel.Project{}).
+		Where("id = ? AND version = ?", id, version).
+		Select(fields).Updates(model)
+
+	if res.Error != nil {
+		return database.MapGormError(res.Error)
 	}
+
+	if res.RowsAffected == 0 {
+		var count int64
+		if err := r.db.WithContext(ctx).
+			Model(&projectmodel.Project{}).
+			Where("id = ?", id).
+			Count(&count).Error; err != nil {
+			return database.MapGormError(err)
+		}
+		if count == 0 {
+			return database.ErrNotFound
+		}
+		return database.ErrOptimisticLockConflict
+	}
+
 	return nil
 }
 
-func (r *repository) Archive(ctx context.Context, opt ...FilterOption) error {
-	return r.archive(ctx, newFilter(opt...))
+func (r *repository) Archive(ctx context.Context, id uuid.UUID, version int64) error {
+	return r.archive(ctx, id, version)
 }
 
-func (r *repository) Restore(ctx context.Context, opt ...FilterOption) error {
-	return r.restore(ctx, newFilter(opt...))
+func (r *repository) Restore(ctx context.Context, id uuid.UUID, version int64) error {
+	return r.restore(ctx, id, version)
 }
 
-func (r *repository) Delete(ctx context.Context, opt ...FilterOption) error {
-	return r.delete(ctx, newFilter(opt...))
-}
-
-func (r *repository) LockForUpdate(ctx context.Context, id uuid.UUID) (*projectmodel.Project, error) {
-	var project projectmodel.Project
-
-	db := r.db.WithContext(ctx).
-		Unscoped().
-		Model(&projectmodel.Project{}).
-		Clauses(clause.Locking{Strength: "UPDATE"}).
-		Where("id = ?", id)
-
-	if err := db.First(&project).Error; err != nil {
-		return nil, database.MapGormError(err)
-	}
-	return &project, nil
+func (r *repository) Delete(ctx context.Context, id uuid.UUID, version int64) error {
+	return r.delete(ctx, id, version)
 }

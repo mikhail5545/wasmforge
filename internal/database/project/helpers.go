@@ -19,9 +19,12 @@ import (
 	"context"
 	"fmt"
 
+	"github.com/google/uuid"
 	"github.com/mikhail5545/wasmforge/internal/database"
 	"github.com/mikhail5545/wasmforge/internal/database/pagination"
+	appmodel "github.com/mikhail5545/wasmforge/internal/models/app"
 	projectmodel "github.com/mikhail5545/wasmforge/internal/models/project"
+	"gorm.io/gorm"
 )
 
 func (r *repository) get(ctx context.Context, f *filter) (*projectmodel.Project, error) {
@@ -93,71 +96,93 @@ func (r *repository) count(ctx context.Context, f *filter) (int64, error) {
 	return count, nil
 }
 
-func (r *repository) archive(ctx context.Context, f *filter) error {
-	if !f.ForceBatch && !f.hasSingleID() {
-		return fmt.Errorf("exactly one identifying filter must be specified")
-	}
-	if f.ForceBatch && !f.hasAnyID() {
-		return fmt.Errorf("at least one identifying filter must be specified for batch operations")
-	}
+func (r *repository) archive(ctx context.Context, id uuid.UUID, version int64) error {
+	res := r.db.WithContext(ctx).
+		Model(&projectmodel.Project{}).
+		Where("id = ? AND version = ?", id, version).
+		Where("status <> ? AND deleted_at IS NULL", projectmodel.StatusArchived).
+		Updates(map[string]any{
+			"deleted_at": gorm.Expr("NOW()"),
+			"status":     appmodel.StatusArchived,
+			"version":    gorm.Expr("version + 1"),
+		})
 
-	db := r.db.WithContext(ctx).Model(&projectmodel.Project{})
-	db = applyFilters(db, f)
-
-	db = db.Where("status <> ? AND deleted_at IS NULL", projectmodel.StatusArchived)
-	res := db.Delete(&projectmodel.Project{})
 	if res.Error != nil {
 		return database.MapGormError(res.Error)
 	}
 
 	if res.RowsAffected == 0 {
-		return fmt.Errorf("no projects were archived; ensure the specified filters match active projects")
+		var count int64
+		if err := r.db.WithContext(ctx).
+			Model(&projectmodel.Project{}).
+			Where("id = ?", id).
+			Count(&count).Error; err != nil {
+			return database.MapGormError(err)
+		}
+		if count == 0 {
+			return database.ErrNotFound
+		}
+		return database.ErrOptimisticLockConflict
 	}
+
 	return nil
 }
 
-func (r *repository) restore(ctx context.Context, f *filter) error {
-	if !f.ForceBatch && !f.hasSingleID() {
-		return fmt.Errorf("exactly one identifying filter must be specified")
-	}
-	if f.ForceBatch && !f.hasAnyID() {
-		return fmt.Errorf("at least one identifying filter must be specified for batch operations")
-	}
-
-	db := r.db.WithContext(ctx).Model(&projectmodel.Project{})
-	db = applyFilters(db, f)
-
-	db = db.Where("status = ? AND deleted_at IS NOT NULL", projectmodel.StatusArchived)
-	res := db.Update("status", projectmodel.StatusActive)
+func (r *repository) restore(ctx context.Context, id uuid.UUID, version int64) error {
+	res := r.db.WithContext(ctx).
+		Unscoped().
+		Model(&projectmodel.Project{}).
+		Where("id = ? AND version = ?", id, version).
+		Where("status = ? AND deleted_at IS NOT NULL", projectmodel.StatusArchived).
+		Updates(map[string]any{
+			"deleted_at": nil,
+			"status":     appmodel.StatusActive,
+			"version":    gorm.Expr("version + 1"),
+		})
 	if res.Error != nil {
 		return database.MapGormError(res.Error)
 	}
 
 	if res.RowsAffected == 0 {
-		return fmt.Errorf("no projects were restored; ensure the specified filters match archived projects")
+		var count int64
+		if err := r.db.WithContext(ctx).
+			Model(&projectmodel.Project{}).
+			Where("id = ?", id).
+			Count(&count).Error; err != nil {
+			return database.MapGormError(err)
+		}
+		if count == 0 {
+			return database.ErrNotFound
+		}
+		return database.ErrOptimisticLockConflict
 	}
+
 	return nil
 }
 
-func (r *repository) delete(ctx context.Context, f *filter) error {
-	if !f.ForceBatch && !f.hasSingleID() {
-		return fmt.Errorf("exactly one identifying filter must be specified")
-	}
-	if f.ForceBatch && !f.hasAnyID() {
-		return fmt.Errorf("at least one identifying filter must be specified for batch operations")
-	}
-
-	db := r.db.WithContext(ctx).Unscoped().Model(&projectmodel.Project{})
-	db = applyFilters(db, f)
-
-	db = db.Where("status = ? AND deleted_at IS NOT NULL", projectmodel.StatusArchived)
-	res := db.Delete(&projectmodel.Project{})
+func (r *repository) delete(ctx context.Context, id uuid.UUID, version int64) error {
+	res := r.db.WithContext(ctx).
+		Unscoped().
+		Model(&projectmodel.Project{}).
+		Where("id = ? AND version = ?", id, version).
+		Delete(&projectmodel.Project{})
 	if res.Error != nil {
 		return database.MapGormError(res.Error)
 	}
 
 	if res.RowsAffected == 0 {
-		return fmt.Errorf("no projects were deleted; ensure the specified filters match archived projects")
+		var count int64
+		if err := r.db.WithContext(ctx).
+			Model(&projectmodel.Project{}).
+			Where("id = ?", id).
+			Count(&count).Error; err != nil {
+			return database.MapGormError(err)
+		}
+		if count == 0 {
+			return database.ErrNotFound
+		}
+		return database.ErrOptimisticLockConflict
 	}
+
 	return nil
 }

@@ -27,6 +27,7 @@ import (
 	deploymentrepo "github.com/mikhail5545/wasmforge/internal/database/deployment"
 	revisionrepo "github.com/mikhail5545/wasmforge/internal/database/deployment/revision"
 	"github.com/mikhail5545/wasmforge/internal/database/sqltypes"
+	"github.com/mikhail5545/wasmforge/internal/database/uow"
 	serviceerrors "github.com/mikhail5545/wasmforge/internal/errors"
 	appmodel "github.com/mikhail5545/wasmforge/internal/models/app"
 	deploymentmodel "github.com/mikhail5545/wasmforge/internal/models/deployment"
@@ -35,8 +36,8 @@ import (
 	"gorm.io/datatypes"
 )
 
-func (s *Service) getDeployment(ctx context.Context, txRepo deploymentrepo.Repository, id uuid.UUID) (*deploymentmodel.Deployment, error) {
-	deployment, err := txRepo.Get(ctx, deploymentrepo.WithIDs(id))
+func (s *Service) getDeployment(ctx context.Context, txUow uow.UnitOfWork, id uuid.UUID) (*deploymentmodel.Deployment, error) {
+	deployment, err := txUow.Deployments().Get(ctx, deploymentrepo.WithIDs(id))
 	if err != nil {
 		if errors.Is(err, database.ErrNotFound) {
 			return nil, serviceerrors.NewNotFoundError("Deployment not found.")
@@ -47,8 +48,8 @@ func (s *Service) getDeployment(ctx context.Context, txRepo deploymentrepo.Repos
 	return deployment, nil
 }
 
-func (s *Service) getApp(ctx context.Context, txRepo apprepo.Repository, id uuid.UUID, opt ...apprepo.FilterOption) (*appmodel.App, error) {
-	app, err := txRepo.Get(ctx, append(opt, apprepo.WithIDs(id), apprepo.WithStatuses(appmodel.StatusActive, appmodel.StatusArchived))...)
+func (s *Service) getApp(ctx context.Context, txUow uow.UnitOfWork, id uuid.UUID, opt ...apprepo.FilterOption) (*appmodel.App, error) {
+	app, err := txUow.Apps().Get(ctx, append(opt, apprepo.WithIDs(id), apprepo.WithStatuses(appmodel.StatusActive, appmodel.StatusArchived))...)
 	if err != nil {
 		if errors.Is(err, database.ErrNotFound) {
 			return nil, serviceerrors.NewNotFoundError("App not found.")
@@ -59,8 +60,8 @@ func (s *Service) getApp(ctx context.Context, txRepo apprepo.Repository, id uuid
 	return app, nil
 }
 
-func (s *Service) getRevision(ctx context.Context, txRepo revisionrepo.Repository, id uuid.UUID) (*revisionmodel.DeploymentRevision, error) {
-	revision, err := txRepo.Get(ctx, revisionrepo.WithIDs(id))
+func (s *Service) getRevision(ctx context.Context, txUow uow.UnitOfWork, id uuid.UUID) (*revisionmodel.DeploymentRevision, error) {
+	revision, err := txUow.DeploymentRevisions().Get(ctx, revisionrepo.WithIDs(id))
 	if err != nil {
 		if errors.Is(err, database.ErrNotFound) {
 			return nil, serviceerrors.NewNotFoundError("Deployment revision not found.")
@@ -71,8 +72,8 @@ func (s *Service) getRevision(ctx context.Context, txRepo revisionrepo.Repositor
 	return revision, nil
 }
 
-func (s *Service) checkAppVersion(ctx context.Context, txAppVersionRepo versionrepo.Repository, appID, versionID uuid.UUID) error {
-	version, err := txAppVersionRepo.Get(ctx, versionrepo.WithIDs(versionID))
+func (s *Service) checkAppVersion(ctx context.Context, txUow uow.UnitOfWork, appID, versionID uuid.UUID) error {
+	version, err := txUow.AppVersions().Get(ctx, versionrepo.WithIDs(versionID))
 	if err != nil {
 		if errors.Is(err, database.ErrNotFound) {
 			return serviceerrors.NewNotFoundError("App version not found.")
@@ -86,8 +87,8 @@ func (s *Service) checkAppVersion(ctx context.Context, txAppVersionRepo versionr
 	return nil
 }
 
-func (s *Service) refetchDeployment(ctx context.Context, txRepo deploymentrepo.Repository, id uuid.UUID) (*deploymentmodel.Deployment, error) {
-	deployment, err := txRepo.Get(ctx, deploymentrepo.WithIDs(id), deploymentrepo.WithPreloads(deploymentrepo.PreloadExecutionLimits, deploymentrepo.PreloadFailureResponse))
+func (s *Service) refetchDeployment(ctx context.Context, txUow uow.UnitOfWork, id uuid.UUID) (*deploymentmodel.Deployment, error) {
+	deployment, err := txUow.Deployments().Get(ctx, deploymentrepo.WithIDs(id), deploymentrepo.WithPreloads(deploymentrepo.PreloadExecutionLimits, deploymentrepo.PreloadFailureResponse))
 	if err != nil {
 		s.logger.Error("failed to refetch deployment", zap.Error(err), zap.String("deployment_id", id.String()))
 		return nil, fmt.Errorf("refetch deployment: %w", err)
@@ -156,7 +157,7 @@ func failureResponseFields(statusCode *int, headers *deploymentmodel.FailureResp
 	return status, resultHeaders, resultBody
 }
 
-func (s *Service) createFailureResponse(ctx context.Context, txRepo deploymentrepo.Repository, cmd *CreateCommandFailureResponse, deploymentID uuid.UUID) (*deploymentmodel.FailureResponse, error) {
+func (s *Service) createFailureResponse(ctx context.Context, txUow uow.UnitOfWork, cmd *CreateCommandFailureResponse, deploymentID uuid.UUID) (*deploymentmodel.FailureResponse, error) {
 	if cmd == nil {
 		return nil, nil
 	}
@@ -169,14 +170,14 @@ func (s *Service) createFailureResponse(ctx context.Context, txRepo deploymentre
 	if err := failureResponse.Validate(); err != nil {
 		return nil, serviceerrors.NewValidationError("Invalid failure response data.", "failure_response")
 	}
-	if err := txRepo.CreateFailureResponse(ctx, failureResponse); err != nil {
+	if err := txUow.Deployments().CreateFailureResponse(ctx, failureResponse); err != nil {
 		s.logger.Error("failed to create failure response", zap.Error(err), zap.String("deployment_id", deploymentID.String()))
 		return nil, fmt.Errorf("create failure response: %w", err)
 	}
 	return failureResponse, nil
 }
 
-func (s *Service) createExecutionLimits(ctx context.Context, txRepo deploymentrepo.Repository, cmd *CreateCommandExecutionLimits, deploymentID uuid.UUID) (*deploymentmodel.ExecutionLimits, error) {
+func (s *Service) createExecutionLimits(ctx context.Context, txUow uow.UnitOfWork, cmd *CreateCommandExecutionLimits, deploymentID uuid.UUID) (*deploymentmodel.ExecutionLimits, error) {
 	if cmd == nil {
 		return nil, nil
 	}
@@ -185,19 +186,19 @@ func (s *Service) createExecutionLimits(ctx context.Context, txRepo deploymentre
 	if err := executionLimits.Validate(); err != nil {
 		return nil, serviceerrors.NewValidationError("Invalid execution limits data.", "execution_limits")
 	}
-	if err := txRepo.CreateExecutionLimits(ctx, executionLimits); err != nil {
+	if err := txUow.Deployments().CreateExecutionLimits(ctx, executionLimits); err != nil {
 		s.logger.Error("failed to create execution limits", zap.Error(err), zap.String("deployment_id", deploymentID.String()))
 		return nil, fmt.Errorf("create execution limits: %w", err)
 	}
 	return executionLimits, nil
 }
 
-func (s *Service) rebuildOrCompensate(ctx context.Context, txRepo deploymentrepo.Repository, txRevisionRepo revisionrepo.Repository, applied, previous *deploymentmodel.Deployment) error {
+func (s *Service) rebuildOrCompensate(ctx context.Context, txUow uow.UnitOfWork, applied, previous *deploymentmodel.Deployment) error {
 	if s.rebuilder == nil {
 		return nil
 	}
 	if err := s.rebuilder.RebuildRoute(ctx, applied.RouteID); err != nil {
-		if err := txRepo.Update(ctx, diffDeployment(applied.Snapshot(), previous.Snapshot()), previous, previous.ID, previous.Version); err != nil {
+		if err := txUow.Deployments().Update(ctx, diffDeployment(applied.Snapshot(), previous.Snapshot()), previous, previous.ID, previous.Version); err != nil {
 			if errors.Is(err, database.ErrOptimisticLockConflict) {
 				return serviceerrors.NewConflictError("Failed to rollback deployment after rebuild failure due to concurrent modification.")
 			}
@@ -205,11 +206,11 @@ func (s *Service) rebuildOrCompensate(ctx context.Context, txRepo deploymentrepo
 			return fmt.Errorf("failed to rollback deployment after rebuild failure: %w", err)
 		}
 		revision := revisionmodel.FromDeployment(previous, revisionmodel.ActionRebuildCompensated, nil)
-		if err := txRevisionRepo.Create(ctx, revision); err != nil {
+		if err := txUow.DeploymentRevisions().Create(ctx, revision); err != nil {
 			s.logger.Error("failed to append rollback revision after rebuild failure", zap.Error(err), zap.String("deployment_id", previous.ID.String()))
 			return fmt.Errorf("failed to create rollback revision after rebuild failure: %w", err)
 		}
-		if err := s.copyDeploymentRelations(ctx, txRepo, txRevisionRepo, revision.ID, previous.ID); err != nil {
+		if err := s.copyDeploymentRelations(ctx, txUow, revision.ID, previous.ID); err != nil {
 			return err
 		}
 		return fmt.Errorf("failed to rebuild route: %w", err)
@@ -217,12 +218,12 @@ func (s *Service) rebuildOrCompensate(ctx context.Context, txRepo deploymentrepo
 	return nil
 }
 
-func (s *Service) checkFailureResponse(ctx context.Context, txRepo deploymentrepo.Repository, deployment *deploymentmodel.Deployment) error {
+func (s *Service) checkFailureResponse(ctx context.Context, txUow uow.UnitOfWork, deployment *deploymentmodel.Deployment) error {
 	if deployment.FailurePolicy != deploymentmodel.FailurePolicyReturnResponse {
 		return nil
 	}
 
-	failureResponse, err := txRepo.GetFailureResponse(ctx, deployment.ID)
+	failureResponse, err := txUow.Deployments().GetFailureResponse(ctx, deployment.ID)
 	if err != nil {
 		if errors.Is(err, database.ErrNotFound) {
 			return serviceerrors.NewConflictError("Deployment with failure policy 'return_response' must have a failure response defined.")
@@ -236,14 +237,14 @@ func (s *Service) checkFailureResponse(ctx context.Context, txRepo deploymentrep
 	return nil
 }
 
-func (s *Service) copyDeploymentRelations(ctx context.Context, txRepo deploymentrepo.Repository, txRevisionRepo revisionrepo.Repository, revisionID, deploymentID uuid.UUID) error {
-	if err := s.copyExecutionLimits(ctx, txRepo, txRevisionRepo, revisionID, deploymentID); err != nil {
+func (s *Service) copyDeploymentRelations(ctx context.Context, txUow uow.UnitOfWork, revisionID, deploymentID uuid.UUID) error {
+	if err := s.copyExecutionLimits(ctx, txUow, revisionID, deploymentID); err != nil {
 		s.logger.Error("failed to copy execution limits to revision", zap.Error(err),
 			zap.String("deployment_id", deploymentID.String()),
 			zap.String("revision_id", revisionID.String()))
 		return fmt.Errorf("copy execution limits to revision: %w", err)
 	}
-	if err := s.copyFailureResponse(ctx, txRepo, txRevisionRepo, revisionID, deploymentID); err != nil {
+	if err := s.copyFailureResponse(ctx, txUow, revisionID, deploymentID); err != nil {
 		s.logger.Error("failed to copy failure response to revision", zap.Error(err),
 			zap.String("deployment_id", deploymentID.String()),
 			zap.String("revision_id", revisionID.String()))
@@ -252,8 +253,8 @@ func (s *Service) copyDeploymentRelations(ctx context.Context, txRepo deployment
 	return nil
 }
 
-func (s *Service) copyExecutionLimits(ctx context.Context, txRepo deploymentrepo.Repository, txRevisionRepo revisionrepo.Repository, revisionID, deploymentID uuid.UUID) error {
-	executionLimits, err := txRepo.GetExecutionLimits(ctx, deploymentID)
+func (s *Service) copyExecutionLimits(ctx context.Context, txUow uow.UnitOfWork, revisionID, deploymentID uuid.UUID) error {
+	executionLimits, err := txUow.Deployments().GetExecutionLimits(ctx, deploymentID)
 	if err != nil && !errors.Is(err, database.ErrNotFound) {
 		s.logger.Error("failed to get execution limits", zap.Error(err), zap.String("deployment_id", deploymentID.String()))
 		return fmt.Errorf("get execution limits: %w", err)
@@ -263,15 +264,15 @@ func (s *Service) copyExecutionLimits(ctx context.Context, txRepo deploymentrepo
 	}
 
 	revisionExecutionLimits := revisionmodel.ExecutionLimitsFromDeploymentLimits(executionLimits, revisionID)
-	if err := txRevisionRepo.CreateExecutionLimits(ctx, revisionExecutionLimits); err != nil {
+	if err := txUow.DeploymentRevisions().CreateExecutionLimits(ctx, revisionExecutionLimits); err != nil {
 		s.logger.Error("failed to create execution limits for revision", zap.Error(err), zap.String("revision_id", revisionID.String()))
 		return fmt.Errorf("create execution limits for revision: %w", err)
 	}
 	return nil
 }
 
-func (s *Service) copyFailureResponse(ctx context.Context, txRepo deploymentrepo.Repository, txRevisionRepo revisionrepo.Repository, revisionID, deploymentID uuid.UUID) error {
-	failureResponse, err := txRepo.GetFailureResponse(ctx, deploymentID)
+func (s *Service) copyFailureResponse(ctx context.Context, txUow uow.UnitOfWork, revisionID, deploymentID uuid.UUID) error {
+	failureResponse, err := txUow.Deployments().GetFailureResponse(ctx, deploymentID)
 	if err != nil && !errors.Is(err, database.ErrNotFound) {
 		s.logger.Error("failed to get failure response", zap.Error(err), zap.String("deployment_id", deploymentID.String()))
 		return fmt.Errorf("get failure response: %w", err)
@@ -281,7 +282,7 @@ func (s *Service) copyFailureResponse(ctx context.Context, txRepo deploymentrepo
 	}
 
 	revisionFailureResponse := revisionmodel.FailureResponseFromDeploymentFailureResponse(failureResponse, revisionID)
-	if err := txRevisionRepo.CreateFailureResponse(ctx, revisionFailureResponse); err != nil {
+	if err := txUow.DeploymentRevisions().CreateFailureResponse(ctx, revisionFailureResponse); err != nil {
 		s.logger.Error("failed to create failure response for revision", zap.Error(err), zap.String("revision_id", revisionID.String()))
 		return fmt.Errorf("create failure response for revision: %w", err)
 	}
@@ -289,24 +290,24 @@ func (s *Service) copyFailureResponse(ctx context.Context, txRepo deploymentrepo
 	return nil
 }
 
-func (s *Service) rollbackRelations(ctx context.Context, txRepo deploymentrepo.Repository, txRevisionRepo revisionrepo.Repository, deploymentID, revisionID uuid.UUID) error {
-	if err := s.rollbackExecutionLimits(ctx, txRepo, txRevisionRepo, deploymentID, revisionID); err != nil {
+func (s *Service) rollbackRelations(ctx context.Context, txUow uow.UnitOfWork, deploymentID, revisionID uuid.UUID) error {
+	if err := s.rollbackExecutionLimits(ctx, txUow, deploymentID, revisionID); err != nil {
 		return err
 	}
-	if err := s.rollbackFailureResponse(ctx, txRepo, txRevisionRepo, deploymentID, revisionID); err != nil {
+	if err := s.rollbackFailureResponse(ctx, txUow, deploymentID, revisionID); err != nil {
 		return err
 	}
 	return nil
 }
 
-func (s *Service) rollbackExecutionLimits(ctx context.Context, txRepo deploymentrepo.Repository, txRevisionRepo revisionrepo.Repository, deploymentID, revisionID uuid.UUID) error {
-	revisionExecutionLimits, err := txRevisionRepo.GetExecutionLimits(ctx, revisionID)
+func (s *Service) rollbackExecutionLimits(ctx context.Context, txUow uow.UnitOfWork, deploymentID, revisionID uuid.UUID) error {
+	revisionExecutionLimits, err := txUow.DeploymentRevisions().GetExecutionLimits(ctx, revisionID)
 	if err != nil && !errors.Is(err, database.ErrNotFound) {
 		s.logger.Error("failed to get execution limits", zap.Error(err), zap.String("revision_id", revisionID.String()))
 		return fmt.Errorf("get execution limits: %w", err)
 	}
 
-	if err := txRepo.DeleteExecutionLimits(ctx, deploymentID); err != nil {
+	if err := txUow.Deployments().DeleteExecutionLimits(ctx, deploymentID); err != nil {
 		s.logger.Error("failed to delete execution limits for deployment", zap.Error(err), zap.String("deployment_id", deploymentID.String()))
 		return fmt.Errorf("failed to delete execution limits for deployment: %w", err)
 	}
@@ -316,21 +317,21 @@ func (s *Service) rollbackExecutionLimits(ctx context.Context, txRepo deployment
 	}
 
 	rolledBack := revisionExecutionLimits.Apply()
-	if err := txRepo.CreateExecutionLimits(ctx, rolledBack); err != nil {
+	if err := txUow.Deployments().CreateExecutionLimits(ctx, rolledBack); err != nil {
 		s.logger.Error("failed to create execution limits for deployment", zap.Error(err), zap.String("deployment_id", deploymentID.String()))
 		return fmt.Errorf("failed to create execution limits for deployment: %w", err)
 	}
 	return nil
 }
 
-func (s *Service) rollbackFailureResponse(ctx context.Context, txRepo deploymentrepo.Repository, txRevisionRepo revisionrepo.Repository, deploymentID, revisionID uuid.UUID) error {
-	revisionFailureResponse, err := txRevisionRepo.GetFailureResponse(ctx, revisionID)
+func (s *Service) rollbackFailureResponse(ctx context.Context, txUow uow.UnitOfWork, deploymentID, revisionID uuid.UUID) error {
+	revisionFailureResponse, err := txUow.DeploymentRevisions().GetFailureResponse(ctx, revisionID)
 	if err != nil && !errors.Is(err, database.ErrNotFound) {
 		s.logger.Error("failed to get failure response", zap.Error(err), zap.String("revision_id", revisionID.String()))
 		return fmt.Errorf("failed to get failure response: %w", err)
 	}
 
-	if err := txRepo.DeleteFailureResponse(ctx, deploymentID); err != nil {
+	if err := txUow.Deployments().DeleteFailureResponse(ctx, deploymentID); err != nil {
 		s.logger.Error("failed to delete failure response for deployment", zap.Error(err), zap.String("deployment_id", deploymentID.String()))
 		return fmt.Errorf("failed to delete failure response for deployment: %w", err)
 	}
@@ -340,7 +341,7 @@ func (s *Service) rollbackFailureResponse(ctx context.Context, txRepo deployment
 	}
 
 	rolledBack := revisionFailureResponse.Apply()
-	if err := txRepo.CreateFailureResponse(ctx, rolledBack); err != nil {
+	if err := txUow.Deployments().CreateFailureResponse(ctx, rolledBack); err != nil {
 		s.logger.Error("failed to create failure response for deployment", zap.Error(err), zap.String("deployment_id", deploymentID.String()))
 		return fmt.Errorf("failed to create failure response for deployment: %w", err)
 	}

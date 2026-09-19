@@ -24,7 +24,6 @@ import (
 	"github.com/mikhail5545/wasmforge/internal/database"
 	appmodel "github.com/mikhail5545/wasmforge/internal/models/app"
 	"gorm.io/gorm"
-	"gorm.io/gorm/clause"
 )
 
 //go:generate mockgen -destination=../../mocks/database/app/repository.go -package=app . Repository
@@ -41,10 +40,10 @@ type Repository interface {
 	Archive(ctx context.Context, id uuid.UUID, version int64) error
 	Restore(ctx context.Context, id uuid.UUID, version int64) error
 	Delete(ctx context.Context, id uuid.UUID, version int64) error
-	// LockForUpdate locks an app record for update.
-	// Only WithFields filter option is supported. Other filter options will be ignored.
-	LockForUpdate(ctx context.Context, id uuid.UUID, opt ...FilterOption) (*appmodel.App, error)
+	BatchArchive(ctx context.Context, opt ...FilterOption) (int64, error)
 	Update(ctx context.Context, fields []string, model *appmodel.App, id uuid.UUID, version int64) error
+	BatchRestore(ctx context.Context, opt ...FilterOption) (int64, error)
+	BatchDelete(ctx context.Context, opt ...FilterOption) (int64, error)
 }
 
 type repository struct {
@@ -103,28 +102,6 @@ func (r *repository) Delete(ctx context.Context, id uuid.UUID, version int64) er
 	return r.delete(ctx, id, version)
 }
 
-// LockForUpdate locks an app record for update.
-// Only WithFields filter option is supported. Other filter options will be ignored.
-func (r *repository) LockForUpdate(ctx context.Context, id uuid.UUID, opt ...FilterOption) (*appmodel.App, error) {
-	f := newFilter(opt...)
-
-	db := r.db.WithContext(ctx).
-		Unscoped().
-		Model(&appmodel.App{}).
-		Clauses(clause.Locking{Strength: "UPDATE"}).
-		Where("id = ?", id)
-
-	if len(f.Fields) > 0 {
-		db = db.Select(f.Fields)
-	}
-
-	var app appmodel.App
-	if err := db.First(&app).Error; err != nil {
-		return nil, database.MapGormError(err)
-	}
-	return &app, nil
-}
-
 func (r *repository) Update(ctx context.Context, fields []string, model *appmodel.App, id uuid.UUID, version int64) error {
 	if len(fields) == 0 {
 		return nil
@@ -153,4 +130,16 @@ func (r *repository) Update(ctx context.Context, fields []string, model *appmode
 		return database.ErrOptimisticLockConflict
 	}
 	return nil
+}
+
+func (r *repository) BatchArchive(ctx context.Context, opt ...FilterOption) (int64, error) {
+	return r.batchArchive(ctx, newFilter(opt...))
+}
+
+func (r *repository) BatchRestore(ctx context.Context, opt ...FilterOption) (int64, error) {
+	return r.batchRestore(ctx, newFilter(opt...))
+}
+
+func (r *repository) BatchDelete(ctx context.Context, opt ...FilterOption) (int64, error) {
+	return r.batchDelete(ctx, newFilter(opt...))
 }

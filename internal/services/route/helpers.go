@@ -20,11 +20,12 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"reflect"
 
 	"github.com/google/uuid"
 	"github.com/mikhail5545/wasmforge/internal/database"
 	routerepo "github.com/mikhail5545/wasmforge/internal/database/route"
-	methodrepo "github.com/mikhail5545/wasmforge/internal/database/route/method"
+	"github.com/mikhail5545/wasmforge/internal/database/uow"
 	inerrors "github.com/mikhail5545/wasmforge/internal/errors"
 	routemodel "github.com/mikhail5545/wasmforge/internal/models/route"
 	methodmodel "github.com/mikhail5545/wasmforge/internal/models/route/method"
@@ -42,7 +43,7 @@ func disambiguateIdentifier(cmd GetCommand) (routerepo.FilterOption, error) {
 	return nil, inerrors.NewInvalidArgumentError("Either ID or Path must be provided.")
 }
 
-func (s *Service) createMethods(ctx context.Context, txRepo methodrepo.Repository, routeID uuid.UUID, cmd CreateCommand) error {
+func (s *Service) createMethods(ctx context.Context, txUow uow.UnitOfWork, routeID uuid.UUID, cmd CreateCommand) error {
 	if len(cmd.Methods) == 0 {
 		return nil
 	}
@@ -68,7 +69,7 @@ func (s *Service) createMethods(ctx context.Context, txRepo methodrepo.Repositor
 		}
 		methods = append(methods, method)
 	}
-	if err := txRepo.Create(ctx, methods...); err != nil {
+	if err := txUow.RouteMethods().Create(ctx, methods...); err != nil {
 		if errors.Is(err, database.ErrDuplicatedKey) {
 			return inerrors.NewAlreadyExistsError("Route method with the same http method already exists for this route.")
 		}
@@ -78,8 +79,8 @@ func (s *Service) createMethods(ctx context.Context, txRepo methodrepo.Repositor
 	return nil
 }
 
-func (s *Service) getRoute(ctx context.Context, txRepo routerepo.Repository, id uuid.UUID) (*routemodel.Route, error) {
-	route, err := txRepo.Get(ctx, routerepo.WithIDs(id))
+func (s *Service) getRoute(ctx context.Context, txUow uow.UnitOfWork, id uuid.UUID) (*routemodel.Route, error) {
+	route, err := txUow.Routes().Get(ctx, routerepo.WithIDs(id))
 	if err != nil {
 		if errors.Is(err, database.ErrNotFound) {
 			return nil, inerrors.NewNotFoundError("Route not found.")
@@ -90,8 +91,8 @@ func (s *Service) getRoute(ctx context.Context, txRepo routerepo.Repository, id 
 	return route, nil
 }
 
-func (s *Service) refetchRoute(ctx context.Context, txRepo routerepo.Repository, id uuid.UUID) (*routemodel.Route, error) {
-	route, err := txRepo.Get(ctx, routerepo.WithIDs(id), routerepo.WithPreloads(routerepo.PreloadMethods))
+func (s *Service) refetchRoute(ctx context.Context, txUow uow.UnitOfWork, id uuid.UUID) (*routemodel.Route, error) {
+	route, err := txUow.Routes().Get(ctx, routerepo.WithIDs(id), routerepo.WithPreloads(routerepo.PreloadMethods))
 	if err != nil {
 		s.logger.Error("failed to refetch route", zap.String("route_id", id.String()), zap.Error(err))
 		return nil, fmt.Errorf("failed to refetch route: %w", err)
@@ -100,7 +101,6 @@ func (s *Service) refetchRoute(ctx context.Context, txRepo routerepo.Repository,
 }
 
 func applyPatch(route *routemodel.Route, cmd UpdateCommand) (*routemodel.Route, []string, error) {
-	fields := make([]string, 0)
 	candidate := *route
 
 	if cmd.Path.Set {
@@ -108,70 +108,75 @@ func applyPatch(route *routemodel.Route, cmd UpdateCommand) (*routemodel.Route, 
 			return nil, nil, fmt.Errorf("path cannot be set to nil")
 		}
 		candidate.Path = *cmd.Path.Value
-		fields = append(fields, "path")
 	}
 	if cmd.TargetURL.Set {
 		if cmd.TargetURL.Value == nil {
 			return nil, nil, fmt.Errorf("target_url cannot be set to nil")
 		}
 		candidate.TargetURL = *cmd.TargetURL.Value
-		fields = append(fields, "target_url")
 	}
 	if cmd.IdleConnTimeout.Set {
 		if cmd.IdleConnTimeout.Value == nil {
 			return nil, nil, fmt.Errorf("idle_conn_timeout cannot be set to nil")
 		}
 		candidate.IdleConnTimeout = *cmd.IdleConnTimeout.Value
-		fields = append(fields, "idle_conn_timeout")
 	}
 	if cmd.TLSHandshakeTimeout.Set {
 		if cmd.TLSHandshakeTimeout.Value == nil {
 			return nil, nil, fmt.Errorf("tls_handshake_timeout cannot be set to nil")
 		}
 		candidate.TLSHandshakeTimeout = *cmd.TLSHandshakeTimeout.Value
-		fields = append(fields, "tls_handshake_timeout")
 	}
 	if cmd.ExpectContinueTimeout.Set {
 		if cmd.ExpectContinueTimeout.Value == nil {
 			return nil, nil, fmt.Errorf("expect_continue_timeout cannot be set to nil")
 		}
 		candidate.ExpectContinueTimeout = *cmd.ExpectContinueTimeout.Value
-		fields = append(fields, "expect_continue_timeout")
 	}
 	if cmd.MaxIdleCons.Set {
 		candidate.MaxIdleCons = cmd.MaxIdleCons.Value
-		fields = append(fields, "max_idle_cons")
 	}
 	if cmd.MaxIdleConsPerHost.Set {
 		candidate.MaxIdleConsPerHost = cmd.MaxIdleConsPerHost.Value
-		fields = append(fields, "max_idle_cons_per_host")
 	}
 	if cmd.MaxConsPerHost.Set {
 		candidate.MaxConsPerHost = cmd.MaxConsPerHost.Value
-		fields = append(fields, "max_cons_per_host")
 	}
 	if cmd.ResponseHeaderTimeout.Set {
 		candidate.ResponseHeaderTimeout = cmd.ResponseHeaderTimeout.Value
-		fields = append(fields, "response_header_timeout")
 	}
 
-	return &candidate, fields, nil
+	return &candidate, diffRoutes(route, &candidate), nil
 }
 
-func extractIdentifier(req *routemodel.GetRequest) (opt routerepo.FilterOption, err error) {
-	if err := req.Validate(); err != nil {
-		return nil, inerrors.NewValidationErrorUndetailed(err)
+func diffRoutes(before, after *routemodel.Route) []string {
+	var fields []string
+	if before.Path != after.Path {
+		fields = append(fields, "path")
 	}
-	switch {
-	case req.ID != nil:
-		id, err := uuid.Parse(*req.ID)
-		if err != nil {
-			return nil, inerrors.NewInvalidArgumentErrorUndetailed(err)
-		}
-		return routerepo.WithIDs(id), nil
-	case req.Path != nil:
-		return routerepo.WithPaths(*req.Path), nil
-	default:
-		return nil, inerrors.NewInvalidArgumentErrorUndetailed("either id or path must be provided")
+	if before.TargetURL != after.TargetURL {
+		fields = append(fields, "target_url")
 	}
+	if before.IdleConnTimeout != after.IdleConnTimeout {
+		fields = append(fields, "idle_conn_timeout")
+	}
+	if before.TLSHandshakeTimeout != after.TLSHandshakeTimeout {
+		fields = append(fields, "tls_handshake_timeout")
+	}
+	if before.ExpectContinueTimeout != after.ExpectContinueTimeout {
+		fields = append(fields, "expect_continue_timeout")
+	}
+	if !reflect.DeepEqual(before.MaxIdleCons, after.MaxIdleCons) {
+		fields = append(fields, "max_idle_cons")
+	}
+	if !reflect.DeepEqual(before.MaxIdleConsPerHost, after.MaxIdleConsPerHost) {
+		fields = append(fields, "max_idle_cons_per_host")
+	}
+	if !reflect.DeepEqual(before.MaxConsPerHost, after.MaxConsPerHost) {
+		fields = append(fields, "max_cons_per_host")
+	}
+	if !reflect.DeepEqual(before.ResponseHeaderTimeout, after.ResponseHeaderTimeout) {
+		fields = append(fields, "response_header_timeout")
+	}
+	return fields
 }

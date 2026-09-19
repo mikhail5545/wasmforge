@@ -25,6 +25,7 @@ import (
 	apprepo "github.com/mikhail5545/wasmforge/internal/database/app"
 	versionrepo "github.com/mikhail5545/wasmforge/internal/database/app/version"
 	objectrepo "github.com/mikhail5545/wasmforge/internal/database/storage/object"
+	"github.com/mikhail5545/wasmforge/internal/database/uow"
 	serviceerrors "github.com/mikhail5545/wasmforge/internal/errors"
 	appmodel "github.com/mikhail5545/wasmforge/internal/models/app"
 	versionmodel "github.com/mikhail5545/wasmforge/internal/models/app/version"
@@ -32,8 +33,8 @@ import (
 	"go.uber.org/zap"
 )
 
-func (s *Service) getApp(ctx context.Context, txRepo apprepo.Repository, id uuid.UUID, opt ...apprepo.FilterOption) (*appmodel.App, error) {
-	app, err := txRepo.Get(ctx, append(opt, apprepo.WithIDs(id), apprepo.WithStatuses(appmodel.StatusActive, appmodel.StatusArchived))...)
+func (s *Service) getApp(ctx context.Context, txUow uow.UnitOfWork, id uuid.UUID, opt ...apprepo.FilterOption) (*appmodel.App, error) {
+	app, err := txUow.Apps().Get(ctx, append(opt, apprepo.WithIDs(id), apprepo.WithStatuses(appmodel.StatusActive, appmodel.StatusArchived))...)
 	if err != nil {
 		if errors.Is(err, database.ErrNotFound) {
 			return nil, serviceerrors.NewNotFoundError("App not found.")
@@ -44,8 +45,8 @@ func (s *Service) getApp(ctx context.Context, txRepo apprepo.Repository, id uuid
 	return app, nil
 }
 
-func (s *Service) getObject(ctx context.Context, txRepo objectrepo.Repository, id uuid.UUID) (*objectmodel.ArtifactObject, error) {
-	object, err := txRepo.Get(ctx, objectrepo.WithIDs(id))
+func (s *Service) getObject(ctx context.Context, txUow uow.UnitOfWork, id uuid.UUID) (*objectmodel.ArtifactObject, error) {
+	object, err := txUow.Objects().Get(ctx, objectrepo.WithIDs(id))
 	if err != nil {
 		if errors.Is(err, database.ErrNotFound) {
 			return nil, serviceerrors.NewNotFoundError("Artifact object not found.")
@@ -56,8 +57,8 @@ func (s *Service) getObject(ctx context.Context, txRepo objectrepo.Repository, i
 	return object, nil
 }
 
-func (s *Service) getVersion(ctx context.Context, txRepo versionrepo.Repository, id uuid.UUID) (*versionmodel.AppVersion, error) {
-	version, err := txRepo.Get(ctx, versionrepo.WithIDs(id))
+func (s *Service) getVersion(ctx context.Context, txUow uow.UnitOfWork, id uuid.UUID) (*versionmodel.AppVersion, error) {
+	version, err := txUow.AppVersions().Get(ctx, versionrepo.WithIDs(id))
 	if err != nil {
 		if errors.Is(err, database.ErrNotFound) {
 			return nil, serviceerrors.NewNotFoundError("App version not found.")
@@ -68,8 +69,8 @@ func (s *Service) getVersion(ctx context.Context, txRepo versionrepo.Repository,
 	return version, nil
 }
 
-func (s *Service) refetchVersion(ctx context.Context, txRepo versionrepo.Repository, id uuid.UUID) (*versionmodel.AppVersion, error) {
-	version, err := txRepo.Get(ctx, versionrepo.WithIDs(id))
+func (s *Service) refetchVersion(ctx context.Context, txUow uow.UnitOfWork, id uuid.UUID) (*versionmodel.AppVersion, error) {
+	version, err := txUow.AppVersions().Get(ctx, versionrepo.WithIDs(id))
 	if err != nil {
 		s.logger.Error("failed to refetch app version", zap.Error(err), zap.String("version_id", id.String()))
 		return nil, fmt.Errorf("failed to refetch app version: %w", err)

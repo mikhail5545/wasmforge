@@ -24,7 +24,7 @@ import (
 	"github.com/mikhail5545/wasmforge/internal/database"
 	deploymentrepo "github.com/mikhail5545/wasmforge/internal/database/deployment"
 	routerepo "github.com/mikhail5545/wasmforge/internal/database/route"
-	methodrepo "github.com/mikhail5545/wasmforge/internal/database/route/method"
+	"github.com/mikhail5545/wasmforge/internal/database/uow"
 	inerrors "github.com/mikhail5545/wasmforge/internal/errors"
 	routemodel "github.com/mikhail5545/wasmforge/internal/models/route"
 	"github.com/mikhail5545/wasmforge/internal/proxy"
@@ -32,38 +32,38 @@ import (
 )
 
 type Service struct {
-	routeRepo      routerepo.Repository
-	methodRepo     methodrepo.Repository
-	deploymentRepo deploymentrepo.Repository
-	rebuilder      proxy.Rebuilder
-	logger         *zap.Logger
+	uow        uow.UnitOfWork
+	transactor uow.Transactor
+	rebuilder  proxy.Rebuilder
+	logger     *zap.Logger
 }
 
 type ServiceParams struct {
-	RouteRepo      routerepo.Repository
-	MethodRepo     methodrepo.Repository
-	DeploymentRepo deploymentrepo.Repository
-	Rebuilder      proxy.Rebuilder
+	Rebuilder  proxy.Rebuilder
+	Uow        uow.UnitOfWork
+	Transactor uow.Transactor
 }
 
 func (s *Service) ConfigureRebuilder(rebuilder proxy.Rebuilder) { s.rebuilder = rebuilder }
 
 func New(params ServiceParams, logger *zap.Logger) *Service {
 	return &Service{
-		routeRepo:      params.RouteRepo,
-		methodRepo:     params.MethodRepo,
-		deploymentRepo: params.DeploymentRepo,
-		rebuilder:      params.Rebuilder,
-		logger:         logger.Named("route-service"),
+		rebuilder:  params.Rebuilder,
+		uow:        params.Uow,
+		transactor: params.Transactor,
+		logger:     logger.Named("route-service"),
 	}
 }
 
 func (s *Service) Get(ctx context.Context, cmd GetCommand) (*routemodel.Route, error) {
+	if err := cmd.Validate(); err != nil {
+		return nil, inerrors.NewValidationError("", err)
+	}
 	id, err := disambiguateIdentifier(cmd)
 	if err != nil {
 		return nil, err
 	}
-	route, err := s.routeRepo.Get(ctx, id)
+	route, err := s.uow.Routes().Get(ctx, id)
 	if err != nil {
 		if errors.Is(err, database.ErrNotFound) {
 			return nil, inerrors.NewNotFoundError("Route not found.")
@@ -78,7 +78,7 @@ func (s *Service) List(ctx context.Context, cmd ListCommand) ([]*routemodel.Rout
 	if err := cmd.Validate(); err != nil {
 		return nil, "", inerrors.NewValidationError("", err)
 	}
-	routes, token, err := s.routeRepo.List(ctx,
+	routes, token, err := s.uow.Routes().List(ctx,
 		routerepo.WithIDs(cmd.IDs...),
 		routerepo.WithPaths(cmd.Paths...),
 		routerepo.WithTargetURLs(cmd.TargetURLs...),
@@ -99,9 +99,7 @@ func (s *Service) Create(ctx context.Context, cmd CreateCommand) (*routemodel.Ro
 	}
 
 	var created *routemodel.Route
-	err := s.routeRepo.Transaction(ctx, func(txRepo routerepo.Repository) error {
-		txMethodRepo := s.methodRepo.WithTx(txRepo)
-
+	err := s.transactor.WithinTransaction(ctx, func(txUow uow.UnitOfWork) error {
 		route := &routemodel.Route{
 			Path:                  cmd.Path,
 			TargetURL:             cmd.TargetURL,
@@ -114,7 +112,7 @@ func (s *Service) Create(ctx context.Context, cmd CreateCommand) (*routemodel.Ro
 			ResponseHeaderTimeout: cmd.ResponseHeaderTimeout,
 		}
 
-		if err := txRepo.Create(ctx, route); err != nil {
+		if err := txUow.Routes().Create(ctx, route); err != nil {
 			if errors.Is(err, database.ErrDuplicatedKey) {
 				return inerrors.NewAlreadyExistsError("Route with the same path already exists.")
 			}
@@ -122,11 +120,11 @@ func (s *Service) Create(ctx context.Context, cmd CreateCommand) (*routemodel.Ro
 			return fmt.Errorf("failed to create route: %w", err)
 		}
 
-		if err := s.createMethods(ctx, txMethodRepo, route.ID, cmd); err != nil {
+		if err := s.createMethods(ctx, txUow, route.ID, cmd); err != nil {
 			return err
 		}
 
-		refetched, err := s.refetchRoute(ctx, txRepo, route.ID)
+		refetched, err := s.refetchRoute(ctx, txUow, route.ID)
 		if err != nil {
 			return err
 		}
@@ -145,8 +143,8 @@ func (s *Service) Update(ctx context.Context, cmd UpdateCommand) (*routemodel.Ro
 	}
 
 	var updated *routemodel.Route
-	err := s.routeRepo.Transaction(ctx, func(txRepo routerepo.Repository) error {
-		route, err := s.getRoute(ctx, txRepo, cmd.ID)
+	err := s.transactor.WithinTransaction(ctx, func(txUow uow.UnitOfWork) error {
+		route, err := s.getRoute(ctx, txUow, cmd.ID)
 		if err != nil {
 			return err
 		}
@@ -162,7 +160,7 @@ func (s *Service) Update(ctx context.Context, cmd UpdateCommand) (*routemodel.Ro
 			return inerrors.NewValidationError("Invalid route data.", err)
 		}
 
-		if err := txRepo.Update(ctx, fields, candidate, route.ID, route.Version); err != nil {
+		if err := txUow.Routes().Update(ctx, fields, candidate, route.ID, route.Version); err != nil {
 			if errors.Is(err, database.ErrDuplicatedKey) {
 				return inerrors.NewAlreadyExistsError("Route with the same path already exists.")
 			}
@@ -173,7 +171,7 @@ func (s *Service) Update(ctx context.Context, cmd UpdateCommand) (*routemodel.Ro
 			return fmt.Errorf("failed to update route: %w", err)
 		}
 
-		updated, err = s.refetchRoute(ctx, txRepo, route.ID)
+		updated, err = s.refetchRoute(ctx, txUow, route.ID)
 		return err
 	})
 	if err != nil {
@@ -188,8 +186,8 @@ func (s *Service) Enable(ctx context.Context, cmd EnableCommand) (*routemodel.Ro
 	}
 
 	var enabled *routemodel.Route
-	err := s.routeRepo.Transaction(ctx, func(txRepo routerepo.Repository) error {
-		route, err := s.getRoute(ctx, txRepo, cmd.ID)
+	err := s.transactor.WithinTransaction(ctx, func(txUow uow.UnitOfWork) error {
+		route, err := s.getRoute(ctx, txUow, cmd.ID)
 		if err != nil {
 			return err
 		}
@@ -197,7 +195,7 @@ func (s *Service) Enable(ctx context.Context, cmd EnableCommand) (*routemodel.Ro
 			return inerrors.NewConflictError("Route is already enabled.")
 		}
 
-		if err := txRepo.Enable(ctx, route.ID, route.Version); err != nil {
+		if err := txUow.Routes().Enable(ctx, route.ID, route.Version); err != nil {
 			if errors.Is(err, database.ErrOptimisticLockConflict) {
 				return inerrors.NewConflictError("Route has been modified by another process, please retry.")
 			}
@@ -205,7 +203,7 @@ func (s *Service) Enable(ctx context.Context, cmd EnableCommand) (*routemodel.Ro
 			return fmt.Errorf("failed to mark route as enabled: %w", err)
 		}
 
-		refetched, err := s.refetchRoute(ctx, txRepo, route.ID)
+		refetched, err := s.refetchRoute(ctx, txUow, route.ID)
 		if err != nil {
 			return err
 		}
@@ -230,8 +228,8 @@ func (s *Service) Disable(ctx context.Context, cmd DisableCommand) (*routemodel.
 	}
 
 	var disabled *routemodel.Route
-	err := s.routeRepo.Transaction(ctx, func(txRepo routerepo.Repository) error {
-		route, err := s.getRoute(ctx, txRepo, cmd.ID)
+	err := s.transactor.WithinTransaction(ctx, func(txUow uow.UnitOfWork) error {
+		route, err := s.getRoute(ctx, txUow, cmd.ID)
 		if err != nil {
 			return err
 		}
@@ -244,7 +242,7 @@ func (s *Service) Disable(ctx context.Context, cmd DisableCommand) (*routemodel.
 			return fmt.Errorf("failed to disassemble route for disabling: %w", err)
 		}
 
-		if err := txRepo.Disable(ctx, route.ID, route.Version); err != nil {
+		if err := txUow.Routes().Disable(ctx, route.ID, route.Version); err != nil {
 			if errors.Is(err, database.ErrOptimisticLockConflict) {
 				return inerrors.NewConflictError("Route has been modified by another process, please retry.")
 			}
@@ -252,7 +250,7 @@ func (s *Service) Disable(ctx context.Context, cmd DisableCommand) (*routemodel.
 			return fmt.Errorf("failed to mark route as disabled: %w", err)
 		}
 
-		refetched, err := s.refetchRoute(ctx, txRepo, route.ID)
+		refetched, err := s.refetchRoute(ctx, txUow, route.ID)
 		if err != nil {
 			return err
 		}
@@ -269,10 +267,8 @@ func (s *Service) Delete(ctx context.Context, cmd DeleteCommand) error {
 	if err := cmd.Validate(); err != nil {
 		return inerrors.NewValidationError("", err)
 	}
-	return s.routeRepo.Transaction(ctx, func(txRepo routerepo.Repository) error {
-		txDeploymentRepo := s.deploymentRepo.WithTx(txRepo)
-
-		route, err := s.getRoute(ctx, txRepo, cmd.ID)
+	return s.transactor.WithinTransaction(ctx, func(txUow uow.UnitOfWork) error {
+		route, err := s.getRoute(ctx, txUow, cmd.ID)
 		if err != nil {
 			return err
 		}
@@ -280,7 +276,7 @@ func (s *Service) Delete(ctx context.Context, cmd DeleteCommand) error {
 			return inerrors.NewConflictError("Cannot delete an enabled route, please disable it first.")
 		}
 
-		activeDeployments, err := txDeploymentRepo.Count(ctx, deploymentrepo.WithRouteIDs(route.ID), deploymentrepo.WithEnabled(true))
+		activeDeployments, err := txUow.Deployments().Count(ctx, deploymentrepo.WithRouteIDs(route.ID), deploymentrepo.WithEnabled(true))
 		if err != nil {
 			s.logger.Error("failed to count active deployments for route", zap.String("route_id", route.ID.String()), zap.Error(err))
 			return fmt.Errorf("failed to count active deployments for route: %w", err)
@@ -289,12 +285,12 @@ func (s *Service) Delete(ctx context.Context, cmd DeleteCommand) error {
 			return inerrors.NewConflictError("Cannot delete route with active deployments.")
 		}
 
-		if _, err := txDeploymentRepo.BatchDelete(ctx, deploymentrepo.WithRouteIDs(route.ID), deploymentrepo.WithForceBatch()); err != nil {
+		if _, err := txUow.Deployments().BatchDelete(ctx, deploymentrepo.WithRouteIDs(route.ID), deploymentrepo.WithForceBatch()); err != nil {
 			s.logger.Error("failed to delete deployments for route", zap.String("route_id", route.ID.String()), zap.Error(err))
 			return fmt.Errorf("failed to delete deployments for route: %w", err)
 		}
 
-		if err := txRepo.Delete(ctx, route.ID, route.Version); err != nil {
+		if err := txUow.Routes().Delete(ctx, route.ID, route.Version); err != nil {
 			if errors.Is(err, database.ErrOptimisticLockConflict) {
 				return inerrors.NewConflictError("Route has been modified by another process, please retry.")
 			}

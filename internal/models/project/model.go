@@ -45,6 +45,8 @@ type Project struct {
 	Description *string `gorm:"type:text" json:"description,omitempty"`
 	Icon        *string `gorm:"type:varchar(256)" json:"icon,omitempty"`
 
+	Version int64 `gorm:"default:0;not null" json:"-"`
+
 	Status Status `gorm:"type:varchar(32);not null;default:'active'" json:"status"`
 
 	Metadata datatypes.JSON `gorm:"type:jsonb;default:'{}'" json:"metadata,omitempty"`

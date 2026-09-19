@@ -23,7 +23,7 @@ import (
 	"github.com/mikhail5545/wasmforge/internal/database"
 	apprepo "github.com/mikhail5545/wasmforge/internal/database/app"
 	versionrepo "github.com/mikhail5545/wasmforge/internal/database/app/version"
-	objectrepo "github.com/mikhail5545/wasmforge/internal/database/storage/object"
+	"github.com/mikhail5545/wasmforge/internal/database/uow"
 	serviceerrors "github.com/mikhail5545/wasmforge/internal/errors"
 	appmodel "github.com/mikhail5545/wasmforge/internal/models/app"
 	versionmodel "github.com/mikhail5545/wasmforge/internal/models/app/version"
@@ -32,24 +32,21 @@ import (
 )
 
 type Service struct {
-	appVersionRepo versionrepo.Repository
-	appRepo        apprepo.Repository
-	objectRepo     objectrepo.Repository
-	logger         *zap.Logger
+	uow        uow.UnitOfWork
+	transactor uow.Transactor
+	logger     *zap.Logger
 }
 
 type ServiceParams struct {
-	AppVersionRepo versionrepo.Repository
-	AppRepo        apprepo.Repository
-	ObjectRepo     objectrepo.Repository
+	Uow        uow.UnitOfWork
+	Transactor uow.Transactor
 }
 
 func New(params ServiceParams, logger *zap.Logger) *Service {
 	return &Service{
-		appVersionRepo: params.AppVersionRepo,
-		appRepo:        params.AppRepo,
-		objectRepo:     params.ObjectRepo,
-		logger:         logger.Named("app-version-service"),
+		uow:        params.Uow,
+		transactor: params.Transactor,
+		logger:     logger.Named("app-version-service"),
 	}
 }
 
@@ -64,7 +61,7 @@ func (s *Service) Get(ctx context.Context, cmd GetCommand) (*versionmodel.AppVer
 	}
 	opt = append(opt, versionrepo.WithPreloads(versionrepo.PreloadArtifact))
 
-	version, err := s.appVersionRepo.Get(ctx, opt...)
+	version, err := s.uow.AppVersions().Get(ctx, opt...)
 	if err != nil {
 		s.logger.Error("failed to get app version", zap.Error(err))
 		return nil, fmt.Errorf("failed to get app version: %w", err)
@@ -87,7 +84,7 @@ func (s *Service) List(ctx context.Context, cmd ListCommand) ([]*versionmodel.Ap
 		versionrepo.WithPagination(cmd.PageSize, cmd.PageToken),
 		versionrepo.WithPreloads(versionrepo.PreloadArtifact),
 	}
-	versions, nextPageToken, err := s.appVersionRepo.List(ctx, opt...)
+	versions, nextPageToken, err := s.uow.AppVersions().List(ctx, opt...)
 	if err != nil {
 		s.logger.Error("failed to list app versions", zap.Error(err))
 		return nil, "", fmt.Errorf("failed to list app versions: %w", err)
@@ -101,11 +98,8 @@ func (s *Service) Create(ctx context.Context, cmd CreateCommand) (*versionmodel.
 	}
 
 	var created *versionmodel.AppVersion
-	err := s.appVersionRepo.Transaction(ctx, func(txRepo versionrepo.Repository) error {
-		txAppRepo := s.appRepo.WithTx(txRepo)
-		txObjectRepo := s.objectRepo.WithTx(txRepo)
-
-		app, err := s.getApp(ctx, txAppRepo, cmd.AppID, apprepo.WithFields("id", "status"))
+	err := s.transactor.WithinTransaction(ctx, func(txUow uow.UnitOfWork) error {
+		app, err := s.getApp(ctx, txUow, cmd.AppID, apprepo.WithFields("id", "status"))
 		if err != nil {
 			return err
 		}
@@ -113,7 +107,7 @@ func (s *Service) Create(ctx context.Context, cmd CreateCommand) (*versionmodel.
 			return serviceerrors.NewConflictError("Cannot create version for archived app.")
 		}
 
-		object, err := s.getObject(ctx, txObjectRepo, cmd.ArtifactObjectID)
+		object, err := s.getObject(ctx, txUow, cmd.ArtifactObjectID)
 		if err != nil {
 			return err
 		}
@@ -125,7 +119,7 @@ func (s *Service) Create(ctx context.Context, cmd CreateCommand) (*versionmodel.
 			AppID:   cmd.AppID,
 			Version: cmd.Version,
 		}
-		if err := txRepo.Create(ctx, version); err != nil {
+		if err := txUow.AppVersions().Create(ctx, version); err != nil {
 			if errors.Is(err, database.ErrDuplicatedKey) {
 				return serviceerrors.NewAlreadyExistsError("Version already exists for this app.")
 			}
@@ -139,14 +133,14 @@ func (s *Service) Create(ctx context.Context, cmd CreateCommand) (*versionmodel.
 			Kind:             cmd.Kind,
 			Entrypoint:       cmd.Entrypoint,
 		}
-		if err := txRepo.CreateArtifact(ctx, artifact); err != nil {
+		if err := txUow.AppVersions().CreateArtifact(ctx, artifact); err != nil {
 			s.logger.Error("failed to create app version artifact", zap.Error(err),
 				zap.String("app_version_id", version.ID.String()),
 				zap.String("artifact_object_id", cmd.ArtifactObjectID.String()))
 			return fmt.Errorf("failed to create app version artifact: %w", err)
 		}
 
-		created, err = s.refetchVersion(ctx, txRepo, version.ID)
+		created, err = s.refetchVersion(ctx, txUow, version.ID)
 		return err
 	})
 	if err != nil {
@@ -160,15 +154,13 @@ func (s *Service) Delete(ctx context.Context, cmd DeleteCommand) error {
 		return serviceerrors.NewValidationError("", err)
 	}
 
-	return s.appVersionRepo.Transaction(ctx, func(txRepo versionrepo.Repository) error {
-		txAppRepo := s.appRepo.WithTx(txRepo)
-
-		version, err := s.getVersion(ctx, txRepo, cmd.ID)
+	return s.transactor.WithinTransaction(ctx, func(txUow uow.UnitOfWork) error {
+		version, err := s.getVersion(ctx, txUow, cmd.ID)
 		if err != nil {
 			return err
 		}
 
-		app, err := s.getApp(ctx, txAppRepo, version.AppID, apprepo.WithFields("id", "status"))
+		app, err := s.getApp(ctx, txUow, version.AppID, apprepo.WithFields("id", "status"))
 		if err != nil {
 			return err
 		}
@@ -176,7 +168,7 @@ func (s *Service) Delete(ctx context.Context, cmd DeleteCommand) error {
 			return serviceerrors.NewConflictError("Cannot delete version for non-archived app.")
 		}
 
-		if err := txRepo.Delete(ctx, versionrepo.WithIDs(version.ID)); err != nil {
+		if err := txUow.AppVersions().Delete(ctx, versionrepo.WithIDs(version.ID)); err != nil {
 			s.logger.Error("failed to delete app version", zap.Error(err), zap.String("app_version_id", version.ID.String()))
 			return fmt.Errorf("failed to delete app version: %w", err)
 		}

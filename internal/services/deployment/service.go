@@ -21,11 +21,7 @@ import (
 	"net/http"
 
 	"github.com/google/uuid"
-	apprepo "github.com/mikhail5545/wasmforge/internal/database/app"
-	versionrepo "github.com/mikhail5545/wasmforge/internal/database/app/version"
-	deploymentrepo "github.com/mikhail5545/wasmforge/internal/database/deployment"
-	revisionrepo "github.com/mikhail5545/wasmforge/internal/database/deployment/revision"
-	objectrepo "github.com/mikhail5545/wasmforge/internal/database/storage/object"
+	"github.com/mikhail5545/wasmforge/internal/database/uow"
 	"github.com/mikhail5545/wasmforge/internal/proxy"
 	"github.com/mikhail5545/wasmforge/internal/proxy/pipeline"
 	"github.com/mikhail5545/wasmforge/internal/runtime/core"
@@ -33,36 +29,27 @@ import (
 )
 
 type Service struct {
-	deploymentRepo deploymentrepo.Repository
-	appRepo        apprepo.Repository
-	revisionRepo   revisionrepo.Repository
-	objectRepo     objectrepo.Repository
-	appVersionRepo versionrepo.Repository
-	compiler       pipeline.Compiler
-	rebuilder      proxy.Rebuilder
-	logger         *zap.Logger
+	uow        uow.UnitOfWork
+	transactor uow.Transactor
+	compiler   pipeline.Compiler
+	rebuilder  proxy.Rebuilder
+	logger     *zap.Logger
 }
 
 func (s *Service) ConfigureRebuilder(rebuilder proxy.Rebuilder) { s.rebuilder = rebuilder }
 
 type ServiceParams struct {
-	DeploymentRepo deploymentrepo.Repository
-	AppRepo        apprepo.Repository
-	RevisionRepo   revisionrepo.Repository
-	ObjectRepo     objectrepo.Repository
-	AppVersionRepo versionrepo.Repository
-	Runtime        core.Runtime
+	Runtime    core.Runtime
+	Uow        uow.UnitOfWork
+	Transactor uow.Transactor
 }
 
 func New(params ServiceParams, logger *zap.Logger) *Service {
 	return &Service{
-		deploymentRepo: params.DeploymentRepo,
-		appRepo:        params.AppRepo,
-		revisionRepo:   params.RevisionRepo,
-		objectRepo:     params.ObjectRepo,
-		appVersionRepo: params.AppVersionRepo,
-		compiler:       pipeline.Compiler{Runtime: params.Runtime},
-		logger:         logger.Named("deployment-service"),
+		uow:        params.Uow,
+		transactor: params.Transactor,
+		compiler:   pipeline.Compiler{Runtime: params.Runtime},
+		logger:     logger.Named("deployment-service"),
 	}
 }
 

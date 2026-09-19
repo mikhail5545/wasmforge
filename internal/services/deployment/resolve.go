@@ -44,7 +44,7 @@ type ResolvedDeployment struct {
 }
 
 func (s *Service) listResolvedByRoute(ctx context.Context, routeID uuid.UUID) ([]ResolvedDeployment, error) {
-	deployments, err := s.deploymentRepo.UnpaginatedList(ctx,
+	deployments, err := s.uow.Deployments().UnpaginatedList(ctx,
 		deploymentrepo.WithRouteIDs(routeID),
 		deploymentrepo.WithEnabled(true),
 		deploymentrepo.WithPreloads(deploymentrepo.PreloadExecutionLimits, deploymentrepo.PreloadFailureResponse),
@@ -116,7 +116,7 @@ func (s *Service) listResolvedByRoute(ctx context.Context, routeID uuid.UUID) ([
 		}
 	}
 
-	unresolvedVersions, err := s.appVersionRepo.UnpaginatedList(ctx, versionrepo.WithAppIDs(unresolvedAppIDs...))
+	unresolvedVersions, err := s.uow.AppVersions().UnpaginatedList(ctx, versionrepo.WithAppIDs(unresolvedAppIDs...))
 	if err != nil {
 		s.logger.Error("failed to list all app versions by app IDs", zap.Error(err))
 		return nil, fmt.Errorf("list all app versions by app IDs: %w", err)
@@ -252,7 +252,7 @@ func (s *Service) resolveVersion(
 }
 
 func (s *Service) getMappedApps(ctx context.Context, appIDs []uuid.UUID) (map[uuid.UUID]*appmodel.App, error) {
-	apps, err := s.appRepo.UnpaginatedList(ctx, apprepo.WithIDs(appIDs...), apprepo.WithStatuses(appmodel.StatusActive))
+	apps, err := s.uow.Apps().UnpaginatedList(ctx, apprepo.WithIDs(appIDs...), apprepo.WithStatuses(appmodel.StatusActive))
 	if err != nil {
 		s.logger.Error("failed to list apps by IDs", zap.Error(err))
 		return nil, fmt.Errorf("list apps by IDs: %w", err)
@@ -265,7 +265,7 @@ func (s *Service) getMappedApps(ctx context.Context, appIDs []uuid.UUID) (map[uu
 }
 
 func (s *Service) getMappedVersions(ctx context.Context, versionIDs []uuid.UUID) (map[uuid.UUID]*versionmodel.AppVersion, error) {
-	versions, err := s.appVersionRepo.UnpaginatedList(ctx, versionrepo.WithIDs(versionIDs...), versionrepo.WithPreloads(versionrepo.PreloadArtifact))
+	versions, err := s.uow.AppVersions().UnpaginatedList(ctx, versionrepo.WithIDs(versionIDs...), versionrepo.WithPreloads(versionrepo.PreloadArtifact))
 	if err != nil {
 		s.logger.Error("failed to list app versions by IDs", zap.Error(err))
 		return nil, fmt.Errorf("list app versions by IDs: %w", err)
@@ -278,7 +278,7 @@ func (s *Service) getMappedVersions(ctx context.Context, versionIDs []uuid.UUID)
 }
 
 func (s *Service) getMappedArtifactObjects(ctx context.Context, artifactIDs []uuid.UUID) (map[uuid.UUID]*objectmodel.ArtifactObject, error) {
-	objects, err := s.objectRepo.UnpaginatedList(ctx, objectrepo.WithIDs(artifactIDs...))
+	objects, err := s.uow.Objects().UnpaginatedList(ctx, objectrepo.WithIDs(artifactIDs...))
 	if err != nil {
 		s.logger.Error("failed to list artifacts by IDs", zap.Error(err))
 		return nil, fmt.Errorf("list artifacts by IDs: %w", err)
@@ -291,7 +291,7 @@ func (s *Service) getMappedArtifactObjects(ctx context.Context, artifactIDs []uu
 }
 
 func (s *Service) getMappedVersionArtifacts(ctx context.Context, versionIDs uuid.UUIDs) (map[uuid.UUID]*versionmodel.AppVersionArtifact, error) {
-	versionArtifacts, err := s.appVersionRepo.ListArtifacts(ctx, versionIDs...)
+	versionArtifacts, err := s.uow.AppVersions().ListArtifacts(ctx, versionIDs...)
 	if err != nil {
 		s.logger.Error("failed to list app version artifacts", zap.Error(err))
 		return nil, fmt.Errorf("failed to list app version artifacts: %w", err)

@@ -17,11 +17,15 @@ package uow
 
 import (
 	apprepo "github.com/mikhail5545/wasmforge/internal/database/app"
+	versionrepo "github.com/mikhail5545/wasmforge/internal/database/app/version"
 	deploymentrepo "github.com/mikhail5545/wasmforge/internal/database/deployment"
+	revisionrepo "github.com/mikhail5545/wasmforge/internal/database/deployment/revision"
 	projectrepo "github.com/mikhail5545/wasmforge/internal/database/project"
 	configrepo "github.com/mikhail5545/wasmforge/internal/database/proxy/config"
+	statsrepo "github.com/mikhail5545/wasmforge/internal/database/proxy/stats"
 	routerepo "github.com/mikhail5545/wasmforge/internal/database/route"
 	"github.com/mikhail5545/wasmforge/internal/database/route/auth"
+	methodrepo "github.com/mikhail5545/wasmforge/internal/database/route/method"
 	entryrepo "github.com/mikhail5545/wasmforge/internal/database/storage/crypto/entry"
 	materialrepo "github.com/mikhail5545/wasmforge/internal/database/storage/crypto/material"
 	objectrepo "github.com/mikhail5545/wasmforge/internal/database/storage/object"
@@ -30,44 +34,60 @@ import (
 
 func New(db *gorm.DB) UnitOfWork {
 	return &unitOfWork{
-		routes:          routerepo.New(db),
-		deployments:     deploymentrepo.New(db),
-		authConfigs:     auth.New(db),
-		apps:            apprepo.New(db),
-		projects:        projectrepo.New(db),
-		cryptoMaterials: materialrepo.New(db),
-		cryptoEntries:   entryrepo.New(db),
-		objects:         objectrepo.New(db),
-		config:          configrepo.New(db),
+		routes:              routerepo.New(db),
+		routeMethods:        methodrepo.New(db),
+		deployments:         deploymentrepo.New(db),
+		deploymentRevisions: revisionrepo.New(db),
+		authConfigs:         auth.New(db),
+		apps:                apprepo.New(db),
+		appVersions:         versionrepo.New(db),
+		projects:            projectrepo.New(db),
+		cryptoMaterials:     materialrepo.New(db),
+		cryptoEntries:       entryrepo.New(db),
+		objects:             objectrepo.New(db),
+		config:              configrepo.New(db),
+		stats:               statsrepo.New(db),
 	}
 }
 
 type UnitOfWork interface {
 	Routes() routerepo.Repository
+	RouteMethods() methodrepo.Repository
 	Deployments() deploymentrepo.Repository
+	DeploymentRevisions() revisionrepo.Repository
 	AuthConfig() auth.Repository
 	Apps() apprepo.Repository
+	AppVersions() versionrepo.Repository
 	Projects() projectrepo.Repository
 	CryptoMaterials() materialrepo.Repository
 	CryptoEntries() entryrepo.Repository
 	Objects() objectrepo.Repository
 	Config() configrepo.Repository
+	Stats() statsrepo.Repository
 }
 
 type unitOfWork struct {
-	routes          routerepo.Repository
-	deployments     deploymentrepo.Repository
-	authConfigs     auth.Repository
-	apps            apprepo.Repository
-	projects        projectrepo.Repository
-	cryptoMaterials materialrepo.Repository
-	cryptoEntries   entryrepo.Repository
-	objects         objectrepo.Repository
-	config          configrepo.Repository
+	routes              routerepo.Repository
+	routeMethods        methodrepo.Repository
+	deployments         deploymentrepo.Repository
+	deploymentRevisions revisionrepo.Repository
+	authConfigs         auth.Repository
+	apps                apprepo.Repository
+	appVersions         versionrepo.Repository
+	projects            projectrepo.Repository
+	cryptoMaterials     materialrepo.Repository
+	cryptoEntries       entryrepo.Repository
+	objects             objectrepo.Repository
+	config              configrepo.Repository
+	stats               statsrepo.Repository
 }
 
 func (u *unitOfWork) Routes() routerepo.Repository {
 	return u.routes
+}
+
+func (u *unitOfWork) RouteMethods() methodrepo.Repository {
+	return u.routeMethods
 }
 
 func (u *unitOfWork) Deployments() deploymentrepo.Repository {
@@ -80,6 +100,10 @@ func (u *unitOfWork) AuthConfig() auth.Repository {
 
 func (u *unitOfWork) Apps() apprepo.Repository {
 	return u.apps
+}
+
+func (u *unitOfWork) AppVersions() versionrepo.Repository {
+	return u.appVersions
 }
 
 func (u *unitOfWork) Projects() projectrepo.Repository {
@@ -100,4 +124,12 @@ func (u *unitOfWork) Objects() objectrepo.Repository {
 
 func (u *unitOfWork) Config() configrepo.Repository {
 	return u.config
+}
+
+func (u *unitOfWork) DeploymentRevisions() revisionrepo.Repository {
+	return u.deploymentRevisions
+}
+
+func (u *unitOfWork) Stats() statsrepo.Repository {
+	return u.stats
 }

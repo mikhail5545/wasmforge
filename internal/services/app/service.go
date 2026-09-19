@@ -9,7 +9,7 @@ import (
 	apprepo "github.com/mikhail5545/wasmforge/internal/database/app"
 	versionrepo "github.com/mikhail5545/wasmforge/internal/database/app/version"
 	deploymentrepo "github.com/mikhail5545/wasmforge/internal/database/deployment"
-	projectrepo "github.com/mikhail5545/wasmforge/internal/database/project"
+	"github.com/mikhail5545/wasmforge/internal/database/uow"
 	serviceerrors "github.com/mikhail5545/wasmforge/internal/errors"
 	appmodel "github.com/mikhail5545/wasmforge/internal/models/app"
 	projectmodel "github.com/mikhail5545/wasmforge/internal/models/project"
@@ -18,27 +18,21 @@ import (
 )
 
 type Service struct {
-	appRepo        apprepo.Repository
-	appVersionRepo versionrepo.Repository
-	projectRepo    projectrepo.Repository
-	deploymentRepo deploymentrepo.Repository
-	logger         *zap.Logger
+	uow        uow.UnitOfWork
+	transactor uow.Transactor
+	logger     *zap.Logger
 }
 
 type ServiceParams struct {
-	AppRepo        apprepo.Repository
-	AppVersionRepo versionrepo.Repository
-	ProjectRepo    projectrepo.Repository
-	DeploymentRepo deploymentrepo.Repository
+	Uow        uow.UnitOfWork
+	Transactor uow.Transactor
 }
 
 func New(params ServiceParams, logger *zap.Logger) *Service {
 	return &Service{
-		appRepo:        params.AppRepo,
-		appVersionRepo: params.AppVersionRepo,
-		projectRepo:    params.ProjectRepo,
-		deploymentRepo: params.DeploymentRepo,
-		logger:         logger.Named("app-service"),
+		uow:        params.Uow,
+		transactor: params.Transactor,
+		logger:     logger.Named("app-service"),
 	}
 }
 
@@ -52,7 +46,7 @@ func (s *Service) Get(ctx context.Context, cmd GetCommand) (*appmodel.App, error
 		return nil, serviceerrors.NewValidationError("", err)
 	}
 	opt = append(opt, apprepo.WithStatuses(cmd.Statuses...))
-	app, err := s.appRepo.Get(ctx, opt...)
+	app, err := s.uow.Apps().Get(ctx, opt...)
 	if err != nil {
 		if errors.Is(err, database.ErrNotFound) {
 			return nil, serviceerrors.NewNotFoundError("App not found.")
@@ -78,7 +72,7 @@ func (s *Service) List(ctx context.Context, cmd ListCommand) ([]*appmodel.App, s
 		apprepo.WithOrder(cmd.OrderField, cmd.OrderDirection),
 	}
 
-	apps, nextPageToken, err := s.appRepo.List(ctx, opt...)
+	apps, nextPageToken, err := s.uow.Apps().List(ctx, opt...)
 	if err != nil {
 		s.logger.Error("failed to list apps", zap.Error(err))
 		return nil, "", fmt.Errorf("failed to list apps: %w", err)
@@ -92,10 +86,9 @@ func (s *Service) Create(ctx context.Context, cmd CreateCommand) (*appmodel.App,
 	}
 
 	var created *appmodel.App
-	err := s.appRepo.Transaction(ctx, func(txRepo apprepo.Repository) error {
-		txProjectRepo := s.projectRepo.WithTx(txRepo)
+	err := s.transactor.WithinTransaction(ctx, func(txUow uow.UnitOfWork) error {
 
-		project, err := s.getProject(ctx, txProjectRepo, cmd.ProjectID)
+		project, err := s.getProject(ctx, txUow, cmd.ProjectID)
 		if err != nil {
 			return err
 		}
@@ -113,7 +106,7 @@ func (s *Service) Create(ctx context.Context, cmd CreateCommand) (*appmodel.App,
 			Type:        cmd.Type,
 			Status:      appmodel.StatusActive,
 		}
-		if err := txRepo.Create(ctx, app); err != nil {
+		if err := txUow.Apps().Create(ctx, app); err != nil {
 			if errors.Is(err, database.ErrDuplicatedKey) {
 				return serviceerrors.NewConflictError("App with the same slug already exists in the project.")
 			}
@@ -121,7 +114,7 @@ func (s *Service) Create(ctx context.Context, cmd CreateCommand) (*appmodel.App,
 			return fmt.Errorf("failed to create app: %w", err)
 		}
 
-		created, err = s.refetchApp(ctx, txRepo, app.ID)
+		created, err = s.refetchApp(ctx, txUow, app.ID)
 		return err
 	})
 	if err != nil {
@@ -136,10 +129,8 @@ func (s *Service) Update(ctx context.Context, cmd UpdateCommand) (*appmodel.App,
 	}
 
 	var updated *appmodel.App
-	err := s.appRepo.Transaction(ctx, func(txRepo apprepo.Repository) error {
-		txProjectRepo := s.projectRepo.WithTx(txRepo)
-
-		app, err := s.getApp(ctx, txRepo, cmd.ID)
+	err := s.transactor.WithinTransaction(ctx, func(txUow uow.UnitOfWork) error {
+		app, err := s.getApp(ctx, txUow, cmd.ID)
 		if err != nil {
 			return err
 		}
@@ -147,7 +138,7 @@ func (s *Service) Update(ctx context.Context, cmd UpdateCommand) (*appmodel.App,
 			return serviceerrors.NewConflictError("App is archived and cannot be modified.")
 		}
 
-		project, err := s.getProject(ctx, txProjectRepo, app.ProjectID)
+		project, err := s.getProject(ctx, txUow, app.ProjectID)
 		if err != nil {
 			return err
 		}
@@ -163,7 +154,7 @@ func (s *Service) Update(ctx context.Context, cmd UpdateCommand) (*appmodel.App,
 			return serviceerrors.NewValidationError("Failed to validate updated app.", err)
 		}
 
-		if err := txRepo.Update(ctx, fields, candidate, app.ID, app.Version); err != nil {
+		if err := txUow.Apps().Update(ctx, fields, candidate, app.ID, app.Version); err != nil {
 			if errors.Is(err, database.ErrDuplicatedKey) {
 				return serviceerrors.NewAlreadyExistsError("App with the same slug already exists in the project.")
 			}
@@ -174,7 +165,7 @@ func (s *Service) Update(ctx context.Context, cmd UpdateCommand) (*appmodel.App,
 			return fmt.Errorf("failed to update app: %w", err)
 		}
 
-		updated, err = s.refetchApp(ctx, txRepo, app.ID)
+		updated, err = s.refetchApp(ctx, txUow, app.ID)
 		return err
 	})
 	if err != nil {
@@ -189,10 +180,8 @@ func (s *Service) Archive(ctx context.Context, cmd ArchiveCommand) (*appmodel.Ap
 	}
 
 	var archived *appmodel.App
-	err := s.appRepo.Transaction(ctx, func(txRepo apprepo.Repository) error {
-		txDeploymentRepo := s.deploymentRepo.WithTx(txRepo)
-
-		app, err := s.getApp(ctx, txRepo, cmd.ID)
+	err := s.transactor.WithinTransaction(ctx, func(txUow uow.UnitOfWork) error {
+		app, err := s.getApp(ctx, txUow, cmd.ID)
 		if err != nil {
 			return err
 		}
@@ -200,7 +189,7 @@ func (s *Service) Archive(ctx context.Context, cmd ArchiveCommand) (*appmodel.Ap
 			return serviceerrors.NewConflictError("App is already archived.")
 		}
 
-		enabledDeployments, err := txDeploymentRepo.Count(ctx, deploymentrepo.WithAppIDs(app.ID), deploymentrepo.WithEnabled(true))
+		enabledDeployments, err := txUow.Deployments().Count(ctx, deploymentrepo.WithAppIDs(app.ID), deploymentrepo.WithEnabled(true))
 		if err != nil {
 			s.logger.Error("failed to count enabled deployments for app", zap.Error(err), zap.String("app_id", app.ID.String()))
 			return fmt.Errorf("failed to count enabled deployments for app: %w", err)
@@ -209,7 +198,7 @@ func (s *Service) Archive(ctx context.Context, cmd ArchiveCommand) (*appmodel.Ap
 			return serviceerrors.NewConflictError(fmt.Sprintf("Cannot archive app with %d enabled deployments.", enabledDeployments))
 		}
 
-		if err := txRepo.Archive(ctx, app.ID, app.Version); err != nil {
+		if err := txUow.Apps().Archive(ctx, app.ID, app.Version); err != nil {
 			if errors.Is(err, database.ErrOptimisticLockConflict) {
 				return serviceerrors.NewConflictError("App has been modified by another process. Please refresh and retry.")
 			}
@@ -217,7 +206,7 @@ func (s *Service) Archive(ctx context.Context, cmd ArchiveCommand) (*appmodel.Ap
 			return fmt.Errorf("failed to archive app: %w", err)
 		}
 
-		archived, err = s.refetchApp(ctx, txRepo, app.ID)
+		archived, err = s.refetchApp(ctx, txUow, app.ID)
 		return err
 	})
 	if err != nil {
@@ -232,10 +221,8 @@ func (s *Service) Restore(ctx context.Context, cmd RestoreCommand) (*appmodel.Ap
 	}
 
 	var restored *appmodel.App
-	err := s.appRepo.Transaction(ctx, func(txRepo apprepo.Repository) error {
-		txProjectRepo := s.projectRepo.WithTx(txRepo)
-
-		app, err := s.getApp(ctx, txRepo, cmd.ID)
+	err := s.transactor.WithinTransaction(ctx, func(txUow uow.UnitOfWork) error {
+		app, err := s.getApp(ctx, txUow, cmd.ID)
 		if err != nil {
 			return err
 		}
@@ -243,7 +230,7 @@ func (s *Service) Restore(ctx context.Context, cmd RestoreCommand) (*appmodel.Ap
 			return serviceerrors.NewConflictError("App is not archived and cannot be restored.")
 		}
 
-		project, err := s.getProject(ctx, txProjectRepo, app.ProjectID)
+		project, err := s.getProject(ctx, txUow, app.ProjectID)
 		if err != nil {
 			return err
 		}
@@ -251,7 +238,7 @@ func (s *Service) Restore(ctx context.Context, cmd RestoreCommand) (*appmodel.Ap
 			return serviceerrors.NewConflictError("Cannot restore app because the project is archived.")
 		}
 
-		if err := txRepo.Restore(ctx, app.ID, app.Version); err != nil {
+		if err := txUow.Apps().Restore(ctx, app.ID, app.Version); err != nil {
 			if errors.Is(err, database.ErrOptimisticLockConflict) {
 				return serviceerrors.NewConflictError("App has been modified by another process. Please refresh and retry.")
 			}
@@ -259,7 +246,7 @@ func (s *Service) Restore(ctx context.Context, cmd RestoreCommand) (*appmodel.Ap
 			return fmt.Errorf("failed to restore app: %w", err)
 		}
 
-		restored, err = s.refetchApp(ctx, txRepo, app.ID)
+		restored, err = s.refetchApp(ctx, txUow, app.ID)
 		return err
 	})
 	if err != nil {
@@ -273,11 +260,8 @@ func (s *Service) Delete(ctx context.Context, cmd DeleteCommand) error {
 		return serviceerrors.NewValidationError("", err)
 	}
 
-	return s.appRepo.Transaction(ctx, func(txRepo apprepo.Repository) error {
-		txAppVersionRepo := s.appVersionRepo.WithTx(txRepo)
-		txDeploymentRepo := s.deploymentRepo.WithTx(txRepo)
-
-		app, err := s.getApp(ctx, txRepo, cmd.ID)
+	return s.transactor.WithinTransaction(ctx, func(txUow uow.UnitOfWork) error {
+		app, err := s.getApp(ctx, txUow, cmd.ID)
 		if err != nil {
 			return err
 		}
@@ -285,17 +269,17 @@ func (s *Service) Delete(ctx context.Context, cmd DeleteCommand) error {
 			return serviceerrors.NewConflictError("App must be archived before deletion.")
 		}
 
-		if err := txAppVersionRepo.Delete(ctx, versionrepo.WithAppIDs(app.ID), versionrepo.WithForceBatch()); err != nil {
+		if err := txUow.AppVersions().Delete(ctx, versionrepo.WithAppIDs(app.ID), versionrepo.WithForceBatch()); err != nil {
 			s.logger.Error("failed to delete app versions", zap.Error(err), zap.String("app_id", app.ID.String()))
 			return fmt.Errorf("failed to delete app versions: %w", err)
 		}
 
-		if _, err := txDeploymentRepo.BatchDelete(ctx, deploymentrepo.WithAppIDs(app.ID), deploymentrepo.WithForceBatch()); err != nil {
+		if _, err := txUow.Deployments().BatchDelete(ctx, deploymentrepo.WithAppIDs(app.ID), deploymentrepo.WithForceBatch()); err != nil {
 			s.logger.Error("failed to delete app deployments", zap.Error(err), zap.String("app_id", app.ID.String()))
 			return fmt.Errorf("failed to delete app deployments: %w", err)
 		}
 
-		if err := txRepo.Delete(ctx, app.ID, app.Version); err != nil {
+		if err := txUow.Apps().Delete(ctx, app.ID, app.Version); err != nil {
 			if errors.Is(err, database.ErrOptimisticLockConflict) {
 				return serviceerrors.NewConflictError("App has been modified by another process. Please refresh and retry.")
 			}

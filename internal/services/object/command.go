@@ -20,10 +20,25 @@ import (
 
 	validation "github.com/go-ozzo/ozzo-validation/v4"
 	"github.com/google/uuid"
+	objectmodel "github.com/mikhail5545/wasmforge/internal/models/storage/object"
 	validationutil "github.com/mikhail5545/wasmforge/internal/util/validation"
 )
 
 type (
+	GetCommand struct {
+		ID uuid.UUID
+	}
+
+	ListCommand struct {
+		IDs        uuid.UUIDs
+		ProjectIDs uuid.UUIDs
+
+		OrderField     objectmodel.OrderField
+		OrderDirection string
+		PageSize       int
+		PageToken      string
+	}
+
 	UploadCommand struct {
 		Name string
 
@@ -37,6 +52,24 @@ type (
 		ID uuid.UUID
 	}
 )
+
+func (c GetCommand) Validate() error {
+	return validation.ValidateStruct(&c,
+		validation.Field(&c.ID, validation.Required, validation.By(validationutil.ValidateUUIDv7)),
+	)
+}
+
+func (c ListCommand) Validate() error {
+	return validation.ValidateStruct(&c,
+		validation.Field(&c.OrderField, validation.In(
+			objectmodel.OrderFieldCreatedAt,
+			objectmodel.OrderFieldSizeBytes,
+			objectmodel.OrderFieldStatus,
+		)),
+		validation.Field(&c.OrderDirection, validation.In("asc", "desc")),
+		validation.Field(&c.PageSize, validation.Min(1)),
+	)
+}
 
 func (c UploadCommand) Validate() error {
 	return validation.ValidateStruct(&c,

@@ -20,8 +20,10 @@ import (
 	"errors"
 	"fmt"
 
+	"github.com/mikhail5545/wasmforge/internal/database"
 	versionrepo "github.com/mikhail5545/wasmforge/internal/database/app/version"
 	objectrepo "github.com/mikhail5545/wasmforge/internal/database/storage/object"
+	"github.com/mikhail5545/wasmforge/internal/database/uow"
 	serviceerrors "github.com/mikhail5545/wasmforge/internal/errors"
 	objectmodel "github.com/mikhail5545/wasmforge/internal/models/storage/object"
 	"github.com/mikhail5545/wasmforge/internal/storage/artifacts"
@@ -30,25 +32,58 @@ import (
 )
 
 type Service struct {
-	manager        artifacts.Manager
-	objectRepo     objectrepo.Repository
-	appVersionRepo versionrepo.Repository
-	logger         *zap.Logger
+	manager    artifacts.Manager
+	uow        uow.UnitOfWork
+	transactor uow.Transactor
+	logger     *zap.Logger
 }
 
 type ServiceParams struct {
-	Manager        artifacts.Manager
-	ObjectRepo     objectrepo.Repository
-	AppVersionRepo versionrepo.Repository
+	Manager    artifacts.Manager
+	Uow        uow.UnitOfWork
+	Transactor uow.Transactor
 }
 
 func New(params ServiceParams, logger *zap.Logger) *Service {
 	return &Service{
-		manager:        params.Manager,
-		objectRepo:     params.ObjectRepo,
-		appVersionRepo: params.AppVersionRepo,
-		logger:         logger.Named("object-service"),
+		manager:    params.Manager,
+		uow:        params.Uow,
+		transactor: params.Transactor,
+		logger:     logger.Named("object-service"),
 	}
+}
+
+func (s *Service) Get(ctx context.Context, cmd GetCommand) (*objectmodel.ArtifactObject, error) {
+	if err := cmd.Validate(); err != nil {
+		return nil, serviceerrors.NewValidationError("", err)
+	}
+	obj, err := s.uow.Objects().Get(ctx, objectrepo.WithIDs(cmd.ID))
+	if err != nil {
+		if errors.Is(err, database.ErrNotFound) {
+			return nil, serviceerrors.NewNotFoundError("Object not found.")
+		}
+		s.logger.Error("failed to get object", zap.String("id", cmd.ID.String()), zap.Error(err))
+		return nil, fmt.Errorf("failed to get object: %w", err)
+	}
+	return obj, nil
+}
+
+func (s *Service) List(ctx context.Context, cmd ListCommand) ([]*objectmodel.ArtifactObject, string, error) {
+	if err := cmd.Validate(); err != nil {
+		return nil, "", serviceerrors.NewValidationError("", err)
+	}
+
+	objects, token, err := s.uow.Objects().List(ctx,
+		objectrepo.WithIDs(cmd.IDs...),
+		objectrepo.WithProjectIDs(cmd.ProjectIDs...),
+		objectrepo.WithOrder(cmd.OrderField, cmd.OrderDirection),
+		objectrepo.WithPagination(cmd.PageSize, cmd.PageToken),
+	)
+	if err != nil {
+		s.logger.Error("failed to list objects", zap.Error(err))
+		return nil, "", fmt.Errorf("failed to list objects: %w", err)
+	}
+	return objects, token, nil
 }
 
 func (s *Service) Upload(ctx context.Context, cmd UploadCommand) (*objectmodel.ArtifactObject, error) {
@@ -67,7 +102,7 @@ func (s *Service) Upload(ctx context.Context, cmd UploadCommand) (*objectmodel.A
 		return nil, mapStorageError(err)
 	}
 
-	created, err := s.objectRepo.Get(ctx, objectrepo.WithIDs(info.ID))
+	created, err := s.uow.Objects().Get(ctx, objectrepo.WithIDs(info.ID))
 	if err != nil {
 		s.logger.Error("failed to retrieve created object", zap.Error(err))
 		return nil, fmt.Errorf("failed to retrieve created object: %w", err)
@@ -80,7 +115,7 @@ func (s *Service) Delete(ctx context.Context, cmd DeleteCommand) error {
 		return serviceerrors.NewValidationError("", err)
 	}
 
-	appVersionsCount, err := s.appVersionRepo.Count(ctx, versionrepo.WithArtifactObjectIDs(cmd.ID))
+	appVersionsCount, err := s.uow.AppVersions().Count(ctx, versionrepo.WithArtifactObjectIDs(cmd.ID))
 	if err != nil {
 		s.logger.Error("failed to count app versions referencing the object", zap.Error(err))
 		return fmt.Errorf("failed to count app versions referencing the object: %w", err)

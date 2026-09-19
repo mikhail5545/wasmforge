@@ -28,8 +28,7 @@ type (
 		ReadHeaderTimeout patch.Optional[int]
 
 		TLSMaterialID patch.Optional[uuid.UUID]
-
-		TLSEnabled patch.Optional[bool]
+		TLSEnabled    patch.Optional[bool]
 	}
 )
 

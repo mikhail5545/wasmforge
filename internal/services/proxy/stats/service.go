@@ -25,6 +25,7 @@ import (
 
 	"github.com/google/uuid"
 	statsrepo "github.com/mikhail5545/wasmforge/internal/database/proxy/stats"
+	"github.com/mikhail5545/wasmforge/internal/database/uow"
 	inerrors "github.com/mikhail5545/wasmforge/internal/errors"
 	statsmodel "github.com/mikhail5545/wasmforge/internal/models/proxy/stats"
 	"go.uber.org/zap"
@@ -38,14 +39,14 @@ const (
 )
 
 type Service struct {
-	repo      statsrepo.Repository
+	uow       uow.UnitOfWork
 	collector *Collector
 	logger    *zap.Logger
 }
 
-func New(repo statsrepo.Repository, collector *Collector, logger *zap.Logger) *Service {
+func New(uow uow.UnitOfWork, collector *Collector, logger *zap.Logger) *Service {
 	return &Service{
-		repo:      repo,
+		uow:       uow,
 		collector: collector,
 		logger:    logger.With(zap.String("component", "proxy_stats_service")),
 	}
@@ -66,7 +67,7 @@ func (s *Service) Overview(ctx context.Context, cmd OverviewCommand) (*statsmode
 		return nil, err
 	}
 
-	rows, err := s.repo.List(ctx, from, to, id, statsrepo.WithScope(cmd.Scope))
+	rows, err := s.uow.Stats().List(ctx, from, to, id, statsrepo.WithScope(cmd.Scope))
 	if err != nil {
 		s.logger.Error("failed to list stats rows for overview", zap.Error(err))
 		return nil, fmt.Errorf("failed to retrieve proxy stats overview: %w", err)
@@ -109,7 +110,7 @@ func (s *Service) Routes(ctx context.Context, cmd RoutesCommand) (*statsmodel.Ro
 		limit = *cmd.Limit
 	}
 
-	rows, err := s.repo.List(ctx, from, to, statsrepo.WithScope(statsmodel.ScopeRoute), statsrepo.WithLimit(limit))
+	rows, err := s.uow.Stats().List(ctx, from, to, statsrepo.WithScope(statsmodel.ScopeRoute), statsrepo.WithLimit(limit))
 	if err != nil {
 		s.logger.Error("failed to list stats rows for route breakdown", zap.Error(err))
 		return nil, fmt.Errorf("failed to retrieve route stats breakdown: %w", err)
@@ -158,7 +159,7 @@ func (s *Service) RouteSummary(ctx context.Context, cmd RouteSummaryCommand) (*s
 		return nil, err
 	}
 
-	rows, err := s.repo.List(ctx, from, to, statsrepo.WithScope(statsmodel.ScopeRoute), statsrepo.WithRoutePath(cmd.RoutePath))
+	rows, err := s.uow.Stats().List(ctx, from, to, statsrepo.WithScope(statsmodel.ScopeRoute), statsrepo.WithRoutePath(cmd.RoutePath))
 	if err != nil {
 		s.logger.Error("failed to list stats rows for route breakdown", zap.Error(err))
 		return nil, fmt.Errorf("failed to retrieve route stats breakdown: %w", err)
@@ -198,7 +199,7 @@ func (s *Service) Timeseries(ctx context.Context, cmd TimeseriesCommand) (*stats
 		return nil, err
 	}
 
-	rows, err := s.repo.List(ctx, from, to, id, statsrepo.WithScope(cmd.Scope))
+	rows, err := s.uow.Stats().List(ctx, from, to, id, statsrepo.WithScope(cmd.Scope))
 	if err != nil {
 		s.logger.Error("failed to list stats rows for timeseries", zap.Error(err))
 		return nil, fmt.Errorf("failed to retrieve stats timeseries: %w", err)

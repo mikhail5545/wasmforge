@@ -19,11 +19,13 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"reflect"
 
 	"github.com/google/uuid"
 	"github.com/mikhail5545/wasmforge/internal/database"
 	apprepo "github.com/mikhail5545/wasmforge/internal/database/app"
 	projectrepo "github.com/mikhail5545/wasmforge/internal/database/project"
+	"github.com/mikhail5545/wasmforge/internal/database/uow"
 	serviceerrors "github.com/mikhail5545/wasmforge/internal/errors"
 	appmodel "github.com/mikhail5545/wasmforge/internal/models/app"
 	projectmodel "github.com/mikhail5545/wasmforge/internal/models/project"
@@ -34,36 +36,30 @@ import (
 
 func applyPatch(app *appmodel.App, projectName string, cmd UpdateCommand) (*appmodel.App, []string, error) {
 	candidate := *app
-	fields := make([]string, 0)
 
 	if cmd.Name.Set {
 		if cmd.Name.Value == nil {
 			return nil, nil, fmt.Errorf("name cannot be nil")
 		}
 		candidate.Name = *cmd.Name.Value
-		fields = append(fields, "name")
 	}
 	if cmd.Description.Set {
 		candidate.Description = cmd.Description.Value
-		fields = append(fields, "description")
 	}
 	if cmd.Icon.Set {
 		candidate.Icon = cmd.Icon.Value
-		fields = append(fields, "icon")
 	}
 	if cmd.Slug.Set {
 		if cmd.Slug.Value == nil {
 			return nil, nil, fmt.Errorf("slug cannot be nil")
 		}
 		candidate.Slug = *cmd.Slug.Value
-		fields = append(fields, "slug")
 	} else if cmd.RegenerateSlug {
 		targetName := candidate.Name
 		if cmd.Name.Set && cmd.Name.Value != nil {
 			targetName = *cmd.Name.Value
 		}
 		candidate.Slug = patch.GenerateSlug(nil, targetName, projectName)
-		fields = append(fields, "slug")
 	}
 	if cmd.Metadata.Set {
 		if cmd.Metadata.Value == nil {
@@ -71,13 +67,42 @@ func applyPatch(app *appmodel.App, projectName string, cmd UpdateCommand) (*appm
 		} else {
 			candidate.Metadata = datatypes.JSON(*cmd.Metadata.Value)
 		}
-		fields = append(fields, "metadata")
 	}
-	return &candidate, fields, nil
+	return &candidate, diffApps(app, &candidate), nil
 }
 
-func (s *Service) getApp(ctx context.Context, txRepo apprepo.Repository, id uuid.UUID) (*appmodel.App, error) {
-	app, err := txRepo.Get(ctx, apprepo.WithIDs(id), apprepo.WithStatuses(appmodel.StatusActive, appmodel.StatusArchived))
+func diffApps(before, after *appmodel.App) []string {
+	var fields []string
+	if before.Name != after.Name {
+		fields = append(fields, "name")
+	}
+	if !reflect.DeepEqual(before.Description, after.Description) {
+		fields = append(fields, "description")
+	}
+	if !reflect.DeepEqual(before.Icon, after.Icon) {
+		fields = append(fields, "icon")
+	}
+	if before.Slug != after.Slug {
+		fields = append(fields, "slug")
+	}
+	if !equalJSON(before.Metadata, after.Metadata) {
+		fields = append(fields, "metadata")
+	}
+	return fields
+}
+
+func equalJSON(a, b datatypes.JSON) bool {
+	if a == nil && b == nil {
+		return true
+	}
+	if a == nil || b == nil {
+		return false
+	}
+	return string(a) == string(b)
+}
+
+func (s *Service) getApp(ctx context.Context, txUow uow.UnitOfWork, id uuid.UUID) (*appmodel.App, error) {
+	app, err := txUow.Apps().Get(ctx, apprepo.WithIDs(id), apprepo.WithStatuses(appmodel.StatusActive, appmodel.StatusArchived))
 	if err != nil {
 		if errors.Is(err, database.ErrNotFound) {
 			return nil, serviceerrors.NewNotFoundError("App not found.")
@@ -88,8 +113,8 @@ func (s *Service) getApp(ctx context.Context, txRepo apprepo.Repository, id uuid
 	return app, nil
 }
 
-func (s *Service) getProject(ctx context.Context, txRepo projectrepo.Repository, id uuid.UUID) (*projectmodel.Project, error) {
-	project, err := txRepo.Get(ctx, projectrepo.WithIDs(id), projectrepo.WithStatuses(projectmodel.StatusActive, projectmodel.StatusArchived))
+func (s *Service) getProject(ctx context.Context, txUow uow.UnitOfWork, id uuid.UUID) (*projectmodel.Project, error) {
+	project, err := txUow.Projects().Get(ctx, projectrepo.WithIDs(id), projectrepo.WithStatuses(projectmodel.StatusActive, projectmodel.StatusArchived))
 	if err != nil {
 		if errors.Is(err, database.ErrNotFound) {
 			return nil, serviceerrors.NewNotFoundError("Project not found.")
@@ -100,8 +125,8 @@ func (s *Service) getProject(ctx context.Context, txRepo projectrepo.Repository,
 	return project, nil
 }
 
-func (s *Service) refetchApp(ctx context.Context, txRepo apprepo.Repository, id uuid.UUID) (*appmodel.App, error) {
-	app, err := txRepo.Get(ctx, apprepo.WithIDs(id), apprepo.WithStatuses(appmodel.StatusActive, appmodel.StatusArchived))
+func (s *Service) refetchApp(ctx context.Context, txUow uow.UnitOfWork, id uuid.UUID) (*appmodel.App, error) {
+	app, err := txUow.Apps().Get(ctx, apprepo.WithIDs(id), apprepo.WithStatuses(appmodel.StatusActive, appmodel.StatusArchived))
 	if err != nil {
 		s.logger.Error("failed to refetch app", zap.Error(err), zap.String("app_id", id.String()))
 		return nil, fmt.Errorf("failed to refetch app: %w", err)

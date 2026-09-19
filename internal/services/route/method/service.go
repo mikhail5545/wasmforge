@@ -23,8 +23,8 @@ import (
 	"strings"
 
 	"github.com/mikhail5545/wasmforge/internal/database"
-	routerepo "github.com/mikhail5545/wasmforge/internal/database/route"
 	methodrepo "github.com/mikhail5545/wasmforge/internal/database/route/method"
+	"github.com/mikhail5545/wasmforge/internal/database/uow"
 	inerrors "github.com/mikhail5545/wasmforge/internal/errors"
 	methodmodel "github.com/mikhail5545/wasmforge/internal/models/route/method"
 	"github.com/mikhail5545/wasmforge/internal/proxy"
@@ -33,25 +33,25 @@ import (
 )
 
 type Service struct {
-	routeRepo  routerepo.Repository
-	methodRepo methodrepo.Repository
 	rebuilder  proxy.Rebuilder
+	uow        uow.UnitOfWork
+	transactor uow.Transactor
 	logger     *zap.Logger
 }
 
 type ServiceParams struct {
-	RouteRepo  routerepo.Repository
-	MethodRepo methodrepo.Repository
 	Rebuilder  proxy.Rebuilder
+	Uow        uow.UnitOfWork
+	Transactor uow.Transactor
 }
 
 func (s *Service) ConfigureRebuilder(rebuilder proxy.Rebuilder) { s.rebuilder = rebuilder }
 
 func New(params ServiceParams, logger *zap.Logger) *Service {
 	return &Service{
-		routeRepo:  params.RouteRepo,
-		methodRepo: params.MethodRepo,
 		rebuilder:  params.Rebuilder,
+		uow:        params.Uow,
+		transactor: params.Transactor,
 		logger:     logger.Named("route-method-service"),
 	}
 }
@@ -66,7 +66,7 @@ func (s *Service) Get(ctx context.Context, cmd GetCommand) (*methodmodel.RouteMe
 		return nil, err
 	}
 
-	method, err := s.methodRepo.Get(ctx, opt...)
+	method, err := s.uow.RouteMethods().Get(ctx, opt...)
 	if err != nil {
 		if errors.Is(err, database.ErrNotFound) {
 			return nil, inerrors.NewNotFoundError("Route method not found.")
@@ -82,7 +82,7 @@ func (s *Service) List(ctx context.Context, cmd ListCommand) ([]*methodmodel.Rou
 		return nil, inerrors.NewValidationError("", err)
 	}
 
-	methods, err := s.methodRepo.List(ctx, methodrepo.WithRouteIDs(cmd.RouteID))
+	methods, err := s.uow.RouteMethods().List(ctx, methodrepo.WithRouteIDs(cmd.RouteID))
 	if err != nil {
 		s.logger.Error("failed to list route methods", zap.Error(err))
 		return nil, fmt.Errorf("failed to list route methods: %w", err)
@@ -96,15 +96,13 @@ func (s *Service) Set(ctx context.Context, cmd SetCommand) ([]*methodmodel.Route
 	}
 
 	var created []*methodmodel.RouteMethod
-	err := s.methodRepo.Transaction(ctx, func(txRepo methodrepo.Repository) error {
-		txRouteRepo := s.routeRepo.WithTx(txRepo)
-
-		route, err := s.getRoute(ctx, txRouteRepo, cmd.RouteID)
+	err := s.transactor.WithinTransaction(ctx, func(txUow uow.UnitOfWork) error {
+		route, err := s.getRoute(ctx, txUow, cmd.RouteID)
 		if err != nil {
 			return err
 		}
 
-		if err := txRepo.Delete(ctx, methodrepo.WithRouteIDs(route.ID), methodrepo.WithForceBatch()); err != nil {
+		if err := txUow.RouteMethods().Delete(ctx, methodrepo.WithRouteIDs(route.ID), methodrepo.WithForceBatch()); err != nil {
 			s.logger.Error("failed to delete existing route methods", zap.String("route_id", route.ID.String()), zap.Error(err))
 			return fmt.Errorf("failed to delete existing route methods: %w", err)
 		}
@@ -131,7 +129,7 @@ func (s *Service) Set(ctx context.Context, cmd SetCommand) ([]*methodmodel.Route
 			methods = append(methods, method)
 		}
 
-		if err := txRepo.Create(ctx, methods...); err != nil {
+		if err := txUow.RouteMethods().Create(ctx, methods...); err != nil {
 			if errors.Is(err, database.ErrDuplicatedKey) {
 				return inerrors.NewAlreadyExistsError("Route method with the same HTTP method already exists for this route.")
 			}
@@ -139,7 +137,7 @@ func (s *Service) Set(ctx context.Context, cmd SetCommand) ([]*methodmodel.Route
 			return fmt.Errorf("failed to create route methods: %w", err)
 		}
 
-		created, err = txRepo.List(ctx, methodrepo.WithRouteIDs(route.ID))
+		created, err = txUow.RouteMethods().List(ctx, methodrepo.WithRouteIDs(route.ID))
 		if err != nil {
 			s.logger.Error("failed to list created route methods", zap.String("route_id", route.ID.String()), zap.Error(err))
 			return fmt.Errorf("failed to list created route methods: %w", err)
@@ -166,26 +164,24 @@ func (s *Service) Delete(ctx context.Context, cmd DeleteCommand) error {
 		return inerrors.NewValidationError("", err)
 	}
 
-	return s.methodRepo.Transaction(ctx, func(txRepo methodrepo.Repository) error {
-		txRouteRepo := s.routeRepo.WithTx(txRepo)
-
-		method, err := s.getMethod(ctx, txRepo, cmd.ID)
+	return s.transactor.WithinTransaction(ctx, func(txUow uow.UnitOfWork) error {
+		method, err := s.getMethod(ctx, txUow, cmd.ID)
 		if err != nil {
 			return err
 		}
 
-		route, err := s.getRoute(ctx, txRouteRepo, method.RouteID)
+		route, err := s.getRoute(ctx, txUow, method.RouteID)
 		if err != nil {
 			return err
 		}
 
-		if err := txRepo.Delete(ctx, methodrepo.WithIDs(method.ID)); err != nil {
+		if err := txUow.RouteMethods().Delete(ctx, methodrepo.WithIDs(method.ID)); err != nil {
 			s.logger.Error("failed to delete route method", zap.String("method_id", method.ID.String()), zap.Error(err))
 			return fmt.Errorf("failed to delete route method: %w", err)
 		}
 
 		if route.Enabled {
-			methods, err := txRepo.List(ctx, methodrepo.WithRouteIDs(route.ID))
+			methods, err := txUow.RouteMethods().List(ctx, methodrepo.WithRouteIDs(route.ID))
 			if err != nil {
 				s.logger.Error("failed to list remaining route methods after deletion", zap.String("route_id", route.ID.String()), zap.Error(err))
 				return fmt.Errorf("failed to list remaining route methods after deletion: %w", err)
@@ -205,15 +201,13 @@ func (s *Service) DeleteAll(ctx context.Context, cmd DeleteAllCommand) error {
 		return inerrors.NewValidationError("", err)
 	}
 
-	return s.methodRepo.Transaction(ctx, func(txRepo methodrepo.Repository) error {
-		txRouteRepo := s.routeRepo.WithTx(txRepo)
-
-		route, err := s.getRoute(ctx, txRouteRepo, cmd.RouteID)
+	return s.transactor.WithinTransaction(ctx, func(txUow uow.UnitOfWork) error {
+		route, err := s.getRoute(ctx, txUow, cmd.RouteID)
 		if err != nil {
 			return err
 		}
 
-		if err := txRepo.Delete(ctx, methodrepo.WithRouteIDs(route.ID), methodrepo.WithForceBatch()); err != nil {
+		if err := txUow.RouteMethods().Delete(ctx, methodrepo.WithRouteIDs(route.ID), methodrepo.WithForceBatch()); err != nil {
 			s.logger.Error("failed to delete all route methods", zap.String("route_id", route.ID.String()), zap.Error(err))
 			return fmt.Errorf("failed to delete all route methods: %w", err)
 		}

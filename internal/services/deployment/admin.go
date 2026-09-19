@@ -23,6 +23,7 @@ import (
 	"github.com/mikhail5545/wasmforge/internal/database"
 	apprepo "github.com/mikhail5545/wasmforge/internal/database/app"
 	deploymentrepo "github.com/mikhail5545/wasmforge/internal/database/deployment"
+	"github.com/mikhail5545/wasmforge/internal/database/uow"
 	serviceerrors "github.com/mikhail5545/wasmforge/internal/errors"
 	appmodel "github.com/mikhail5545/wasmforge/internal/models/app"
 	deploymentmodel "github.com/mikhail5545/wasmforge/internal/models/deployment"
@@ -35,7 +36,8 @@ func (s *Service) Get(ctx context.Context, cmd GetCommand) (*deploymentmodel.Dep
 		return nil, serviceerrors.NewValidationError("", err)
 	}
 
-	deployment, err := s.deploymentRepo.Get(ctx, deploymentrepo.WithIDs(cmd.ID), deploymentrepo.WithPreloads(deploymentrepo.PreloadExecutionLimits, deploymentrepo.PreloadFailureResponse))
+	deployment, err := s.uow.Deployments().Get(ctx, deploymentrepo.WithIDs(cmd.ID),
+		deploymentrepo.WithPreloads(deploymentrepo.PreloadExecutionLimits, deploymentrepo.PreloadFailureResponse))
 	if err != nil {
 		if errors.Is(err, database.ErrNotFound) {
 			return nil, serviceerrors.NewNotFoundError("Deployment not found.")
@@ -65,7 +67,7 @@ func (s *Service) List(ctx context.Context, cmd ListCommand) ([]*deploymentmodel
 	if cmd.Enabled != nil {
 		opts = append(opts, deploymentrepo.WithEnabled(*cmd.Enabled))
 	}
-	deployments, nextPageToken, err := s.deploymentRepo.List(ctx, opts...)
+	deployments, nextPageToken, err := s.uow.Deployments().List(ctx, opts...)
 	if err != nil {
 		s.logger.Error("failed to list deployments", zap.Error(err))
 		return nil, "", fmt.Errorf("list deployments: %w", err)
@@ -79,12 +81,8 @@ func (s *Service) Create(ctx context.Context, cmd CreateCommand) (*deploymentmod
 	}
 
 	var created *deploymentmodel.Deployment
-	err := s.deploymentRepo.Transaction(ctx, func(txRepo deploymentrepo.Repository) error {
-		txAppRepo := s.appRepo.WithTx(txRepo)
-		txRevisionRepo := s.revisionRepo.WithTx(txRepo)
-		txAppVersionRepo := s.appVersionRepo.WithTx(txRepo)
-
-		app, err := s.getApp(ctx, txAppRepo, cmd.AppID)
+	err := s.transactor.WithinTransaction(ctx, func(txUow uow.UnitOfWork) error {
+		app, err := s.getApp(ctx, txUow, cmd.AppID)
 		if err != nil {
 			return err
 		}
@@ -93,7 +91,7 @@ func (s *Service) Create(ctx context.Context, cmd CreateCommand) (*deploymentmod
 		}
 
 		if cmd.AppVersionID != nil {
-			if err := s.checkAppVersion(ctx, txAppVersionRepo, app.ID, *cmd.AppVersionID); err != nil {
+			if err := s.checkAppVersion(ctx, txUow, app.ID, *cmd.AppVersionID); err != nil {
 				return err
 			}
 		}
@@ -109,40 +107,40 @@ func (s *Service) Create(ctx context.Context, cmd CreateCommand) (*deploymentmod
 			return serviceerrors.NewValidationError("Invalid deployment data.", err)
 		}
 
-		if err := txRepo.Create(ctx, deployment); err != nil {
+		if err := txUow.Deployments().Create(ctx, deployment); err != nil {
 			s.logger.Error("failed to create deployment", zap.Error(err),
 				zap.String("app_id", cmd.AppID.String()),
 				zap.String("route_id", cmd.RouteID.String()))
 			return fmt.Errorf("create deployment: %w", err)
 		}
 
-		limits, err := s.createExecutionLimits(ctx, txRepo, cmd.ExecutionLimits, deployment.ID)
+		limits, err := s.createExecutionLimits(ctx, txUow, cmd.ExecutionLimits, deployment.ID)
 		if err != nil {
 			return err
 		}
-		failureResponse, err := s.createFailureResponse(ctx, txRepo, cmd.FailureResponse, deployment.ID)
+		failureResponse, err := s.createFailureResponse(ctx, txUow, cmd.FailureResponse, deployment.ID)
 		if err != nil {
 			return err
 		}
 
 		revision := revisionmodel.FromDeployment(deployment, revisionmodel.ActionCreated, nil)
-		if err := txRevisionRepo.Create(ctx, revision); err != nil {
+		if err := txUow.DeploymentRevisions().Create(ctx, revision); err != nil {
 			s.logger.Error("failed to create deployment revision", zap.Error(err), zap.String("deployment_id", deployment.ID.String()))
 			return fmt.Errorf("create deployment revision: %w", err)
 		}
 
 		revisionLimits := revisionmodel.ExecutionLimitsFromDeploymentLimits(limits, revision.ID)
-		if err := txRevisionRepo.CreateExecutionLimits(ctx, revisionLimits); err != nil {
+		if err := txUow.DeploymentRevisions().CreateExecutionLimits(ctx, revisionLimits); err != nil {
 			s.logger.Error("failed to create deployment revision execution limits", zap.Error(err), zap.String("deployment_id", deployment.ID.String()), zap.String("revision_id", revision.ID.String()))
 			return fmt.Errorf("create deployment revision execution limits: %w", err)
 		}
 		revisionFailureResponse := revisionmodel.FailureResponseFromDeploymentFailureResponse(failureResponse, revision.ID)
-		if err := txRevisionRepo.CreateFailureResponse(ctx, revisionFailureResponse); err != nil {
+		if err := txUow.DeploymentRevisions().CreateFailureResponse(ctx, revisionFailureResponse); err != nil {
 			s.logger.Error("failed to create deployment revision failure response", zap.Error(err), zap.String("deployment_id", deployment.ID.String()), zap.String("revision_id", revision.ID.String()))
 			return fmt.Errorf("create deployment revision failure response: %w", err)
 		}
 
-		created, err = s.refetchDeployment(ctx, txRepo, deployment.ID)
+		created, err = s.refetchDeployment(ctx, txUow, deployment.ID)
 		return err
 	})
 	if err != nil {
@@ -157,10 +155,8 @@ func (s *Service) Update(ctx context.Context, cmd UpdateCommand) (*deploymentmod
 	}
 
 	var updated *deploymentmodel.Deployment
-	err := s.deploymentRepo.Transaction(ctx, func(txRepo deploymentrepo.Repository) error {
-		txRevisionRepo := s.revisionRepo.WithTx(txRepo)
-
-		deployment, err := s.getDeployment(ctx, txRepo, cmd.ID)
+	err := s.transactor.WithinTransaction(ctx, func(txUow uow.UnitOfWork) error {
+		deployment, err := s.getDeployment(ctx, txUow, cmd.ID)
 		if err != nil {
 			return err
 		}
@@ -168,7 +164,7 @@ func (s *Service) Update(ctx context.Context, cmd UpdateCommand) (*deploymentmod
 			return serviceerrors.NewConflictError("Deployment must be disabled before updating")
 		}
 
-		app, err := s.getApp(ctx, s.appRepo.WithTx(txRepo), deployment.AppID, apprepo.WithFields("id", "status", "type"))
+		app, err := s.getApp(ctx, txUow, deployment.AppID, apprepo.WithFields("id", "status", "type"))
 		if err != nil {
 			return err
 		}
@@ -184,7 +180,7 @@ func (s *Service) Update(ctx context.Context, cmd UpdateCommand) (*deploymentmod
 			return serviceerrors.NewValidationError("Invalid deployment data.", err)
 		}
 
-		if err := txRepo.Update(ctx, fields, candidate, deployment.ID, deployment.Version); err != nil {
+		if err := txUow.Deployments().Update(ctx, fields, candidate, deployment.ID, deployment.Version); err != nil {
 			if errors.Is(err, database.ErrOptimisticLockConflict) {
 				return serviceerrors.NewConflictError("Deployment has been modified by another process. Please refresh and try again.")
 			}
@@ -193,16 +189,16 @@ func (s *Service) Update(ctx context.Context, cmd UpdateCommand) (*deploymentmod
 		}
 
 		revision := revisionmodel.FromDeployment(candidate, revisionmodel.ActionUpdated, nil)
-		if err := txRevisionRepo.Create(ctx, revision); err != nil {
+		if err := txUow.DeploymentRevisions().Create(ctx, revision); err != nil {
 			s.logger.Error("failed to create deployment revision", zap.Error(err), zap.String("deployment_id", candidate.ID.String()))
 			return fmt.Errorf("create deployment revision: %w", err)
 		}
 
-		if err := s.copyDeploymentRelations(ctx, txRepo, txRevisionRepo, revision.ID, deployment.ID); err != nil {
+		if err := s.copyDeploymentRelations(ctx, txUow, revision.ID, deployment.ID); err != nil {
 			return err
 		}
 
-		updated, err = s.refetchDeployment(ctx, txRepo, candidate.ID)
+		updated, err = s.refetchDeployment(ctx, txUow, candidate.ID)
 		return err
 	})
 	if err != nil {
@@ -217,11 +213,8 @@ func (s *Service) Enable(ctx context.Context, cmd EnableCommand) (*deploymentmod
 	}
 
 	var applied *deploymentmodel.Deployment
-	err := s.deploymentRepo.Transaction(ctx, func(txRepo deploymentrepo.Repository) error {
-		txAppRepo := s.appRepo.WithTx(txRepo)
-		txRevisionRepo := s.revisionRepo.WithTx(txRepo)
-
-		deployment, err := s.getDeployment(ctx, txRepo, cmd.ID)
+	err := s.transactor.WithinTransaction(ctx, func(txUow uow.UnitOfWork) error {
+		deployment, err := s.getDeployment(ctx, txUow, cmd.ID)
 		if err != nil {
 			return err
 		}
@@ -229,7 +222,7 @@ func (s *Service) Enable(ctx context.Context, cmd EnableCommand) (*deploymentmod
 			return serviceerrors.NewConflictError("Deployment is already enabled.")
 		}
 
-		app, err := s.getApp(ctx, txAppRepo, deployment.AppID, apprepo.WithFields("id", "status"))
+		app, err := s.getApp(ctx, txUow, deployment.AppID, apprepo.WithFields("id", "status"))
 		if err != nil {
 			return err
 		}
@@ -237,11 +230,11 @@ func (s *Service) Enable(ctx context.Context, cmd EnableCommand) (*deploymentmod
 			return serviceerrors.NewConflictError("Cannot enable deployment for archived app.")
 		}
 
-		if err := s.checkFailureResponse(ctx, txRepo, deployment); err != nil {
+		if err := s.checkFailureResponse(ctx, txUow, deployment); err != nil {
 			return err
 		}
 
-		if err := txRepo.Enable(ctx, deployment.ID, deployment.Version); err != nil {
+		if err := txUow.Deployments().Enable(ctx, deployment.ID, deployment.Version); err != nil {
 			if errors.Is(err, database.ErrOptimisticLockConflict) {
 				return serviceerrors.NewConflictError("Deployment has been modified by another process. Please refresh and try again.")
 			}
@@ -250,21 +243,21 @@ func (s *Service) Enable(ctx context.Context, cmd EnableCommand) (*deploymentmod
 			return fmt.Errorf("enable deployment: %w", err)
 		}
 
-		applied, err = s.refetchDeployment(ctx, txRepo, deployment.ID)
+		applied, err = s.refetchDeployment(ctx, txUow, deployment.ID)
 		if err != nil {
 			return err
 		}
 
 		revision := revisionmodel.FromDeployment(applied, revisionmodel.ActionEnabled, nil)
-		if err := txRevisionRepo.Create(ctx, revision); err != nil {
+		if err := txUow.DeploymentRevisions().Create(ctx, revision); err != nil {
 			s.logger.Error("failed to create deployment revision", zap.Error(err), zap.String("deployment_id", deployment.ID.String()))
 			return fmt.Errorf("create deployment revision: %w", err)
 		}
-		if err := s.copyDeploymentRelations(ctx, txRepo, txRevisionRepo, revision.ID, deployment.ID); err != nil {
+		if err := s.copyDeploymentRelations(ctx, txUow, revision.ID, deployment.ID); err != nil {
 			return err
 		}
 
-		return s.rebuildOrCompensate(ctx, txRepo, txRevisionRepo, applied, deployment)
+		return s.rebuildOrCompensate(ctx, txUow, applied, deployment)
 	})
 	if err != nil {
 		return nil, err
@@ -278,10 +271,8 @@ func (s *Service) Disable(ctx context.Context, cmd DisableCommand) (*deploymentm
 	}
 
 	var applied *deploymentmodel.Deployment
-	err := s.deploymentRepo.Transaction(ctx, func(txRepo deploymentrepo.Repository) error {
-		txRevisionRepo := s.revisionRepo.WithTx(txRepo)
-
-		deployment, err := s.getDeployment(ctx, txRepo, cmd.ID)
+	err := s.transactor.WithinTransaction(ctx, func(txUow uow.UnitOfWork) error {
+		deployment, err := s.getDeployment(ctx, txUow, cmd.ID)
 		if err != nil {
 			return err
 		}
@@ -289,7 +280,7 @@ func (s *Service) Disable(ctx context.Context, cmd DisableCommand) (*deploymentm
 			return serviceerrors.NewConflictError("Deployment is already disabled.")
 		}
 
-		if err := txRepo.Disable(ctx, deployment.ID, deployment.Version); err != nil {
+		if err := txUow.Deployments().Disable(ctx, deployment.ID, deployment.Version); err != nil {
 			if errors.Is(err, database.ErrOptimisticLockConflict) {
 				return serviceerrors.NewConflictError("Deployment has been modified by another process. Please refresh and try again.")
 			}
@@ -297,21 +288,21 @@ func (s *Service) Disable(ctx context.Context, cmd DisableCommand) (*deploymentm
 			return fmt.Errorf("failed to disable deployment: %w", err)
 		}
 
-		applied, err = s.refetchDeployment(ctx, txRepo, deployment.ID)
+		applied, err = s.refetchDeployment(ctx, txUow, deployment.ID)
 		if err != nil {
 			return err
 		}
 
 		revision := revisionmodel.FromDeployment(applied, revisionmodel.ActionDisabled, nil)
-		if err := txRevisionRepo.Create(ctx, revision); err != nil {
+		if err := txUow.DeploymentRevisions().Create(ctx, revision); err != nil {
 			s.logger.Error("failed to create deployment revision", zap.Error(err), zap.String("deployment_id", applied.ID.String()))
 			return fmt.Errorf("create deployment revision: %w", err)
 		}
-		if err := s.copyDeploymentRelations(ctx, txRepo, txRevisionRepo, revision.ID, applied.ID); err != nil {
+		if err := s.copyDeploymentRelations(ctx, txUow, revision.ID, applied.ID); err != nil {
 			return err
 		}
 
-		return s.rebuildOrCompensate(ctx, txRepo, txRevisionRepo, applied, deployment)
+		return s.rebuildOrCompensate(ctx, txUow, applied, deployment)
 	})
 	if err != nil {
 		return nil, err
@@ -324,10 +315,8 @@ func (s *Service) Delete(ctx context.Context, cmd DeleteCommand) error {
 		return serviceerrors.NewValidationError("", err)
 	}
 
-	return s.deploymentRepo.Transaction(ctx, func(txRepo deploymentrepo.Repository) error {
-		txRevisionRepo := s.revisionRepo.WithTx(txRepo)
-
-		deployment, err := s.getDeployment(ctx, txRepo, cmd.ID)
+	return s.transactor.WithinTransaction(ctx, func(txUow uow.UnitOfWork) error {
+		deployment, err := s.getDeployment(ctx, txUow, cmd.ID)
 		if err != nil {
 			return err
 		}
@@ -336,15 +325,15 @@ func (s *Service) Delete(ctx context.Context, cmd DeleteCommand) error {
 		}
 
 		revision := revisionmodel.FromDeployment(deployment, revisionmodel.ActionDeleted, nil)
-		if err := txRevisionRepo.Create(ctx, revision); err != nil {
+		if err := txUow.DeploymentRevisions().Create(ctx, revision); err != nil {
 			s.logger.Error("failed to create deployment revision", zap.Error(err), zap.String("deployment_id", deployment.ID.String()))
 			return fmt.Errorf("create deployment revision: %w", err)
 		}
-		if err := s.copyDeploymentRelations(ctx, txRepo, txRevisionRepo, revision.ID, deployment.ID); err != nil {
+		if err := s.copyDeploymentRelations(ctx, txUow, revision.ID, deployment.ID); err != nil {
 			return err
 		}
 
-		if err := txRepo.Delete(ctx, deployment.ID, deployment.Version); err != nil {
+		if err := txUow.Deployments().Delete(ctx, deployment.ID, deployment.Version); err != nil {
 			if errors.Is(err, database.ErrOptimisticLockConflict) {
 				return serviceerrors.NewConflictError("Deployment has been modified by another process. Please refresh and try again.")
 			}
@@ -361,17 +350,13 @@ func (s *Service) Rollback(ctx context.Context, cmd RollbackCommand) (*deploymen
 	}
 
 	var applied *deploymentmodel.Deployment
-	err := s.deploymentRepo.Transaction(ctx, func(txRepo deploymentrepo.Repository) error {
-		txRevisionRepo := s.revisionRepo.WithTx(txRepo)
-		txAppRepo := s.appRepo.WithTx(txRepo)
-		txAppVersionRepo := s.appVersionRepo.WithTx(txRepo)
-
-		deployment, err := s.getDeployment(ctx, txRepo, cmd.ID)
+	err := s.transactor.WithinTransaction(ctx, func(txUow uow.UnitOfWork) error {
+		deployment, err := s.getDeployment(ctx, txUow, cmd.ID)
 		if err != nil {
 			return err
 		}
 
-		revision, err := s.getRevision(ctx, txRevisionRepo, cmd.RevisionID)
+		revision, err := s.getRevision(ctx, txUow, cmd.RevisionID)
 		if err != nil {
 			return err
 		}
@@ -379,7 +364,7 @@ func (s *Service) Rollback(ctx context.Context, cmd RollbackCommand) (*deploymen
 			return serviceerrors.NewValidationError("Revision does not belong to the specified deployment.", nil)
 		}
 
-		app, err := s.getApp(ctx, txAppRepo, deployment.AppID, apprepo.WithFields("id", "status", "type"))
+		app, err := s.getApp(ctx, txUow, deployment.AppID, apprepo.WithFields("id", "status", "type"))
 		if err != nil {
 			return err
 		}
@@ -392,13 +377,13 @@ func (s *Service) Rollback(ctx context.Context, cmd RollbackCommand) (*deploymen
 			return serviceerrors.NewValidationError("Invalid rollback target", err)
 		}
 		if rollback.AppVersionID != nil {
-			if err := s.checkAppVersion(ctx, txAppVersionRepo, app.ID, *rollback.AppVersionID); err != nil {
+			if err := s.checkAppVersion(ctx, txUow, app.ID, *rollback.AppVersionID); err != nil {
 				return err
 			}
 		}
 
 		fields := diffDeployment(deployment.Snapshot(), rollback.Snapshot())
-		if err := txRepo.Update(ctx, fields, rollback, deployment.ID, deployment.Version); err != nil {
+		if err := txUow.Deployments().Update(ctx, fields, rollback, deployment.ID, deployment.Version); err != nil {
 			if errors.Is(err, database.ErrOptimisticLockConflict) {
 				return serviceerrors.NewConflictError("Deployment has been modified by another process. Please refresh and try again.")
 			}
@@ -406,24 +391,24 @@ func (s *Service) Rollback(ctx context.Context, cmd RollbackCommand) (*deploymen
 			return fmt.Errorf("failed to rollback deployment: %w", err)
 		}
 
-		if err := s.rollbackRelations(ctx, txRepo, txRevisionRepo, deployment.ID, revision.ID); err != nil {
+		if err := s.rollbackRelations(ctx, txUow, deployment.ID, revision.ID); err != nil {
 			return err
 		}
 
 		newRevision := revisionmodel.FromDeployment(rollback, revisionmodel.ActionRolledBack, &revision.ID)
-		if err := txRevisionRepo.Create(ctx, newRevision); err != nil {
+		if err := txUow.DeploymentRevisions().Create(ctx, newRevision); err != nil {
 			s.logger.Error("failed to create deployment revision", zap.Error(err), zap.String("deployment_id", deployment.ID.String()))
 			return fmt.Errorf("create deployment revision: %w", err)
 		}
-		if err := s.copyDeploymentRelations(ctx, txRepo, txRevisionRepo, newRevision.ID, deployment.ID); err != nil {
+		if err := s.copyDeploymentRelations(ctx, txUow, newRevision.ID, deployment.ID); err != nil {
 			return err
 		}
 
-		applied, err = s.refetchDeployment(ctx, txRepo, deployment.ID)
+		applied, err = s.refetchDeployment(ctx, txUow, deployment.ID)
 		if err != nil {
 			return err
 		}
-		return s.rebuildOrCompensate(ctx, txRepo, txRevisionRepo, applied, deployment)
+		return s.rebuildOrCompensate(ctx, txUow, applied, deployment)
 	})
 	if err != nil {
 		return nil, err
@@ -437,16 +422,13 @@ func (s *Service) CreateOrReplaceExecutionLimits(ctx context.Context, cmd Create
 	}
 
 	var updated *deploymentmodel.Deployment
-	err := s.deploymentRepo.Transaction(ctx, func(txRepo deploymentrepo.Repository) error {
-		txAppRepo := s.appRepo.WithTx(txRepo)
-		txRevisionRepo := s.revisionRepo.WithTx(txRepo)
-
-		deployment, err := s.getDeployment(ctx, txRepo, cmd.ID)
+	err := s.transactor.WithinTransaction(ctx, func(txUow uow.UnitOfWork) error {
+		deployment, err := s.getDeployment(ctx, txUow, cmd.ID)
 		if err != nil {
 			return err
 		}
 
-		app, err := s.getApp(ctx, txAppRepo, deployment.AppID, apprepo.WithFields("id", "status", "type"))
+		app, err := s.getApp(ctx, txUow, deployment.AppID, apprepo.WithFields("id", "status", "type"))
 		if err != nil {
 			return err
 		}
@@ -468,25 +450,25 @@ func (s *Service) CreateOrReplaceExecutionLimits(ctx context.Context, cmd Create
 			return serviceerrors.NewValidationError("Invalid execution limits data.", err)
 		}
 
-		if err := txRepo.UpsertExecutionLimits(ctx, limits); err != nil {
+		if err := txUow.Deployments().UpsertExecutionLimits(ctx, limits); err != nil {
 			s.logger.Error("failed to create or replace execution limits", zap.Error(err), zap.String("deployment_id", deployment.ID.String()))
 			return fmt.Errorf("create or replace execution limits: %w", err)
 		}
 
 		revision := revisionmodel.FromDeployment(deployment, revisionmodel.ActionUpdated, nil)
-		if err := txRevisionRepo.Create(ctx, revision); err != nil {
+		if err := txUow.DeploymentRevisions().Create(ctx, revision); err != nil {
 			s.logger.Error("failed to create deployment revision", zap.Error(err), zap.String("deployment_id", deployment.ID.String()))
 			return fmt.Errorf("create deployment revision: %w", err)
 		}
-		if err := s.copyDeploymentRelations(ctx, txRepo, txRevisionRepo, revision.ID, deployment.ID); err != nil {
+		if err := s.copyDeploymentRelations(ctx, txUow, revision.ID, deployment.ID); err != nil {
 			return err
 		}
 
-		updated, err = s.refetchDeployment(ctx, txRepo, deployment.ID)
+		updated, err = s.refetchDeployment(ctx, txUow, deployment.ID)
 		if err != nil {
 			return err
 		}
-		return s.rebuildOrCompensate(ctx, txRepo, txRevisionRepo, updated, deployment)
+		return s.rebuildOrCompensate(ctx, txUow, updated, deployment)
 	})
 	if err != nil {
 		return nil, err
@@ -500,16 +482,13 @@ func (s *Service) CreateOrReplaceFailureResponse(ctx context.Context, cmd Create
 	}
 
 	var updated *deploymentmodel.Deployment
-	err := s.deploymentRepo.Transaction(ctx, func(txRepo deploymentrepo.Repository) error {
-		txAppRepo := s.appRepo.WithTx(txRepo)
-		txRevisionRepo := s.revisionRepo.WithTx(txRepo)
-
-		deployment, err := s.getDeployment(ctx, txRepo, cmd.ID)
+	err := s.transactor.WithinTransaction(ctx, func(txUow uow.UnitOfWork) error {
+		deployment, err := s.getDeployment(ctx, txUow, cmd.ID)
 		if err != nil {
 			return err
 		}
 
-		app, err := s.getApp(ctx, txAppRepo, deployment.AppID, apprepo.WithFields("id", "status", "type"))
+		app, err := s.getApp(ctx, txUow, deployment.AppID, apprepo.WithFields("id", "status", "type"))
 		if err != nil {
 			return err
 		}
@@ -528,25 +507,25 @@ func (s *Service) CreateOrReplaceFailureResponse(ctx context.Context, cmd Create
 			return serviceerrors.NewValidationError("Invalid failure response data.", err)
 		}
 
-		if err := txRepo.UpsertFailureResponse(ctx, response); err != nil {
+		if err := txUow.Deployments().UpsertFailureResponse(ctx, response); err != nil {
 			s.logger.Error("failed to create or replace failure response", zap.Error(err), zap.String("deployment_id", deployment.ID.String()))
 			return fmt.Errorf("create or replace failure response: %w", err)
 		}
 
 		revision := revisionmodel.FromDeployment(deployment, revisionmodel.ActionUpdated, nil)
-		if err := txRevisionRepo.Create(ctx, revision); err != nil {
+		if err := txUow.DeploymentRevisions().Create(ctx, revision); err != nil {
 			s.logger.Error("failed to create deployment revision", zap.Error(err), zap.String("deployment_id", deployment.ID.String()))
 			return fmt.Errorf("create deployment revision: %w", err)
 		}
-		if err := s.copyDeploymentRelations(ctx, txRepo, txRevisionRepo, revision.ID, deployment.ID); err != nil {
+		if err := s.copyDeploymentRelations(ctx, txUow, revision.ID, deployment.ID); err != nil {
 			return err
 		}
 
-		updated, err = s.refetchDeployment(ctx, txRepo, deployment.ID)
+		updated, err = s.refetchDeployment(ctx, txUow, deployment.ID)
 		if err != nil {
 			return err
 		}
-		return s.rebuildOrCompensate(ctx, txRepo, txRevisionRepo, updated, deployment)
+		return s.rebuildOrCompensate(ctx, txUow, updated, deployment)
 	})
 	if err != nil {
 		return nil, err

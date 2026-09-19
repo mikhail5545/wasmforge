@@ -132,6 +132,25 @@ func (r *repository) archive(ctx context.Context, id uuid.UUID, version int64) e
 	return nil
 }
 
+func (r *repository) batchArchive(ctx context.Context, f *filter) (int64, error) {
+	if !f.hasAnyID() {
+		return 0, fmt.Errorf("at least one identifying filter must be specified for batch operations")
+	}
+
+	db := r.db.WithContext(ctx).Model(&appmodel.App{})
+	db = applyFilters(db, f)
+
+	result := db.Where("status <> ? AND deleted_at IS NULL", appmodel.StatusArchived).Updates(map[string]any{
+		"deleted_at": gorm.Expr("NOW()"),
+		"status":     appmodel.StatusArchived,
+		"version":    gorm.Expr("version + 1"),
+	})
+	if result.Error != nil {
+		return 0, database.MapGormError(result.Error)
+	}
+	return result.RowsAffected, nil
+}
+
 func (r *repository) restore(ctx context.Context, id uuid.UUID, version int64) error {
 	result := r.db.WithContext(ctx).
 		Unscoped().
@@ -163,6 +182,25 @@ func (r *repository) restore(ctx context.Context, id uuid.UUID, version int64) e
 	return nil
 }
 
+func (r *repository) batchRestore(ctx context.Context, f *filter) (int64, error) {
+	if !f.hasAnyID() {
+		return 0, fmt.Errorf("at least one identifying filter must be specified for batch operations")
+	}
+
+	db := r.db.WithContext(ctx).Unscoped().Model(&appmodel.App{})
+	db = applyFilters(db, f)
+
+	result := db.Where("status = ? AND deleted_at IS NOT NULL", appmodel.StatusArchived).Updates(map[string]any{
+		"deleted_at": nil,
+		"status":     appmodel.StatusActive,
+		"version":    gorm.Expr("version + 1"),
+	})
+	if result.Error != nil {
+		return 0, database.MapGormError(result.Error)
+	}
+	return result.RowsAffected, nil
+}
+
 func (r *repository) delete(ctx context.Context, id uuid.UUID, version int64) error {
 	result := r.db.WithContext(ctx).
 		Unscoped().
@@ -180,4 +218,19 @@ func (r *repository) delete(ctx context.Context, id uuid.UUID, version int64) er
 	}
 
 	return nil
+}
+
+func (r *repository) batchDelete(ctx context.Context, f *filter) (int64, error) {
+	if !f.hasAnyID() {
+		return 0, fmt.Errorf("at least one identifying filter must be specified for batch operations")
+	}
+
+	db := r.db.WithContext(ctx).Unscoped().Model(&appmodel.App{})
+	db = applyFilters(db, f)
+
+	result := db.Where("status = ? AND deleted_at IS NOT NULL", appmodel.StatusArchived).Delete(&appmodel.App{})
+	if result.Error != nil {
+		return 0, database.MapGormError(result.Error)
+	}
+	return result.RowsAffected, nil
 }

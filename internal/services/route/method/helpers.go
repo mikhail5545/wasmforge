@@ -24,6 +24,7 @@ import (
 	"github.com/mikhail5545/wasmforge/internal/database"
 	routerepo "github.com/mikhail5545/wasmforge/internal/database/route"
 	methodrepo "github.com/mikhail5545/wasmforge/internal/database/route/method"
+	"github.com/mikhail5545/wasmforge/internal/database/uow"
 	serviceerrors "github.com/mikhail5545/wasmforge/internal/errors"
 	routemodel "github.com/mikhail5545/wasmforge/internal/models/route"
 	methodmodel "github.com/mikhail5545/wasmforge/internal/models/route/method"
@@ -40,8 +41,8 @@ func disambiguateIdentifier(cmd GetCommand) ([]methodrepo.FilterOption, error) {
 	return nil, serviceerrors.NewInvalidArgumentError("Either ID or both RouteID and Method must be provided.")
 }
 
-func (s *Service) getRoute(ctx context.Context, txRepo routerepo.Repository, id uuid.UUID) (*routemodel.Route, error) {
-	route, err := txRepo.Get(ctx, routerepo.WithIDs(id))
+func (s *Service) getRoute(ctx context.Context, txUow uow.UnitOfWork, id uuid.UUID) (*routemodel.Route, error) {
+	route, err := txUow.Routes().Get(ctx, routerepo.WithIDs(id))
 	if err != nil {
 		if errors.Is(err, database.ErrNotFound) {
 			return nil, serviceerrors.NewNotFoundError("Route not found.")
@@ -52,8 +53,8 @@ func (s *Service) getRoute(ctx context.Context, txRepo routerepo.Repository, id 
 	return route, nil
 }
 
-func (s *Service) getMethod(ctx context.Context, txRepo methodrepo.Repository, id uuid.UUID) (*methodmodel.RouteMethod, error) {
-	method, err := txRepo.Get(ctx, methodrepo.WithIDs(id))
+func (s *Service) getMethod(ctx context.Context, txUow uow.UnitOfWork, id uuid.UUID) (*methodmodel.RouteMethod, error) {
+	method, err := txUow.RouteMethods().Get(ctx, methodrepo.WithIDs(id))
 	if err != nil {
 		if errors.Is(err, database.ErrNotFound) {
 			return nil, serviceerrors.NewNotFoundError("Route method not found.")

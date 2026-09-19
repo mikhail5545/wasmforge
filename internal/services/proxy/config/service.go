@@ -24,7 +24,6 @@ import (
 
 	"github.com/google/uuid"
 	"github.com/mikhail5545/wasmforge/internal/database"
-	configrepo "github.com/mikhail5545/wasmforge/internal/database/proxy/config"
 	materialrepo "github.com/mikhail5545/wasmforge/internal/database/storage/crypto/material"
 	"github.com/mikhail5545/wasmforge/internal/database/uow"
 	inerrors "github.com/mikhail5545/wasmforge/internal/errors"
@@ -37,7 +36,6 @@ import (
 
 type Service struct {
 	server     *server.Server
-	configRepo configrepo.Repository
 	uow        uow.UnitOfWork
 	transactor uow.Transactor
 	logger     *zap.Logger
@@ -45,7 +43,6 @@ type Service struct {
 
 type ServiceParams struct {
 	Server     *server.Server
-	ConfigRepo configrepo.Repository
 	Uow        uow.UnitOfWork
 	Transactor uow.Transactor
 }
@@ -53,7 +50,6 @@ type ServiceParams struct {
 func New(params ServiceParams, logger *zap.Logger) *Service {
 	return &Service{
 		server:     params.Server,
-		configRepo: params.ConfigRepo,
 		uow:        params.Uow,
 		transactor: params.Transactor,
 		logger:     logger.With(zap.String("component", "proxy_config_service")),
@@ -61,7 +57,7 @@ func New(params ServiceParams, logger *zap.Logger) *Service {
 }
 
 func (s *Service) Init(ctx context.Context) error {
-	_, err := s.configRepo.Get(ctx)
+	_, err := s.uow.Config().Get(ctx)
 	if err != nil && !errors.Is(err, database.ErrNotFound) {
 		s.logger.Error("failed to get proxy config during initialization", zap.Error(err))
 		return fmt.Errorf("failed to get proxy config during initialization: %w", err)
@@ -72,7 +68,7 @@ func (s *Service) Init(ctx context.Context) error {
 	}
 
 	config := configmodel.NewDefault()
-	if err := s.configRepo.Create(ctx, config); err != nil {
+	if err := s.uow.Config().Create(ctx, config); err != nil {
 
 		s.logger.Error("failed to initialize proxy config", zap.Error(err))
 		return fmt.Errorf("failed to initialize proxy config")
@@ -82,7 +78,7 @@ func (s *Service) Init(ctx context.Context) error {
 
 // Get returns the current proxy configuration along with a boolean indicating whether the server is currently running.
 func (s *Service) Get(ctx context.Context) (*configmodel.Config, bool, error) {
-	config, err := s.configRepo.Get(ctx)
+	config, err := s.uow.Config().Get(ctx)
 	if err != nil {
 		s.logger.Error("failed to get proxy config", zap.Error(err))
 		return nil, false, fmt.Errorf("failed to get proxy config")

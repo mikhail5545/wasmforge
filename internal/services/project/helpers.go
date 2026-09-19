@@ -23,14 +23,15 @@ import (
 	"github.com/google/uuid"
 	"github.com/mikhail5545/wasmforge/internal/database"
 	projectrepo "github.com/mikhail5545/wasmforge/internal/database/project"
+	"github.com/mikhail5545/wasmforge/internal/database/uow"
 	serviceerrors "github.com/mikhail5545/wasmforge/internal/errors"
 	projectmodel "github.com/mikhail5545/wasmforge/internal/models/project"
 	"github.com/mikhail5545/wasmforge/internal/util/patch"
 	"go.uber.org/zap"
 )
 
-func (s *Service) lockProject(ctx context.Context, txRepo projectrepo.Repository, id uuid.UUID) (*projectmodel.Project, error) {
-	project, err := txRepo.LockForUpdate(ctx, id)
+func (s *Service) getProject(ctx context.Context, txUow uow.UnitOfWork, id uuid.UUID) (*projectmodel.Project, error) {
+	project, err := txUow.Projects().Get(ctx, projectrepo.WithIDs(id), projectrepo.WithStatuses(projectmodel.StatusActive, projectmodel.StatusArchived))
 	if err != nil {
 		if errors.Is(err, database.ErrNotFound) {
 			return nil, serviceerrors.NewNotFoundError("Project not found.")
@@ -41,8 +42,8 @@ func (s *Service) lockProject(ctx context.Context, txRepo projectrepo.Repository
 	return project, nil
 }
 
-func (s *Service) refetchProject(ctx context.Context, txRepo projectrepo.Repository, id uuid.UUID) (*projectmodel.Project, error) {
-	project, err := txRepo.Get(ctx, projectrepo.WithIDs(id))
+func (s *Service) refetchProject(ctx context.Context, txUow uow.UnitOfWork, id uuid.UUID) (*projectmodel.Project, error) {
+	project, err := txUow.Projects().Get(ctx, projectrepo.WithIDs(id), projectrepo.WithStatuses(projectmodel.StatusActive, projectmodel.StatusArchived))
 	if err != nil {
 		s.logger.Error("failed to refetch project", zap.Error(err))
 		return nil, fmt.Errorf("failed to refetch project: %w", err)

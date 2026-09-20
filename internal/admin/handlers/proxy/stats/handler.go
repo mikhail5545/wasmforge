@@ -1,6 +1,5 @@
 /*
  * Copyright (c) 2026. Mikhail Kulik.
- *
  * Licensed under the Apache License, Version 2.0 (the "License");
  * you may not use this file except in compliance with the License.
  * You may obtain a copy of the License at
@@ -35,17 +34,25 @@ func New(service *statsservice.Service) *Handler {
 }
 
 func (h *Handler) Overview(c *echo.Context) error {
-	return generic.Handle(c, h.service.Overview, http.StatusOK, "overview")
+	return generic.Handle(c, func(req OverviewRequest) (statsservice.OverviewCommand, error) {
+		return req.ToCommand()
+	}, h.service.Overview, http.StatusOK, "overview")
 }
 
 func (h *Handler) Routes(c *echo.Context) error {
-	return generic.Handle(c, h.service.Routes, http.StatusOK, "routes")
+	return generic.Handle(c, func(req RoutesRequest) (statsservice.RoutesCommand, error) {
+		return req.ToCommand()
+	}, h.service.Routes, http.StatusOK, "routes")
 }
 
 func (h *Handler) RouteSummary(c *echo.Context) error {
-	return generic.Handle(c, h.service.RouteSummary, http.StatusOK, "summary")
+	return generic.Handle(c, func(req RouteSummaryRequest) (statsservice.RouteSummaryCommand, error) {
+		return req.ToCommand()
+	}, h.service.RouteSummary, http.StatusOK, "summary")
 }
 
 func (h *Handler) Timeseries(c *echo.Context) error {
-	return generic.Handle(c, h.service.Timeseries, http.StatusOK, "timeseries")
+	return generic.Handle(c, func(req TimeseriesRequest) (statsservice.TimeseriesCommand, error) {
+		return req.ToCommand()
+	}, h.service.Timeseries, http.StatusOK, "timeseries")
 }

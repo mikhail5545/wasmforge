@@ -24,7 +24,10 @@ import (
 	"gorm.io/gorm"
 )
 
-type Action string
+type (
+	Action     string
+	OrderField string
+)
 
 const (
 	ActionCreated            Action = "created"
@@ -34,11 +37,11 @@ const (
 	ActionRolledBack         Action = "rolled_back"
 	ActionDeleted            Action = "deleted"
 	ActionRebuildCompensated Action = "rebuild_compensated"
-)
 
-func (a Action) String() string {
-	return string(a)
-}
+	OrderFieldCreatedAt OrderField = "created_at"
+	OrderFieldAction    OrderField = "action"
+	OrderFieldNumber    OrderField = "number"
+)
 
 type DeploymentRevision struct {
 	ID        uuid.UUID `gorm:"type:uuid;primaryKey" json:"id"`
@@ -113,4 +116,12 @@ func (r *DeploymentRevision) Apply() *deployment.Deployment {
 		Config:               r.Config,
 		Enabled:              r.Enabled,
 	}
+}
+
+func (a Action) String() string {
+	return string(a)
+}
+
+func (o OrderField) String() string {
+	return string(o)
 }

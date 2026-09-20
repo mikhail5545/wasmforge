@@ -17,6 +17,7 @@ package deployment
 
 import (
 	"encoding/json"
+	"net/http"
 
 	validation "github.com/go-ozzo/ozzo-validation/v4"
 	"github.com/google/uuid"
@@ -63,9 +64,9 @@ type (
 	}
 
 	CreateCommandFailureResponse struct {
-		StatusCode *int
-		Headers    *deploymentmodel.FailureResponseHeaders
-		Body       *string
+		StatusCode int
+		Headers    http.Header
+		Body       json.RawMessage
 	}
 
 	CreateCommandExecutionLimits struct {
@@ -121,9 +122,9 @@ type (
 	CreateOrReplaceFailureResponseCommand struct {
 		ID uuid.UUID
 
-		StatusCode *int
-		Headers    *deploymentmodel.FailureResponseHeaders
-		Body       *string
+		StatusCode int
+		Headers    http.Header
+		Body       json.RawMessage
 	}
 
 	DeleteExecutionLimitsCommand struct {

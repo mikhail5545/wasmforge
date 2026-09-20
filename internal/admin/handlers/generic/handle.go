@@ -1,6 +1,5 @@
 /*
  * Copyright (c) 2026. Mikhail Kulik.
- *
  * Licensed under the Apache License, Version 2.0 (the "License");
  * you may not use this file except in compliance with the License.
  * You may obtain a copy of the License at
@@ -23,33 +22,65 @@ import (
 	"github.com/labstack/echo/v5"
 )
 
-func Handle[A any, B any](
+func Handle[A any, B any, C any](
 	c *echo.Context,
-	fn func(context.Context, *A) (*B, error),
+	toCmdFn func(A) (B, error),
+	svcFn func(context.Context, B) (*C, error),
 	status int,
 	resKey string,
 ) error {
-	req := new(A)
-	if err := c.Bind(req); err != nil {
+	var req A
+	if err := c.Bind(&req); err != nil {
 		return echo.NewHTTPError(http.StatusBadRequest, "invalid request body")
 	}
-	res, err := fn(c.Request().Context(), req)
+	cmd, err := toCmdFn(req)
+	if err != nil {
+		return err
+	}
+	res, err := svcFn(c.Request().Context(), cmd)
 	if err != nil {
 		return err
 	}
 	return c.JSON(status, map[string]any{resKey: res})
 }
 
-func HandleNoContent[A any](
+func HandleList[A any, B any, C any](
 	c *echo.Context,
-	fn func(context.Context, *A) error,
+	toCmdFn func(A) (B, error),
+	svcFn func(context.Context, B) ([]*C, string, error),
 	status int,
+	resKey string,
 ) error {
-	req := new(A)
-	if err := c.Bind(req); err != nil {
+	var req A
+	if err := c.Bind(&req); err != nil {
 		return echo.NewHTTPError(http.StatusBadRequest, "invalid request body")
 	}
-	if err := fn(c.Request().Context(), req); err != nil {
+	cmd, err := toCmdFn(req)
+	if err != nil {
+		return err
+	}
+	res, nextPageToken, err := svcFn(c.Request().Context(), cmd)
+	if err != nil {
+		return err
+	}
+	return c.JSON(status, map[string]any{resKey: res, "nextPageToken": nextPageToken})
+}
+
+func HandleEmptyResponse[A any, B any](
+	c *echo.Context,
+	toCmdFn func(A) (B, error),
+	svcFn func(context.Context, B) error,
+	status int,
+) error {
+	var req A
+	if err := c.Bind(&req); err != nil {
+		return echo.NewHTTPError(http.StatusBadRequest, "invalid request body")
+	}
+	cmd, err := toCmdFn(req)
+	if err != nil {
+		return err
+	}
+	if err := svcFn(c.Request().Context(), cmd); err != nil {
 		return err
 	}
 	return c.NoContent(status)

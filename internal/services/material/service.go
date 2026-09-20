@@ -105,13 +105,13 @@ func (s *Service) Upload(ctx context.Context, cmd UploadCommand) (*materialmodel
 		UploadName: cmd.Name,
 		ProjectID:  project.ID,
 		KeyID:      cmd.KeyID,
-		Parts:      make([]materials.UploadFromMultipartPart, 0, len(cmd.Parts)),
+		Parts:      make([]materials.UploadFromMultipartPart, 0, len(cmd.Files)),
 	}
-	for _, part := range cmd.Parts {
+	for _, file := range cmd.Files {
 		params.Parts = append(params.Parts, materials.UploadFromMultipartPart{
-			Name:      part.Name,
-			SizeBytes: part.SizeBytes,
-			File:      part.File,
+			Name:      file.Filename,
+			SizeBytes: file.Size,
+			File:      file,
 		})
 	}
 

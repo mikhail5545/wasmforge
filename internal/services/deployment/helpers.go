@@ -132,29 +132,12 @@ func buildFailureResponse(cmd *CreateCommandFailureResponse, deploymentID uuid.U
 		return nil, nil
 	}
 
-	statusCode, headers, body := failureResponseFields(cmd.StatusCode, cmd.Headers, cmd.Body)
 	return &deploymentmodel.FailureResponse{
 		DeploymentID: deploymentID,
-		StatusCode:   statusCode,
-		Headers:      headers,
-		Body:         body,
+		StatusCode:   cmd.StatusCode,
+		Headers:      sqltypes.HTTPHeader(cmd.Headers),
+		Body:         datatypes.JSON(cmd.Body),
 	}, nil
-}
-
-func failureResponseFields(statusCode *int, headers *deploymentmodel.FailureResponseHeaders, body *string) (int, sqltypes.HTTPHeader, datatypes.JSON) {
-	status := 0
-	if statusCode != nil {
-		status = *statusCode
-	}
-	resultHeaders := sqltypes.HTTPHeader{}
-	if headers != nil {
-		resultHeaders = sqltypes.HTTPHeader(headers.Headers)
-	}
-	resultBody := datatypes.JSON(nil)
-	if body != nil {
-		resultBody = datatypes.JSON(*body)
-	}
-	return status, resultHeaders, resultBody
 }
 
 func (s *Service) createFailureResponse(ctx context.Context, txUow uow.UnitOfWork, cmd *CreateCommandFailureResponse, deploymentID uuid.UUID) (*deploymentmodel.FailureResponse, error) {

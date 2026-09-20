@@ -23,12 +23,14 @@ import (
 	"github.com/mikhail5545/wasmforge/internal/database"
 	apprepo "github.com/mikhail5545/wasmforge/internal/database/app"
 	deploymentrepo "github.com/mikhail5545/wasmforge/internal/database/deployment"
+	"github.com/mikhail5545/wasmforge/internal/database/sqltypes"
 	"github.com/mikhail5545/wasmforge/internal/database/uow"
 	serviceerrors "github.com/mikhail5545/wasmforge/internal/errors"
 	appmodel "github.com/mikhail5545/wasmforge/internal/models/app"
 	deploymentmodel "github.com/mikhail5545/wasmforge/internal/models/deployment"
 	revisionmodel "github.com/mikhail5545/wasmforge/internal/models/deployment/revision"
 	"go.uber.org/zap"
+	"gorm.io/datatypes"
 )
 
 func (s *Service) Get(ctx context.Context, cmd GetCommand) (*deploymentmodel.Deployment, error) {
@@ -496,12 +498,11 @@ func (s *Service) CreateOrReplaceFailureResponse(ctx context.Context, cmd Create
 			return serviceerrors.NewConflictError("Cannot update execution limits for archived app.")
 		}
 
-		statusCode, headers, body := failureResponseFields(cmd.StatusCode, cmd.Headers, cmd.Body)
 		response := &deploymentmodel.FailureResponse{
 			DeploymentID: deployment.ID,
-			StatusCode:   statusCode,
-			Headers:      headers,
-			Body:         body,
+			StatusCode:   cmd.StatusCode,
+			Headers:      sqltypes.HTTPHeader(cmd.Headers),
+			Body:         datatypes.JSON(cmd.Body),
 		}
 		if err := response.Validate(); err != nil {
 			return serviceerrors.NewValidationError("Invalid failure response data.", err)
@@ -510,6 +511,98 @@ func (s *Service) CreateOrReplaceFailureResponse(ctx context.Context, cmd Create
 		if err := txUow.Deployments().UpsertFailureResponse(ctx, response); err != nil {
 			s.logger.Error("failed to create or replace failure response", zap.Error(err), zap.String("deployment_id", deployment.ID.String()))
 			return fmt.Errorf("create or replace failure response: %w", err)
+		}
+
+		revision := revisionmodel.FromDeployment(deployment, revisionmodel.ActionUpdated, nil)
+		if err := txUow.DeploymentRevisions().Create(ctx, revision); err != nil {
+			s.logger.Error("failed to create deployment revision", zap.Error(err), zap.String("deployment_id", deployment.ID.String()))
+			return fmt.Errorf("create deployment revision: %w", err)
+		}
+		if err := s.copyDeploymentRelations(ctx, txUow, revision.ID, deployment.ID); err != nil {
+			return err
+		}
+
+		updated, err = s.refetchDeployment(ctx, txUow, deployment.ID)
+		if err != nil {
+			return err
+		}
+		return s.rebuildOrCompensate(ctx, txUow, updated, deployment)
+	})
+	if err != nil {
+		return nil, err
+	}
+	return updated, nil
+}
+
+func (s *Service) DeleteExecutionLimits(ctx context.Context, cmd DeleteExecutionLimitsCommand) (*deploymentmodel.Deployment, error) {
+	if err := cmd.Validate(); err != nil {
+		return nil, serviceerrors.NewValidationError("", err)
+	}
+
+	var updated *deploymentmodel.Deployment
+	err := s.transactor.WithinTransaction(ctx, func(txUow uow.UnitOfWork) error {
+		deployment, err := s.getDeployment(ctx, txUow, cmd.ID)
+		if err != nil {
+			return err
+		}
+
+		app, err := s.getApp(ctx, txUow, deployment.AppID, apprepo.WithFields("id", "status", "type"))
+		if err != nil {
+			return err
+		}
+		if app.Status == appmodel.StatusArchived {
+			return serviceerrors.NewConflictError("Cannot delete execution limits for archived app.")
+		}
+
+		if err := txUow.Deployments().DeleteExecutionLimits(ctx, deployment.ID); err != nil {
+			s.logger.Error("failed to delete execution limits", zap.Error(err), zap.String("deployment_id", deployment.ID.String()))
+			return fmt.Errorf("delete execution limits: %w", err)
+		}
+
+		revision := revisionmodel.FromDeployment(deployment, revisionmodel.ActionUpdated, nil)
+		if err := txUow.DeploymentRevisions().Create(ctx, revision); err != nil {
+			s.logger.Error("failed to create deployment revision", zap.Error(err), zap.String("deployment_id", deployment.ID.String()))
+			return fmt.Errorf("create deployment revision: %w", err)
+		}
+		if err := s.copyDeploymentRelations(ctx, txUow, revision.ID, deployment.ID); err != nil {
+			return err
+		}
+
+		updated, err = s.refetchDeployment(ctx, txUow, deployment.ID)
+		if err != nil {
+			return err
+		}
+		return s.rebuildOrCompensate(ctx, txUow, updated, deployment)
+	})
+	if err != nil {
+		return nil, err
+	}
+	return updated, nil
+}
+
+func (s *Service) DeleteFailureResponse(ctx context.Context, cmd DeleteFailureResponseCommand) (*deploymentmodel.Deployment, error) {
+	if err := cmd.Validate(); err != nil {
+		return nil, serviceerrors.NewValidationError("", err)
+	}
+
+	var updated *deploymentmodel.Deployment
+	err := s.transactor.WithinTransaction(ctx, func(txUow uow.UnitOfWork) error {
+		deployment, err := s.getDeployment(ctx, txUow, cmd.ID)
+		if err != nil {
+			return err
+		}
+
+		app, err := s.getApp(ctx, txUow, deployment.AppID, apprepo.WithFields("id", "status", "type"))
+		if err != nil {
+			return err
+		}
+		if app.Status == appmodel.StatusArchived {
+			return serviceerrors.NewConflictError("Cannot delete failure response for archived app.")
+		}
+
+		if err := txUow.Deployments().DeleteFailureResponse(ctx, deployment.ID); err != nil {
+			s.logger.Error("failed to delete failure response", zap.Error(err), zap.String("deployment_id", deployment.ID.String()))
+			return fmt.Errorf("delete failure response: %w", err)
 		}
 
 		revision := revisionmodel.FromDeployment(deployment, revisionmodel.ActionUpdated, nil)

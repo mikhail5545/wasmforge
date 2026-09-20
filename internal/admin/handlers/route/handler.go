@@ -1,6 +1,5 @@
 /*
  * Copyright (c) 2026. Mikhail Kulik.
- *
  * Licensed under the Apache License, Version 2.0 (the "License");
  * you may not use this file except in compliance with the License.
  * You may obtain a copy of the License at
@@ -18,13 +17,10 @@ package route
 
 import (
 	"net/http"
-	"net/url"
 
 	"github.com/labstack/echo/v5"
 	"github.com/mikhail5545/wasmforge/internal/admin/handlers/generic"
-	routemodel "github.com/mikhail5545/wasmforge/internal/models/route"
 	routeservice "github.com/mikhail5545/wasmforge/internal/services/route"
-	validationutil "github.com/mikhail5545/wasmforge/internal/util/validation"
 )
 
 type Handler struct {
@@ -38,24 +34,12 @@ func New(svc *routeservice.Service) *Handler {
 }
 
 func (h *Handler) Get(c *echo.Context) error {
-	identifier := c.Param("id")
-	if identifier == "" {
-		return echo.NewHTTPError(http.StatusBadRequest, "missing route identifier")
-	}
-	decoded, err := url.PathUnescape(identifier)
+	rawId := c.QueryParam("id")
+	cmd, err := disambiguateIdentifier(rawId)
 	if err != nil {
-		return echo.NewHTTPError(http.StatusBadRequest, "invalid route identifier encoding")
+		return err
 	}
-	req := &routemodel.GetRequest{}
-	if err := validationutil.IsValidUUIDv7(decoded); err == nil {
-		req.ID = &decoded
-	} else if err := validationutil.ValidatePath(decoded); err == nil {
-		req.Path = &decoded
-	} else {
-		return echo.NewHTTPError(http.StatusBadRequest, "invalid route identifier format")
-	}
-
-	route, err := h.service.Get(c.Request().Context(), req)
+	route, err := h.service.Get(c.Request().Context(), cmd)
 	if err != nil {
 		return err
 	}
@@ -63,41 +47,37 @@ func (h *Handler) Get(c *echo.Context) error {
 }
 
 func (h *Handler) List(c *echo.Context) error {
-	var req routemodel.ListRequest
-	if err := c.Bind(&req); err != nil {
-		return echo.NewHTTPError(http.StatusBadRequest, "invalid request body")
-	}
-	routes, token, err := h.service.List(c.Request().Context(), &req)
-	if err != nil {
-		return err
-	}
-	return c.JSON(http.StatusOK, map[string]any{"routes": routes, "next_page_token": token})
+	return generic.HandleList(c, func(req ListRequest) (routeservice.ListCommand, error) {
+		return req.ToCommand()
+	}, h.service.List, http.StatusOK, "routes")
 }
 
 func (h *Handler) Create(c *echo.Context) error {
-	return generic.Handle(c, h.service.Create, http.StatusCreated, "route")
+	return generic.Handle(c, func(req CreateRequest) (routeservice.CreateCommand, error) {
+		return req.ToCommand()
+	}, h.service.Create, http.StatusCreated, "route")
 }
 
 func (h *Handler) Update(c *echo.Context) error {
-	var req routemodel.UpdateRequest
-	if err := c.Bind(&req); err != nil {
-		return echo.NewHTTPError(http.StatusBadRequest, "invalid request body")
-	}
-	updates, err := h.service.Update(c.Request().Context(), &req)
-	if err != nil {
-		return err
-	}
-	return c.JSON(http.StatusOK, map[string]any{"updates": updates})
+	return generic.Handle(c, func(req UpdateRequest) (routeservice.UpdateCommand, error) {
+		return req.ToCommand()
+	}, h.service.Update, http.StatusOK, "route")
 }
 
 func (h *Handler) Enable(c *echo.Context) error {
-	return generic.HandleNoContent(c, h.service.Enable, http.StatusOK)
+	return generic.Handle(c, func(req EnableRequest) (routeservice.EnableCommand, error) {
+		return req.ToCommand()
+	}, h.service.Enable, http.StatusOK, "route")
 }
 
 func (h *Handler) Disable(c *echo.Context) error {
-	return generic.HandleNoContent(c, h.service.Disable, http.StatusOK)
+	return generic.Handle(c, func(req DisableRequest) (routeservice.DisableCommand, error) {
+		return req.ToCommand()
+	}, h.service.Disable, http.StatusOK, "route")
 }
 
 func (h *Handler) Delete(c *echo.Context) error {
-	return generic.HandleNoContent(c, h.service.Delete, http.StatusOK)
+	return generic.HandleEmptyResponse(c, func(req DeleteRequest) (routeservice.DeleteCommand, error) {
+		return req.ToCommand()
+	}, h.service.Delete, http.StatusNoContent)
 }

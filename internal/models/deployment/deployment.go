@@ -31,6 +31,7 @@ import (
 type (
 	ExecutionPhase string
 	FailurePolicy  string
+	OrderField     string
 )
 
 const (
@@ -45,6 +46,13 @@ const (
 	FailurePolicyOpen             FailurePolicy = "fail_open"
 	FailurePolicyReturnResponse   FailurePolicy = "return_response"
 	FailurePolicyContinuePipeline FailurePolicy = "continue_pipeline"
+
+	OrderFieldCreatedAt      OrderField = "created_at"
+	OrderFieldUpdatedAt      OrderField = "updated_at"
+	OrderFieldEnabled        OrderField = "enabled"
+	OrderFieldExecutionPhase OrderField = "execution_phase"
+	OrderFieldFailurePolicy  OrderField = "failure_policy"
+	OrderFieldOrder          OrderField = "order"
 )
 
 var (
@@ -130,4 +138,16 @@ func (d *Deployment) Validate(appType app.Type) error {
 			return nil
 		})),
 	)
+}
+
+func (p ExecutionPhase) String() string {
+	return string(p)
+}
+
+func (p FailurePolicy) String() string {
+	return string(p)
+}
+
+func (o OrderField) String() string {
+	return string(o)
 }

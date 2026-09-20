@@ -1,6 +1,5 @@
 /*
  * Copyright (c) 2026. Mikhail Kulik.
- *
  * Licensed under the Apache License, Version 2.0 (the "License");
  * you may not use this file except in compliance with the License.
  * You may obtain a copy of the License at
@@ -22,11 +21,11 @@ import (
 	"github.com/labstack/echo/v5"
 	"github.com/mikhail5545/wasmforge/internal/admin/handlers/generic"
 	configmodel "github.com/mikhail5545/wasmforge/internal/models/proxy/config"
-	"github.com/mikhail5545/wasmforge/internal/services/proxy/config"
+	configservice "github.com/mikhail5545/wasmforge/internal/services/proxy/config"
 )
 
 type Handler struct {
-	service *config.Service
+	service *configservice.Service
 }
 
 type ServerStatus struct {
@@ -34,7 +33,7 @@ type ServerStatus struct {
 	Running bool                `json:"running"`
 }
 
-func New(service *config.Service) *Handler {
+func New(service *configservice.Service) *Handler {
 	return &Handler{
 		service: service,
 	}
@@ -54,5 +53,7 @@ func (h *Handler) Get(c *echo.Context) error {
 }
 
 func (h *Handler) Update(c *echo.Context) error {
-	return generic.HandleNoContent(c, h.service.Update, http.StatusOK)
+	return generic.HandleEmptyResponse(c, func(req UpdateRequest) (configservice.UpdateCommand, error) {
+		return req.ToCommand()
+	}, h.service.Update, http.StatusOK)
 }

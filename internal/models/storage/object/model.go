@@ -23,7 +23,10 @@ import (
 	"gorm.io/gorm"
 )
 
-type Status string
+type (
+	Status     string
+	OrderField string
+)
 
 const (
 	StatusUploaded   Status = "uploaded"
@@ -31,10 +34,18 @@ const (
 	StatusActive     Status = "active"
 	StatusDeprecated Status = "deprecated"
 	StatusFailed     Status = "failed"
+
+	OrderFieldCreatedAt OrderField = "created_at"
+	OrderFieldSizeBytes OrderField = "size_bytes"
+	OrderFieldStatus    OrderField = "status"
 )
 
 func (s Status) String() string {
 	return string(s)
+}
+
+func (f OrderField) String() string {
+	return string(f)
 }
 
 type ArtifactObject struct {

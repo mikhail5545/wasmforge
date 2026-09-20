@@ -27,11 +27,19 @@ import (
 	"gorm.io/gorm"
 )
 
-type Status string
+type (
+	Status     string
+	OrderField string
+)
 
 const (
 	StatusActive   Status = "active"
 	StatusArchived Status = "archived"
+
+	OrderFieldCreatedAt OrderField = "created_at"
+	OrderFieldUpdatedAt OrderField = "updated_at"
+	OrderFieldStatus    OrderField = "status"
+	OrderFieldName      OrderField = "name"
 )
 
 type Project struct {
@@ -77,4 +85,8 @@ func (p *Project) Validate() error {
 		validation.Field(&p.Description, validation.Length(0, 3000)),
 		validation.Field(&p.Icon, validation.Length(0, 256)),
 	)
+}
+
+func (f OrderField) String() string {
+	return string(f)
 }

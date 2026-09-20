@@ -18,6 +18,7 @@ package patch
 
 import (
 	"encoding/json"
+	"reflect"
 	"strings"
 
 	"github.com/gosimple/slug"
@@ -79,4 +80,21 @@ func GenerateSlug(slugStr *string, titles ...string) string {
 	}
 
 	return slug.Make(strings.Join(validParts, "-"))
+}
+
+func EqualJSON(a, b json.RawMessage) (bool, error) {
+	if a == nil && b == nil {
+		return true, nil
+	}
+	if a == nil || b == nil {
+		return false, nil
+	}
+	var before, after map[string]any
+	if err := json.Unmarshal(a, &before); err != nil {
+		return false, err
+	}
+	if err := json.Unmarshal(b, &after); err != nil {
+		return false, err
+	}
+	return reflect.DeepEqual(before, after), nil
 }

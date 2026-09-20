@@ -1,6 +1,5 @@
 /*
  * Copyright (c) 2026. Mikhail Kulik.
- *
  * Licensed under the Apache License, Version 2.0 (the "License");
  * you may not use this file except in compliance with the License.
  * You may obtain a copy of the License at
@@ -22,7 +21,7 @@ import (
 	"net/http"
 
 	"github.com/labstack/echo/v5"
-	errutil "github.com/mikhail5545/wasmforge/internal/util/errors"
+	inerrors "github.com/mikhail5545/wasmforge/internal/errors"
 )
 
 func HTTPErrorHandler(c *echo.Context, err error) {
@@ -34,7 +33,7 @@ func HTTPErrorHandler(c *echo.Context, err error) {
 
 	var (
 		code int
-		resp errutil.ErrorResponse
+		resp inerrors.ErrorResponse
 	)
 
 	var he *echo.HTTPError
@@ -43,7 +42,7 @@ func HTTPErrorHandler(c *echo.Context, err error) {
 		resp.Error.Code = http.StatusText(code)
 		resp.Error.Message = he.Message
 	} else {
-		code, resp = errutil.MapServiceError(err)
+		code, resp = inerrors.MapServiceError(err)
 	}
 
 	var cErr error

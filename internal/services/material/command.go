@@ -49,13 +49,7 @@ type (
 		KeyID     *string
 		ProjectID uuid.UUID
 
-		Parts []UploadPart
-	}
-
-	UploadPart struct {
-		Name      string
-		SizeBytes int64
-		File      *multipart.FileHeader
+		Files []*multipart.FileHeader
 	}
 
 	DeleteCommand struct {
@@ -90,27 +84,12 @@ func (c UploadCommand) Validate() error {
 		validation.Field(&c.Name, validation.Required, validation.Length(1, 300)),
 		validation.Field(&c.KeyID, validation.Length(3, 300)),
 		validation.Field(&c.ProjectID, validation.Required, validation.By(validationutil.ValidateUUIDv7)),
-		validation.Field(&c.Parts, validation.Required, validation.Length(1, 30), validation.Each(validation.By(validateUploadPart))),
+		validation.Field(&c.Files, validation.Required, validation.Length(1, 30)),
 	)
 }
 
 func (c DeleteCommand) Validate() error {
 	return validation.ValidateStruct(&c,
 		validation.Field(&c.ID, validation.Required, validation.By(validationutil.ValidateUUIDv7)),
-	)
-}
-
-func validateUploadPart(value any) error {
-	var part *UploadPart
-	if err := validationutil.ExtractValue(&part, value); err != nil {
-		return err
-	}
-	if part == nil {
-		return nil
-	}
-
-	return validation.ValidateStruct(&part,
-		validation.Field(&part.SizeBytes, validation.Required, validation.Min(1)),
-		validation.Field(&part.Name, validation.Required, validation.Length(1, 300)),
 	)
 }

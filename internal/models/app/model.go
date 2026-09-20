@@ -28,8 +28,9 @@ import (
 )
 
 type (
-	Status string
-	Type   string
+	Status     string
+	Type       string
+	OrderField string
 )
 
 const (
@@ -38,6 +39,12 @@ const (
 
 	TypePlugin Type = "plugin"
 	TypeApp    Type = "app"
+
+	OrderFieldCreatedAt OrderField = "created_at"
+	OrderFieldUpdatedAt OrderField = "updated_at"
+	OrderFieldStatus    OrderField = "status"
+	OrderFieldType      OrderField = "type"
+	OrderFieldName      OrderField = "name"
 )
 
 type App struct {
@@ -92,4 +99,8 @@ func (s Status) String() string {
 
 func (t Type) String() string {
 	return string(t)
+}
+
+func (o OrderField) String() string {
+	return string(o)
 }

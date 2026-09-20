@@ -45,7 +45,7 @@ type (
 		ProjectID uuid.UUID
 		SizeBytes int64
 
-		File multipart.FileHeader
+		File *multipart.FileHeader
 	}
 
 	DeleteCommand struct {
@@ -61,13 +61,15 @@ func (c GetCommand) Validate() error {
 
 func (c ListCommand) Validate() error {
 	return validation.ValidateStruct(&c,
-		validation.Field(&c.OrderField, validation.In(
+		validation.Field(&c.IDs, validation.Each(validation.By(validationutil.ValidateUUIDv7))),
+		validation.Field(&c.ProjectIDs, validation.Each(validation.By(validationutil.ValidateUUIDv7))),
+		validation.Field(&c.OrderField, validation.Required, validation.In(
 			objectmodel.OrderFieldCreatedAt,
 			objectmodel.OrderFieldSizeBytes,
 			objectmodel.OrderFieldStatus,
 		)),
-		validation.Field(&c.OrderDirection, validation.In("asc", "desc", "ASC", "DESC")),
-		validation.Field(&c.PageSize, validation.Min(1), validation.Max(100)),
+		validation.Field(&c.OrderDirection, validation.Required, validation.In("asc", "desc", "ASC", "DESC")),
+		validation.Field(&c.PageSize, validation.Required, validation.Min(1), validation.Max(100)),
 	)
 }
 

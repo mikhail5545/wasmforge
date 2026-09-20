@@ -1,77 +1,74 @@
+/*
+ * Copyright (c) 2026. Mikhail Kulik.
+ * Licensed under the Apache License, Version 2.0 (the "License");
+ * you may not use this file except in compliance with the License.
+ * You may obtain a copy of the License at
+ *
+ *     http://www.apache.org/licenses/LICENSE-2.0
+ *
+ * Unless required by applicable law or agreed to in writing, software
+ * distributed under the License is distributed on an "AS IS" BASIS,
+ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+ * See the License for the specific language governing permissions and
+ * limitations under the License.
+ */
+
 package app
 
 import (
-	"encoding/json"
 	"net/http"
 
-	"github.com/google/uuid"
 	"github.com/labstack/echo/v5"
+	"github.com/mikhail5545/wasmforge/internal/admin/handlers/generic"
 	appservice "github.com/mikhail5545/wasmforge/internal/services/app"
 )
 
-type Handler struct{ service *appservice.Service }
+type Handler struct {
+	service *appservice.Service
+}
 
-func New(service *appservice.Service) *Handler { return &Handler{service: service} }
-
-func (h *Handler) Create(c *echo.Context) error {
-	var params appservice.CreateParams
-	if err := c.Bind(&params); err != nil {
-		return echo.NewHTTPError(http.StatusBadRequest, "invalid app payload")
-	}
-	model, err := h.service.Create(c.Request().Context(), params)
-	if err != nil {
-		return err
-	}
-	return c.JSON(http.StatusCreated, map[string]any{"app": model})
+func New(service *appservice.Service) *Handler {
+	return &Handler{service: service}
 }
 
 func (h *Handler) Get(c *echo.Context) error {
-	id, err := uuid.Parse(c.Param("id"))
-	if err != nil {
-		return echo.NewHTTPError(http.StatusBadRequest, "invalid app ID")
-	}
-	model, err := h.service.Get(c.Request().Context(), id)
-	if err != nil {
-		return err
-	}
-	return c.JSON(http.StatusOK, map[string]any{"app": model})
+	return generic.Handle(c, func(req GetRequest) (appservice.GetCommand, error) {
+		return req.ToCommand()
+	}, h.service.Get, http.StatusOK, "app")
 }
 
 func (h *Handler) List(c *echo.Context) error {
-	var projectID *uuid.UUID
-	if raw := c.QueryParam("project_id"); raw != "" {
-		id, err := uuid.Parse(raw)
-		if err != nil {
-			return echo.NewHTTPError(http.StatusBadRequest, "invalid project ID")
-		}
-		projectID = &id
-	}
-	models, err := h.service.List(c.Request().Context(), projectID)
-	if err != nil {
-		return err
-	}
-	return c.JSON(http.StatusOK, map[string]any{"apps": models})
+	return generic.HandleList(c, func(req ListRequest) (appservice.ListCommand, error) {
+		return req.ToCommand()
+	}, h.service.List, http.StatusOK, "apps")
 }
 
-func (h *Handler) UploadVersion(c *echo.Context) error {
-	appID, err := uuid.Parse(c.Param("id"))
-	if err != nil {
-		return echo.NewHTTPError(http.StatusBadRequest, "invalid app ID")
-	}
-	file, err := c.FormFile("wasm_file")
-	if err != nil {
-		return echo.NewHTTPError(http.StatusBadRequest, "missing wasm_file")
-	}
-	metadata := struct {
-		Version    string `json:"version"`
-		Entrypoint string `json:"entrypoint"`
-	}{}
-	if err := json.Unmarshal([]byte(c.FormValue("metadata")), &metadata); err != nil {
-		return echo.NewHTTPError(http.StatusBadRequest, "invalid metadata")
-	}
-	version, err := h.service.UploadVersion(c.Request().Context(), appservice.UploadVersionParams{AppID: appID, Version: metadata.Version, Entrypoint: metadata.Entrypoint, File: file})
-	if err != nil {
-		return err
-	}
-	return c.JSON(http.StatusCreated, map[string]any{"version": version})
+func (h *Handler) Create(c *echo.Context) error {
+	return generic.Handle(c, func(req CreateRequest) (appservice.CreateCommand, error) {
+		return req.ToCommand()
+	}, h.service.Create, http.StatusCreated, "app")
+}
+
+func (h *Handler) Update(c *echo.Context) error {
+	return generic.Handle(c, func(req UpdateRequest) (appservice.UpdateCommand, error) {
+		return req.ToCommand()
+	}, h.service.Update, http.StatusOK, "app")
+}
+
+func (h *Handler) Archive(c *echo.Context) error {
+	return generic.Handle(c, func(req ArchiveRequest) (appservice.ArchiveCommand, error) {
+		return req.ToCommand()
+	}, h.service.Archive, http.StatusOK, "app")
+}
+
+func (h *Handler) Restore(c *echo.Context) error {
+	return generic.Handle(c, func(req RestoreRequest) (appservice.RestoreCommand, error) {
+		return req.ToCommand()
+	}, h.service.Restore, http.StatusOK, "app")
+}
+
+func (h *Handler) Delete(c *echo.Context) error {
+	return generic.HandleEmptyResponse(c, func(req DeleteRequest) (appservice.DeleteCommand, error) {
+		return req.ToCommand()
+	}, h.service.Delete, http.StatusNoContent)
 }

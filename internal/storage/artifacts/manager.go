@@ -56,7 +56,7 @@ type (
 		UploadName string
 
 		ProjectID uuid.UUID
-		File      multipart.FileHeader
+		File      *multipart.FileHeader
 		SizeBytes int64
 	}
 

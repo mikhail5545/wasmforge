@@ -25,6 +25,14 @@ import (
 	"gorm.io/gorm"
 )
 
+type OrderField string
+
+const (
+	OrderFieldCreatedAt OrderField = "created_at"
+	OrderFieldUpdatedAt OrderField = "updated_at"
+	OrderFieldVersion   OrderField = "version"
+)
+
 type AppVersion struct {
 	ID        uuid.UUID `gorm:"type:uuid;primaryKey" json:"id"`
 	CreatedAt time.Time `json:"createdAt"`
@@ -52,4 +60,8 @@ func (v *AppVersion) BeforeCreate(_ *gorm.DB) (err error) {
 		}
 	}
 	return nil
+}
+
+func (o OrderField) String() string {
+	return string(o)
 }

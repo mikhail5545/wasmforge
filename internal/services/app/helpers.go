@@ -17,6 +17,7 @@ package app
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"reflect"
@@ -68,10 +69,14 @@ func applyPatch(app *appmodel.App, projectName string, cmd UpdateCommand) (*appm
 			candidate.Metadata = datatypes.JSON(*cmd.Metadata.Value)
 		}
 	}
-	return &candidate, diffApps(app, &candidate), nil
+	fields, err := diffApps(app, &candidate)
+	if err != nil {
+		return nil, nil, fmt.Errorf("failed to diff apps: %w", err)
+	}
+	return &candidate, fields, nil
 }
 
-func diffApps(before, after *appmodel.App) []string {
+func diffApps(before, after *appmodel.App) ([]string, error) {
 	var fields []string
 	if before.Name != after.Name {
 		fields = append(fields, "name")
@@ -85,20 +90,14 @@ func diffApps(before, after *appmodel.App) []string {
 	if before.Slug != after.Slug {
 		fields = append(fields, "slug")
 	}
-	if !equalJSON(before.Metadata, after.Metadata) {
+	equal, err := patch.EqualJSON(json.RawMessage(before.Metadata), json.RawMessage(after.Metadata))
+	if err != nil {
+		return nil, err
+	}
+	if !equal {
 		fields = append(fields, "metadata")
 	}
-	return fields
-}
-
-func equalJSON(a, b datatypes.JSON) bool {
-	if a == nil && b == nil {
-		return true
-	}
-	if a == nil || b == nil {
-		return false
-	}
-	return string(a) == string(b)
+	return fields, nil
 }
 
 func (s *Service) getApp(ctx context.Context, txUow uow.UnitOfWork, id uuid.UUID) (*appmodel.App, error) {

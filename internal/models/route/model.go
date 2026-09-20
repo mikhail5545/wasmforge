@@ -26,6 +26,16 @@ import (
 	"gorm.io/gorm"
 )
 
+type OrderField string
+
+const (
+	OrderFieldCreatedAt OrderField = "created_at"
+	OrderFieldUpdatedAt OrderField = "updated_at"
+	OrderFieldPath      OrderField = "path"
+	OrderFieldTargetURL OrderField = "target_url"
+	OrderFieldEnabled   OrderField = "enabled"
+)
+
 type Route struct {
 	ID        uuid.UUID `gorm:"primaryKey;type:uuid" json:"id"`
 	CreatedAt time.Time `json:"createdAt"`
@@ -77,4 +87,8 @@ func (r *Route) Validate() error {
 		validation.Field(&r.MaxConsPerHost, validation.NilOrNotEmpty, validation.Min(1)),
 		validation.Field(&r.ResponseHeaderTimeout, validation.NilOrNotEmpty, validation.Min(0)),
 	)
+}
+
+func (f OrderField) String() string {
+	return string(f)
 }

@@ -17,7 +17,6 @@ package project
 
 import (
 	"net/http"
-	"strings"
 
 	"github.com/labstack/echo/v5"
 	"github.com/mikhail5545/wasmforge/internal/admin/handlers/generic"
@@ -35,19 +34,9 @@ func New(service *projectservice.Service) *Handler {
 }
 
 func (h *Handler) Get(c *echo.Context) error {
-	rawId := c.Param("id")
-	if strings.TrimSpace(rawId) == "" {
-		return echo.NewHTTPError(http.StatusBadRequest, "id is required")
-	}
-	cmd, err := disambiguateIdentifier(rawId)
-	if err != nil {
-		return err
-	}
-	project, err := h.service.Get(c.Request().Context(), cmd)
-	if err != nil {
-		return err
-	}
-	return c.JSON(http.StatusOK, map[string]any{"project": project})
+	return generic.Handle(c, func(req GetRequest) (projectservice.GetCommand, error) {
+		return req.ToCommand()
+	}, h.service.Get, http.StatusOK, "project")
 }
 
 func (h *Handler) List(c *echo.Context) error {

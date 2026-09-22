@@ -60,7 +60,7 @@ func (s *Service) Get(ctx context.Context, cmd GetCommand) (*projectmodel.Projec
 	if err != nil {
 		return nil, err
 	}
-	project, err := s.uow.Projects().Get(ctx, id, projectrepo.WithStatuses(cmd.Statuses...))
+	project, err := s.uow.Projects().Get(ctx, id)
 	if err != nil {
 		if errors.Is(err, database.ErrNotFound) {
 			return nil, serviceerrors.NewNotFoundError("Project not found.")

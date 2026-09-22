@@ -17,6 +17,7 @@ package project
 
 import (
 	"net/http"
+	"strings"
 
 	"github.com/google/uuid"
 	"github.com/labstack/echo/v5"
@@ -28,6 +29,10 @@ import (
 )
 
 type (
+	GetRequest struct {
+		ProjectRef string `param:"projectRef" json:"-"`
+	}
+
 	ListRequest struct {
 		IDs            []string                `query:"ids"`
 		Slugs          []string                `query:"slugs"`
@@ -67,10 +72,17 @@ type (
 	}
 )
 
+func (r GetRequest) ToCommand() (projectservice.GetCommand, error) {
+	return disambiguateIdentifier(r.ProjectRef)
+}
+
 func disambiguateIdentifier(raw string) (projectservice.GetCommand, error) {
-	uuidErr := validationutil.IsValidUUIDv7(raw)
+	if strings.TrimSpace(raw) == "" {
+		return projectservice.GetCommand{}, echo.NewHTTPError(http.StatusBadRequest, "identifier cannot be empty")
+	}
+
+	id, uuidErr := uuid.Parse(raw)
 	if uuidErr == nil {
-		id, _ := uuid.Parse(raw)
 		return projectservice.GetCommand{ID: &id}, nil
 	}
 

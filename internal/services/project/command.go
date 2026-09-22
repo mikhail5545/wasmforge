@@ -25,9 +25,8 @@ import (
 
 type (
 	GetCommand struct {
-		ID       *uuid.UUID
-		Slug     *string
-		Statuses []projectmodel.Status
+		ID   *uuid.UUID
+		Slug *string
 	}
 
 	ListCommand struct {
@@ -81,7 +80,6 @@ func (c GetCommand) Validate() error {
 		validation.Field(&c.Slug, validation.Length(2, 150), validation.By(validationutil.ValidateSlug), validation.When(
 			c.ID == nil, validation.Required,
 		)),
-		validation.Field(&c.Statuses, validation.Length(0, 2), validation.Each(validation.In(projectmodel.StatusActive, projectmodel.StatusArchived))),
 	)
 }
 

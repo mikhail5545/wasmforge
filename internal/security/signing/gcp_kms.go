@@ -228,7 +228,7 @@ func (p *GcpProvider) ResolveSigner(ctx context.Context, params ResolveParams) (
 	}
 	spec, ok := SupportedGcpAlgorithms[algorithm]
 	if !ok {
-		return Key{}, fmt.Errorf("unsupported signing algorithm for GCP KMS: %s", params.Algorithm)
+		return Key{}, fmt.Errorf("unsupported signing algorithm for google cloud KMS: %s", params.Algorithm)
 	}
 
 	if !compatibleGCPAlgorithm(spec.Spec, result.Algorithm) {

@@ -18,6 +18,7 @@ package app
 import (
 	"encoding/json"
 	"net/http"
+	"strings"
 
 	"github.com/google/uuid"
 	"github.com/labstack/echo/v5"
@@ -25,18 +26,18 @@ import (
 	appservice "github.com/mikhail5545/wasmforge/internal/services/app"
 	"github.com/mikhail5545/wasmforge/internal/util/patch"
 	uuidutil "github.com/mikhail5545/wasmforge/internal/util/uuid"
+	validationutil "github.com/mikhail5545/wasmforge/internal/util/validation"
 )
 
 type (
 	GetRequest struct {
-		ID        *string `param:"id" json:"-"`
-		Slug      *string `query:"slug" json:"-"`
-		ProjectID *string `query:"projectId" json:"-"`
+		AppRef     string `param:"appRef" json:"-"`
+		ProjectRef string `param:"projectRef" json:"-"`
 	}
 
 	ListRequest struct {
+		ProjectRef     string              `param:"projectRef" json:"-"`
 		IDs            []string            `query:"ids" json:"-"`
-		ProjectIDs     []string            `query:"projectIds" json:"-"`
 		Slugs          []string            `query:"slugs" json:"-"`
 		Statuses       []appmodel.Status   `query:"statuses" json:"-"`
 		Types          []appmodel.Type     `query:"types" json:"-"`
@@ -56,7 +57,8 @@ type (
 	}
 
 	UpdateRequest struct {
-		ID             string                          `param:"id" json:"-"`
+		ID             string                          `param:"appId" json:"-"`
+		ProjectID      string                          `param:"projectId" json:"-"`
 		Slug           patch.Optional[string]          `json:"slug,omitempty"`
 		Name           patch.Optional[string]          `json:"name,omitempty"`
 		Description    patch.Optional[string]          `json:"description,omitempty"`
@@ -66,34 +68,52 @@ type (
 	}
 
 	ArchiveRequest struct {
-		ID string `param:"id" json:"-"`
+		ID        string `param:"appId" json:"-"`
+		ProjectID string `param:"projectId" json:"-"`
 	}
 
 	RestoreRequest struct {
-		ID string `param:"id" json:"-"`
+		ID        string `param:"appId" json:"-"`
+		ProjectID string `param:"projectId" json:"-"`
 	}
 
 	DeleteRequest struct {
-		ID string `param:"id" json:"-"`
+		ID        string `param:"appId" json:"-"`
+		ProjectID string `param:"projectId" json:"-"`
 	}
 )
 
 func (r GetRequest) ToCommand() (appservice.GetCommand, error) {
-	if r.ID != nil {
-		id, err := uuid.Parse(*r.ID)
-		if err != nil {
-			return appservice.GetCommand{}, echo.NewHTTPError(http.StatusBadRequest, "invalid id format")
-		}
-		return appservice.GetCommand{ID: &id}, nil
+	return resolveGetRequest(r.AppRef, r.ProjectRef)
+}
+
+func resolveGetRequest(appRef, projectRef string) (appservice.GetCommand, error) {
+	if strings.TrimSpace(appRef) == "" || strings.TrimSpace(projectRef) == "" {
+		return appservice.GetCommand{}, echo.NewHTTPError(http.StatusBadRequest, "both appRef and projectRef must be provided")
 	}
-	if r.Slug != nil && r.ProjectID != nil {
-		projectID, err := uuid.Parse(*r.ProjectID)
-		if err != nil {
-			return appservice.GetCommand{}, echo.NewHTTPError(http.StatusBadRequest, "invalid projectId format")
-		}
-		return appservice.GetCommand{Slug: r.Slug, ProjectID: &projectID}, nil
+	appId, appUidErr := uuid.Parse(appRef)
+	appSlugErr := validationutil.ValidateSlug(appRef)
+	if appUidErr != nil && appSlugErr != nil {
+		return appservice.GetCommand{}, echo.NewHTTPError(http.StatusBadRequest, "appRef must be a valid UUID or slug")
 	}
-	return appservice.GetCommand{}, echo.NewHTTPError(http.StatusBadRequest, "either id or both slug and projectId must be provided")
+	projectId, projectUidErr := uuid.Parse(projectRef)
+	projectSlugErr := validationutil.ValidateSlug(projectRef)
+	if projectUidErr != nil && projectSlugErr != nil {
+		return appservice.GetCommand{}, echo.NewHTTPError(http.StatusBadRequest, "projectRef must be a valid UUID or slug")
+	}
+
+	cmd := appservice.GetCommand{}
+	if appUidErr == nil {
+		cmd.ID = &appId
+	} else {
+		cmd.Slug = &appRef
+	}
+	if projectUidErr == nil {
+		cmd.ProjectID = &projectId
+	} else {
+		cmd.ProjectSlug = &projectRef
+	}
+	return cmd, nil
 }
 
 func (r ListRequest) ToCommand() (appservice.ListCommand, error) {
@@ -101,13 +121,18 @@ func (r ListRequest) ToCommand() (appservice.ListCommand, error) {
 	if err != nil {
 		return appservice.ListCommand{}, echo.NewHTTPError(http.StatusBadRequest, "invalid ids format")
 	}
-	projectIDs, err := uuidutil.ParseSlice(r.ProjectIDs)
-	if err != nil {
-		return appservice.ListCommand{}, echo.NewHTTPError(http.StatusBadRequest, "invalid projectIds format")
+	if strings.TrimSpace(r.ProjectRef) == "" {
+		return appservice.ListCommand{}, echo.NewHTTPError(http.StatusBadRequest, "projectRef must be provided")
 	}
-	return appservice.ListCommand{
+
+	projectId, projectUidErr := uuid.Parse(r.ProjectRef)
+	projectSlugErr := validationutil.ValidateSlug(r.ProjectRef)
+	if projectUidErr != nil && projectSlugErr != nil {
+		return appservice.ListCommand{}, echo.NewHTTPError(http.StatusBadRequest, "projectRef must be a valid UUID or slug")
+	}
+
+	cmd := appservice.ListCommand{
 		IDs:            ids,
-		ProjectIDs:     projectIDs,
 		Slugs:          r.Slugs,
 		Statuses:       r.Statuses,
 		Types:          r.Types,
@@ -115,7 +140,13 @@ func (r ListRequest) ToCommand() (appservice.ListCommand, error) {
 		OrderDirection: r.OrderDirection,
 		PageSize:       r.PageSize,
 		PageToken:      r.PageToken,
-	}, nil
+	}
+	if projectUidErr == nil {
+		cmd.ProjectID = &projectId
+	} else {
+		cmd.ProjectSlug = &r.ProjectRef
+	}
+	return cmd, nil
 }
 
 func (r CreateRequest) ToCommand() (appservice.CreateCommand, error) {
@@ -134,12 +165,17 @@ func (r CreateRequest) ToCommand() (appservice.CreateCommand, error) {
 }
 
 func (r UpdateRequest) ToCommand() (appservice.UpdateCommand, error) {
-	id, err := uuid.Parse(r.ID)
+	appId, err := uuid.Parse(r.ID)
 	if err != nil {
-		return appservice.UpdateCommand{}, echo.NewHTTPError(http.StatusBadRequest, "invalid id format")
+		return appservice.UpdateCommand{}, echo.NewHTTPError(http.StatusBadRequest, "invalid appId format")
+	}
+	projectId, err := uuid.Parse(r.ProjectID)
+	if err != nil {
+		return appservice.UpdateCommand{}, echo.NewHTTPError(http.StatusBadRequest, "invalid projectId format")
 	}
 	return appservice.UpdateCommand{
-		ID:             id,
+		ID:             appId,
+		ProjectID:      projectId,
 		Slug:           r.Slug,
 		Name:           r.Name,
 		Description:    r.Description,
@@ -152,23 +188,35 @@ func (r UpdateRequest) ToCommand() (appservice.UpdateCommand, error) {
 func (r ArchiveRequest) ToCommand() (appservice.ArchiveCommand, error) {
 	id, err := uuid.Parse(r.ID)
 	if err != nil {
-		return appservice.ArchiveCommand{}, echo.NewHTTPError(http.StatusBadRequest, "invalid id format")
+		return appservice.ArchiveCommand{}, echo.NewHTTPError(http.StatusBadRequest, "invalid appId format")
 	}
-	return appservice.ArchiveCommand{ID: id}, nil
+	projectId, err := uuid.Parse(r.ProjectID)
+	if err != nil {
+		return appservice.ArchiveCommand{}, echo.NewHTTPError(http.StatusBadRequest, "invalid projectId format")
+	}
+	return appservice.ArchiveCommand{ID: id, ProjectID: projectId}, nil
 }
 
 func (r RestoreRequest) ToCommand() (appservice.RestoreCommand, error) {
 	id, err := uuid.Parse(r.ID)
 	if err != nil {
-		return appservice.RestoreCommand{}, echo.NewHTTPError(http.StatusBadRequest, "invalid id format")
+		return appservice.RestoreCommand{}, echo.NewHTTPError(http.StatusBadRequest, "invalid appId format")
 	}
-	return appservice.RestoreCommand{ID: id}, nil
+	projectId, err := uuid.Parse(r.ProjectID)
+	if err != nil {
+		return appservice.RestoreCommand{}, echo.NewHTTPError(http.StatusBadRequest, "invalid projectId format")
+	}
+	return appservice.RestoreCommand{ID: id, ProjectID: projectId}, nil
 }
 
 func (r DeleteRequest) ToCommand() (appservice.DeleteCommand, error) {
 	id, err := uuid.Parse(r.ID)
 	if err != nil {
-		return appservice.DeleteCommand{}, echo.NewHTTPError(http.StatusBadRequest, "invalid id format")
+		return appservice.DeleteCommand{}, echo.NewHTTPError(http.StatusBadRequest, "invalid appId format")
 	}
-	return appservice.DeleteCommand{ID: id}, nil
+	projectId, err := uuid.Parse(r.ProjectID)
+	if err != nil {
+		return appservice.DeleteCommand{}, echo.NewHTTPError(http.StatusBadRequest, "invalid projectId format")
+	}
+	return appservice.DeleteCommand{ID: id, ProjectID: projectId}, nil
 }

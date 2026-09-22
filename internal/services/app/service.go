@@ -41,11 +41,10 @@ func (s *Service) Get(ctx context.Context, cmd GetCommand) (*appmodel.App, error
 		return nil, serviceerrors.NewValidationError("", err)
 	}
 
-	opt, err := disambiguateIdentifier(cmd)
+	opt, err := cmd.resolveIdentifiers()
 	if err != nil {
 		return nil, serviceerrors.NewValidationError("", err)
 	}
-	opt = append(opt, apprepo.WithStatuses(cmd.Statuses...))
 	app, err := s.uow.Apps().Get(ctx, opt...)
 	if err != nil {
 		if errors.Is(err, database.ErrNotFound) {
@@ -62,9 +61,13 @@ func (s *Service) List(ctx context.Context, cmd ListCommand) ([]*appmodel.App, s
 		return nil, "", serviceerrors.NewValidationError("", err)
 	}
 
+	projectIdOpt, err := resolveProjectIdentifier(cmd.ProjectID, cmd.ProjectSlug)
+	if err != nil {
+		return nil, "", serviceerrors.NewValidationError("", err)
+	}
 	opt := []apprepo.FilterOption{
+		projectIdOpt,
 		apprepo.WithIDs(cmd.IDs...),
-		apprepo.WithProjectIDs(cmd.ProjectIDs...),
 		apprepo.WithSlugs(cmd.Slugs...),
 		apprepo.WithTypes(cmd.Types...),
 		apprepo.WithStatuses(cmd.Statuses...),
@@ -130,6 +133,14 @@ func (s *Service) Update(ctx context.Context, cmd UpdateCommand) (*appmodel.App,
 
 	var updated *appmodel.App
 	err := s.transactor.WithinTransaction(ctx, func(txUow uow.UnitOfWork) error {
+		project, err := s.getProject(ctx, txUow, cmd.ProjectID)
+		if err != nil {
+			return err
+		}
+		if project.Status == projectmodel.StatusArchived {
+			return serviceerrors.NewConflictError("Project is archived and cannot be modified.")
+		}
+
 		app, err := s.getApp(ctx, txUow, cmd.ID)
 		if err != nil {
 			return err
@@ -137,13 +148,8 @@ func (s *Service) Update(ctx context.Context, cmd UpdateCommand) (*appmodel.App,
 		if app.Status == appmodel.StatusArchived {
 			return serviceerrors.NewConflictError("App is archived and cannot be modified.")
 		}
-
-		project, err := s.getProject(ctx, txUow, app.ProjectID)
-		if err != nil {
-			return err
-		}
-		if project.Status == projectmodel.StatusArchived {
-			return serviceerrors.NewConflictError("Project is archived and cannot be modified.")
+		if app.ProjectID != project.ID {
+			return serviceerrors.NewConflictError("App does not belong to the specified project.")
 		}
 
 		candidate, fields, err := applyPatch(app, project.Name, cmd)
@@ -181,12 +187,23 @@ func (s *Service) Archive(ctx context.Context, cmd ArchiveCommand) (*appmodel.Ap
 
 	var archived *appmodel.App
 	err := s.transactor.WithinTransaction(ctx, func(txUow uow.UnitOfWork) error {
+		project, err := s.getProject(ctx, txUow, cmd.ProjectID)
+		if err != nil {
+			return err
+		}
+		if project.Status == projectmodel.StatusArchived {
+			return serviceerrors.NewConflictError("Project is archived and cannot be modified.")
+		}
+
 		app, err := s.getApp(ctx, txUow, cmd.ID)
 		if err != nil {
 			return err
 		}
 		if app.Status == appmodel.StatusArchived {
 			return serviceerrors.NewConflictError("App is already archived.")
+		}
+		if app.ProjectID != project.ID {
+			return serviceerrors.NewConflictError("App does not belong to the specified project.")
 		}
 
 		enabledDeployments, err := txUow.Deployments().Count(ctx, deploymentrepo.WithAppIDs(app.ID), deploymentrepo.WithEnabled(true))
@@ -222,6 +239,14 @@ func (s *Service) Restore(ctx context.Context, cmd RestoreCommand) (*appmodel.Ap
 
 	var restored *appmodel.App
 	err := s.transactor.WithinTransaction(ctx, func(txUow uow.UnitOfWork) error {
+		project, err := s.getProject(ctx, txUow, cmd.ProjectID)
+		if err != nil {
+			return err
+		}
+		if project.Status == projectmodel.StatusArchived {
+			return serviceerrors.NewConflictError("Cannot restore app because the project is archived.")
+		}
+
 		app, err := s.getApp(ctx, txUow, cmd.ID)
 		if err != nil {
 			return err
@@ -229,13 +254,8 @@ func (s *Service) Restore(ctx context.Context, cmd RestoreCommand) (*appmodel.Ap
 		if app.Status != appmodel.StatusArchived {
 			return serviceerrors.NewConflictError("App is not archived and cannot be restored.")
 		}
-
-		project, err := s.getProject(ctx, txUow, app.ProjectID)
-		if err != nil {
-			return err
-		}
-		if project.Status == projectmodel.StatusArchived {
-			return serviceerrors.NewConflictError("Cannot restore app because the project is archived.")
+		if app.ProjectID != project.ID {
+			return serviceerrors.NewConflictError("App does not belong to the specified project.")
 		}
 
 		if err := txUow.Apps().Restore(ctx, app.ID, app.Version); err != nil {
@@ -261,12 +281,23 @@ func (s *Service) Delete(ctx context.Context, cmd DeleteCommand) error {
 	}
 
 	return s.transactor.WithinTransaction(ctx, func(txUow uow.UnitOfWork) error {
+		project, err := s.getProject(ctx, txUow, cmd.ProjectID)
+		if err != nil {
+			return err
+		}
+		if project.Status == projectmodel.StatusArchived {
+			return serviceerrors.NewConflictError("Project is archived and cannot be modified.")
+		}
+
 		app, err := s.getApp(ctx, txUow, cmd.ID)
 		if err != nil {
 			return err
 		}
 		if app.Status != appmodel.StatusArchived {
 			return serviceerrors.NewConflictError("App must be archived before deletion.")
+		}
+		if app.ProjectID != project.ID {
+			return serviceerrors.NewConflictError("App does not belong to the specified project.")
 		}
 
 		if err := txUow.AppVersions().Delete(ctx, versionrepo.WithAppIDs(app.ID), versionrepo.WithForceBatch()); err != nil {

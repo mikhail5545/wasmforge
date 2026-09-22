@@ -36,7 +36,7 @@ type (
 	}
 
 	SetRequest struct {
-		RouteID string `json:"routeId"`
+		RouteID string `param:"routeId"`
 		Methods []Spec `json:"methods,omitempty"`
 	}
 
@@ -56,7 +56,7 @@ type (
 	}
 
 	DeleteAllRequest struct {
-		RouteID string `query:"routeId"`
+		RouteID string `param:"routeId"`
 	}
 )
 

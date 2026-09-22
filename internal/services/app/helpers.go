@@ -132,16 +132,3 @@ func (s *Service) refetchApp(ctx context.Context, txUow uow.UnitOfWork, id uuid.
 	}
 	return app, nil
 }
-
-func disambiguateIdentifier(cmd GetCommand) ([]apprepo.FilterOption, error) {
-	if cmd.ID != nil {
-		return []apprepo.FilterOption{apprepo.WithIDs(*cmd.ID)}, nil
-	}
-	if cmd.ProjectID != nil && cmd.Slug != nil {
-		return []apprepo.FilterOption{
-			apprepo.WithProjectIDs(*cmd.ProjectID),
-			apprepo.WithSlugs(*cmd.Slug),
-		}, nil
-	}
-	return nil, fmt.Errorf("exactly one identifier must be provided")
-}

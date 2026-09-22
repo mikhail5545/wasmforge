@@ -45,6 +45,9 @@ func applyFilters(db *gorm.DB, f *filter) *gorm.DB {
 	if len(f.ProjectIDs) > 0 {
 		db = db.Where("project_id IN ?", f.ProjectIDs)
 	}
+	if len(f.ProjectSlugs) > 0 {
+		db = db.Joins("JOIN projects ON apps.project_id = projects.id").Where("projects.slug IN ?", f.ProjectSlugs)
+	}
 	return db
 }
 

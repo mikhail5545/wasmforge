@@ -25,9 +25,10 @@ import (
 )
 
 type filter struct {
-	IDs        uuid.UUIDs
-	Slugs      []string
-	ProjectIDs uuid.UUIDs
+	IDs          uuid.UUIDs
+	Slugs        []string
+	ProjectIDs   uuid.UUIDs
+	ProjectSlugs []string
 
 	Statuses []appmodel.Status
 	Types    []appmodel.Type
@@ -59,6 +60,12 @@ func WithSlugs(slugs ...string) FilterOption {
 func WithProjectIDs(projectIDs ...uuid.UUID) FilterOption {
 	return func(f *filter) {
 		f.ProjectIDs = uuidutil.OmitEmpty(projectIDs)
+	}
+}
+
+func WithProjectSlugs(projectSlugs ...string) FilterOption {
+	return func(f *filter) {
+		f.ProjectSlugs = stringsutil.OmitEmpty(projectSlugs)
 	}
 }
 

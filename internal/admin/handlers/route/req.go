@@ -31,6 +31,10 @@ import (
 )
 
 type (
+	GetRequest struct {
+		RouteRef string `param:"routeRef" json:"-"`
+	}
+
 	ListRequest struct {
 		IDs            []string              `query:"ids"`
 		Paths          []string              `query:"paths"`
@@ -68,7 +72,7 @@ type (
 	}
 
 	UpdateRequest struct {
-		ID                    string                 `param:"id" json:"-"`
+		ID                    string                 `param:"routeId" json:"-"`
 		Path                  patch.Optional[string] `json:"path"`
 		TargetURL             patch.Optional[string] `json:"targetUrl"`
 		IdleConnTimeout       patch.Optional[int]    `json:"idleConnTimeout"`
@@ -81,25 +85,25 @@ type (
 	}
 
 	EnableRequest struct {
-		ID string `param:"id" json:"-"`
+		ID string `param:"routeId" json:"-"`
 	}
 
 	DisableRequest struct {
-		ID string `param:"id" json:"-"`
+		ID string `param:"routeId" json:"-"`
 	}
 
 	DeleteRequest struct {
-		ID string `param:"id" json:"-"`
+		ID string `param:"routeId" json:"-"`
 	}
 )
 
 func disambiguateIdentifier(raw string) (routeservice.GetCommand, error) {
 	if strings.TrimSpace(raw) == "" {
-		return routeservice.GetCommand{}, echo.NewHTTPError(http.StatusBadRequest, "identifier is required")
+		return routeservice.GetCommand{}, echo.NewHTTPError(http.StatusBadRequest, "routeRef is required")
 	}
 	decoded, err := url.PathUnescape(raw)
 	if err != nil {
-		return routeservice.GetCommand{}, echo.NewHTTPError(http.StatusBadRequest, "invalid identifier encoding")
+		return routeservice.GetCommand{}, echo.NewHTTPError(http.StatusBadRequest, "invalid routeRef encoding")
 	}
 	if err := validationutil.ValidateUUIDv7(decoded); err == nil {
 		id, _ := uuid.Parse(decoded)
@@ -108,13 +112,17 @@ func disambiguateIdentifier(raw string) (routeservice.GetCommand, error) {
 	if err := validationutil.ValidatePath(decoded); err == nil {
 		return routeservice.GetCommand{Path: &decoded}, nil
 	}
-	return routeservice.GetCommand{}, echo.NewHTTPError(http.StatusBadRequest, "invalid identifier format")
+	return routeservice.GetCommand{}, echo.NewHTTPError(http.StatusBadRequest, "invalid routeRef format")
+}
+
+func (r GetRequest) ToCommand() (routeservice.GetCommand, error) {
+	return disambiguateIdentifier(r.RouteRef)
 }
 
 func (r ListRequest) ToCommand() (routeservice.ListCommand, error) {
 	ids, err := uuidutil.ParseSlice(r.IDs)
 	if err != nil {
-		return routeservice.ListCommand{}, echo.NewHTTPError(http.StatusBadRequest, "invalid ids format")
+		return routeservice.ListCommand{}, echo.NewHTTPError(http.StatusBadRequest, "invalid routeIds format")
 	}
 	return routeservice.ListCommand{
 		IDs:            ids,
@@ -162,7 +170,7 @@ func (s MethodSpec) ToCommand() routeservice.MethodSpec {
 func (r UpdateRequest) ToCommand() (routeservice.UpdateCommand, error) {
 	id, err := uuid.Parse(r.ID)
 	if err != nil {
-		return routeservice.UpdateCommand{}, echo.NewHTTPError(http.StatusBadRequest, "invalid id format")
+		return routeservice.UpdateCommand{}, echo.NewHTTPError(http.StatusBadRequest, "invalid routeId format")
 	}
 	return routeservice.UpdateCommand{
 		ID:                    id,
@@ -181,7 +189,7 @@ func (r UpdateRequest) ToCommand() (routeservice.UpdateCommand, error) {
 func (r EnableRequest) ToCommand() (routeservice.EnableCommand, error) {
 	id, err := uuid.Parse(r.ID)
 	if err != nil {
-		return routeservice.EnableCommand{}, echo.NewHTTPError(http.StatusBadRequest, "invalid id format")
+		return routeservice.EnableCommand{}, echo.NewHTTPError(http.StatusBadRequest, "invalid routeId format")
 	}
 	return routeservice.EnableCommand{ID: id}, nil
 }
@@ -189,7 +197,7 @@ func (r EnableRequest) ToCommand() (routeservice.EnableCommand, error) {
 func (r DisableRequest) ToCommand() (routeservice.DisableCommand, error) {
 	id, err := uuid.Parse(r.ID)
 	if err != nil {
-		return routeservice.DisableCommand{}, echo.NewHTTPError(http.StatusBadRequest, "invalid id format")
+		return routeservice.DisableCommand{}, echo.NewHTTPError(http.StatusBadRequest, "invalid routeId format")
 	}
 	return routeservice.DisableCommand{ID: id}, nil
 }
@@ -197,7 +205,7 @@ func (r DisableRequest) ToCommand() (routeservice.DisableCommand, error) {
 func (r DeleteRequest) ToCommand() (routeservice.DeleteCommand, error) {
 	id, err := uuid.Parse(r.ID)
 	if err != nil {
-		return routeservice.DeleteCommand{}, echo.NewHTTPError(http.StatusBadRequest, "invalid id format")
+		return routeservice.DeleteCommand{}, echo.NewHTTPError(http.StatusBadRequest, "invalid routeId format")
 	}
 	return routeservice.DeleteCommand{ID: id}, nil
 }

@@ -26,9 +26,8 @@ import (
 
 type (
 	GetCommand struct {
-		ID      *uuid.UUID
-		RouteID *uuid.UUID
-		Method  *string
+		ID      uuid.UUID
+		RouteID uuid.UUID
 	}
 
 	ListCommand struct {
@@ -52,7 +51,8 @@ type (
 	}
 
 	DeleteCommand struct {
-		ID uuid.UUID
+		ID      uuid.UUID
+		RouteID uuid.UUID
 	}
 
 	DeleteAllCommand struct {
@@ -62,18 +62,8 @@ type (
 
 func (c GetCommand) Validate() error {
 	return validation.ValidateStruct(&c,
-		validation.Field(&c.ID, validation.By(validationutil.ValidateUUIDv7), validation.When(
-			c.RouteID == nil || c.Method == nil, validation.Required,
-		)),
-		validation.Field(&c.RouteID, validation.By(validationutil.ValidateUUIDv7), validation.When(
-			c.ID == nil, validation.Required,
-		)),
-		validation.Field(&c.Method, validation.In(
-			http.MethodGet, http.MethodPost, http.MethodPut, http.MethodDelete, http.MethodPatch,
-			http.MethodHead, http.MethodOptions, http.MethodConnect, http.MethodTrace,
-		), validation.When(
-			c.ID == nil, validation.Required,
-		)),
+		validation.Field(&c.ID, validation.Required, validation.By(validationutil.ValidateUUIDv7)),
+		validation.Field(&c.RouteID, validation.Required, validation.By(validationutil.ValidateUUIDv7)),
 	)
 }
 
@@ -93,6 +83,7 @@ func (c SetCommand) Validate() error {
 func (c DeleteCommand) Validate() error {
 	return validation.ValidateStruct(&c,
 		validation.Field(&c.ID, validation.Required, validation.By(validationutil.ValidateUUIDv7)),
+		validation.Field(&c.RouteID, validation.Required, validation.By(validationutil.ValidateUUIDv7)),
 	)
 }
 

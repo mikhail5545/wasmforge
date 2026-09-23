@@ -51,7 +51,7 @@ type (
 	}
 
 	UpdateRequest struct {
-		ID             string                 `param:"id" json:"-"`
+		ID             string                 `param:"projectId" json:"-"`
 		Name           patch.Optional[string] `json:"name"`
 		Slug           patch.Optional[string] `json:"slug"`
 		RegenerateSlug bool                   `json:"regenerateSlug"`
@@ -60,15 +60,15 @@ type (
 	}
 
 	ArchiveRequest struct {
-		ID string `param:"id" json:"-"`
+		ID string `param:"projectId" json:"-"`
 	}
 
 	RestoreRequest struct {
-		ID string `param:"id" json:"-"`
+		ID string `param:"projectId" json:"-"`
 	}
 
 	DeleteRequest struct {
-		ID string `param:"id" json:"-"`
+		ID string `param:"projectId" json:"-"`
 	}
 )
 
@@ -78,7 +78,7 @@ func (r GetRequest) ToCommand() (projectservice.GetCommand, error) {
 
 func disambiguateIdentifier(raw string) (projectservice.GetCommand, error) {
 	if strings.TrimSpace(raw) == "" {
-		return projectservice.GetCommand{}, echo.NewHTTPError(http.StatusBadRequest, "identifier cannot be empty")
+		return projectservice.GetCommand{}, echo.NewHTTPError(http.StatusBadRequest, "projectRef cannot be empty")
 	}
 
 	id, uuidErr := uuid.Parse(raw)
@@ -91,7 +91,7 @@ func disambiguateIdentifier(raw string) (projectservice.GetCommand, error) {
 		return projectservice.GetCommand{Slug: &raw}, nil
 	}
 
-	return projectservice.GetCommand{}, echo.NewHTTPError(http.StatusBadRequest, "invalid identifier format")
+	return projectservice.GetCommand{}, echo.NewHTTPError(http.StatusBadRequest, "invalid projectRef format")
 }
 
 func (r ListRequest) ToCommand() (projectservice.ListCommand, error) {
@@ -122,7 +122,7 @@ func (r CreateRequest) ToCommand() (projectservice.CreateCommand, error) {
 func (r UpdateRequest) ToCommand() (projectservice.UpdateCommand, error) {
 	id, err := uuid.Parse(r.ID)
 	if err != nil {
-		return projectservice.UpdateCommand{}, echo.NewHTTPError(http.StatusBadRequest, "invalid id format")
+		return projectservice.UpdateCommand{}, echo.NewHTTPError(http.StatusBadRequest, "invalid projectId format")
 	}
 	return projectservice.UpdateCommand{
 		ID:             id,
@@ -137,7 +137,7 @@ func (r UpdateRequest) ToCommand() (projectservice.UpdateCommand, error) {
 func (r ArchiveRequest) ToCommand() (projectservice.ArchiveCommand, error) {
 	id, err := uuid.Parse(r.ID)
 	if err != nil {
-		return projectservice.ArchiveCommand{}, echo.NewHTTPError(http.StatusBadRequest, "invalid id format")
+		return projectservice.ArchiveCommand{}, echo.NewHTTPError(http.StatusBadRequest, "invalid projectId format")
 	}
 	return projectservice.ArchiveCommand{
 		ID: id,
@@ -147,7 +147,7 @@ func (r ArchiveRequest) ToCommand() (projectservice.ArchiveCommand, error) {
 func (r RestoreRequest) ToCommand() (projectservice.RestoreCommand, error) {
 	id, err := uuid.Parse(r.ID)
 	if err != nil {
-		return projectservice.RestoreCommand{}, echo.NewHTTPError(http.StatusBadRequest, "invalid id format")
+		return projectservice.RestoreCommand{}, echo.NewHTTPError(http.StatusBadRequest, "invalid projectId format")
 	}
 	return projectservice.RestoreCommand{
 		ID: id,
@@ -157,7 +157,7 @@ func (r RestoreRequest) ToCommand() (projectservice.RestoreCommand, error) {
 func (r DeleteRequest) ToCommand() (projectservice.DeleteCommand, error) {
 	id, err := uuid.Parse(r.ID)
 	if err != nil {
-		return projectservice.DeleteCommand{}, echo.NewHTTPError(http.StatusBadRequest, "invalid id format")
+		return projectservice.DeleteCommand{}, echo.NewHTTPError(http.StatusBadRequest, "invalid projectId format")
 	}
 	return projectservice.DeleteCommand{
 		ID: id,

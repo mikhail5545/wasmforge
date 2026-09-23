@@ -27,6 +27,7 @@ import (
 type filter struct {
 	IDs               uuid.UUIDs
 	AppIDs            uuid.UUIDs
+	AppSlugs          []string
 	ArtifactObjectIDs uuid.UUIDs
 	Versions          []string
 	ProjectIDs        uuid.UUIDs
@@ -56,6 +57,12 @@ func WithIDs(ids ...uuid.UUID) FilterOption {
 func WithAppIDs(ids ...uuid.UUID) FilterOption {
 	return func(f *filter) {
 		f.AppIDs = uuidutil.OmitEmpty(ids)
+	}
+}
+
+func WithAppSlugs(slugs ...string) FilterOption {
+	return func(f *filter) {
+		f.AppSlugs = stringsutil.OmitEmpty(slugs)
 	}
 }
 

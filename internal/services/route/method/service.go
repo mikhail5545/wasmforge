@@ -61,12 +61,7 @@ func (s *Service) Get(ctx context.Context, cmd GetCommand) (*methodmodel.RouteMe
 		return nil, inerrors.NewValidationError("", err)
 	}
 
-	opt, err := disambiguateIdentifier(cmd)
-	if err != nil {
-		return nil, err
-	}
-
-	method, err := s.uow.RouteMethods().Get(ctx, opt...)
+	method, err := s.uow.RouteMethods().Get(ctx, methodrepo.WithIDs(cmd.ID), methodrepo.WithRouteIDs(cmd.RouteID))
 	if err != nil {
 		if errors.Is(err, database.ErrNotFound) {
 			return nil, inerrors.NewNotFoundError("Route method not found.")
@@ -165,14 +160,17 @@ func (s *Service) Delete(ctx context.Context, cmd DeleteCommand) error {
 	}
 
 	return s.transactor.WithinTransaction(ctx, func(txUow uow.UnitOfWork) error {
-		method, err := s.getMethod(ctx, txUow, cmd.ID)
+		route, err := s.getRoute(ctx, txUow, cmd.RouteID)
 		if err != nil {
 			return err
 		}
 
-		route, err := s.getRoute(ctx, txUow, method.RouteID)
+		method, err := s.getMethod(ctx, txUow, cmd.ID)
 		if err != nil {
 			return err
+		}
+		if method.RouteID != route.ID {
+			return inerrors.NewConflictError("Method does not belong to the specified route.")
 		}
 
 		if err := txUow.RouteMethods().Delete(ctx, methodrepo.WithIDs(method.ID)); err != nil {

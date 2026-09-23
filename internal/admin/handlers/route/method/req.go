@@ -26,9 +26,8 @@ import (
 
 type (
 	GetRequest struct {
-		ID      *string `param:"id" json:"-"`
-		RouteID *string `query:"routeId"`
-		Method  *string `query:"method"`
+		ID      string `json:"-" param:"id"`
+		RouteID string `json:"-" param:"routeId"`
 	}
 
 	ListRequest struct {
@@ -52,7 +51,8 @@ type (
 	}
 
 	DeleteRequest struct {
-		ID string `param:"id" json:"-"`
+		ID      string `param:"id" json:"-"`
+		RouteID string `param:"routeId" json:"-"`
 	}
 
 	DeleteAllRequest struct {
@@ -61,21 +61,15 @@ type (
 )
 
 func (r GetRequest) ToCommand() (methodservice.GetCommand, error) {
-	if r.ID != nil {
-		id, err := uuid.Parse(*r.ID)
-		if err != nil {
-			return methodservice.GetCommand{}, echo.NewHTTPError(http.StatusBadRequest, "invalid id format")
-		}
-		return methodservice.GetCommand{ID: &id}, nil
+	id, err := uuid.Parse(r.ID)
+	if err != nil {
+		return methodservice.GetCommand{}, echo.NewHTTPError(http.StatusBadRequest, "invalid methodId format")
 	}
-	if r.RouteID != nil && r.Method != nil {
-		routeID, err := uuid.Parse(*r.RouteID)
-		if err != nil {
-			return methodservice.GetCommand{}, echo.NewHTTPError(http.StatusBadRequest, "invalid routeId format")
-		}
-		return methodservice.GetCommand{RouteID: &routeID, Method: r.Method}, nil
+	routeID, err := uuid.Parse(r.RouteID)
+	if err != nil {
+		return methodservice.GetCommand{}, echo.NewHTTPError(http.StatusBadRequest, "invalid routeId format")
 	}
-	return methodservice.GetCommand{}, echo.NewHTTPError(http.StatusBadRequest, "either id or both routeId and method must be provided")
+	return methodservice.GetCommand{ID: id, RouteID: routeID}, nil
 }
 
 func (r ListRequest) ToCommand() (methodservice.ListCommand, error) {
@@ -116,9 +110,13 @@ func (s Spec) ToSpec() methodservice.Spec {
 func (r DeleteRequest) ToCommand() (methodservice.DeleteCommand, error) {
 	id, err := uuid.Parse(r.ID)
 	if err != nil {
-		return methodservice.DeleteCommand{}, echo.NewHTTPError(http.StatusBadRequest, "invalid id format")
+		return methodservice.DeleteCommand{}, echo.NewHTTPError(http.StatusBadRequest, "invalid methodId format")
 	}
-	return methodservice.DeleteCommand{ID: id}, nil
+	routeID, err := uuid.Parse(r.RouteID)
+	if err != nil {
+		return methodservice.DeleteCommand{}, echo.NewHTTPError(http.StatusBadRequest, "invalid routeId format")
+	}
+	return methodservice.DeleteCommand{ID: id, RouteID: routeID}, nil
 }
 
 func (r DeleteAllRequest) ToCommand() (methodservice.DeleteAllCommand, error) {

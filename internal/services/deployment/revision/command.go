@@ -24,12 +24,13 @@ import (
 
 type (
 	GetCommand struct {
-		ID uuid.UUID
+		ID           uuid.UUID
+		DeploymentID uuid.UUID
 	}
 
 	ListCommand struct {
 		IDs            uuid.UUIDs
-		DeploymentIDs  uuid.UUIDs
+		DeploymentID   uuid.UUID
 		Numbers        []uint64
 		Actions        []revisionmodel.Action
 		OrderField     revisionmodel.OrderField
@@ -42,13 +43,14 @@ type (
 func (c GetCommand) Validate() error {
 	return validation.ValidateStruct(&c,
 		validation.Field(&c.ID, validation.Required, validation.By(validationutil.ValidateUUIDv7)),
+		validation.Field(&c.DeploymentID, validation.Required, validation.By(validationutil.ValidateUUIDv7)),
 	)
 }
 
 func (c ListCommand) Validate() error {
 	return validation.ValidateStruct(&c,
 		validation.Field(&c.IDs, validation.Each(validation.By(validationutil.ValidateUUIDv7))),
-		validation.Field(&c.DeploymentIDs, validation.Each(validation.By(validationutil.ValidateUUIDv7))),
+		validation.Field(&c.DeploymentID, validation.Required, validation.By(validationutil.ValidateUUIDv7)),
 		validation.Field(&c.Numbers, validation.Each(validation.Min(1))),
 		validation.Field(&c.Actions, validation.Each(validation.In(
 			revisionmodel.ActionCreated,

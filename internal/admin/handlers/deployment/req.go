@@ -29,7 +29,7 @@ import (
 
 type (
 	GetRequest struct {
-		ID string `param:"id"`
+		ID string `param:"deploymentId"`
 	}
 
 	ListRequest struct {
@@ -82,7 +82,7 @@ type (
 	}
 
 	UpdateRequest struct {
-		ID string `param:"id" json:"-"`
+		ID string `param:"deploymentId" json:"-"`
 
 		AppVersionConstraint patch.Optional[string]                         `json:"appVersionConstraint"`
 		ExecutionPhase       patch.Optional[deploymentmodel.ExecutionPhase] `json:"executionPhase"`
@@ -93,24 +93,24 @@ type (
 	}
 
 	EnableRequest struct {
-		ID string `param:"id" json:"-"`
+		ID string `param:"deploymentId" json:"-"`
 	}
 
 	DisableRequest struct {
-		ID string `param:"id" json:"-"`
+		ID string `param:"deploymentId" json:"-"`
 	}
 
 	DeleteRequest struct {
-		ID string `param:"id" json:"-"`
+		ID string `param:"deploymentId" json:"-"`
 	}
 
 	RollbackRequest struct {
-		ID         string `param:"id" json:"-"`
+		ID         string `param:"deploymentId" json:"-"`
 		RevisionID string `json:"revisionId"`
 	}
 
 	CreateOrReplaceExecutionLimitsRequest struct {
-		ID string `json:"-" param:"id"`
+		ID string `json:"-" param:"deploymentId"`
 
 		MaxMemoryBytes       *uint64 `json:"maxMemoryBytes,omitempty"`
 		TimeoutMS            *uint64 `json:"timeoutMs,omitempty"`
@@ -122,7 +122,7 @@ type (
 	}
 
 	CreateOrReplaceFailureResponseRequest struct {
-		ID string `json:"-" param:"id"`
+		ID string `json:"-" param:"deploymentId"`
 
 		StatusCode int                 `json:"statusCode"`
 		Headers    map[string][]string `json:"headers,omitempty"`
@@ -130,18 +130,18 @@ type (
 	}
 
 	DeleteExecutionLimitsRequest struct {
-		ID string `json:"-" param:"id"`
+		ID string `json:"-" param:"deploymentId"`
 	}
 
 	DeleteFailureResponseRequest struct {
-		ID string `json:"-" param:"id"`
+		ID string `json:"-" param:"deploymentId"`
 	}
 )
 
 func (r GetRequest) ToCommand() (deploymentservice.GetCommand, error) {
 	id, err := uuid.Parse(r.ID)
 	if err != nil {
-		return deploymentservice.GetCommand{}, echo.NewHTTPError(http.StatusBadRequest, "invalid id format")
+		return deploymentservice.GetCommand{}, echo.NewHTTPError(http.StatusBadRequest, "invalid deploymentId format")
 	}
 	return deploymentservice.GetCommand{ID: id}, nil
 }
@@ -214,7 +214,7 @@ func (r CreateRequest) ToCommand() (deploymentservice.CreateCommand, error) {
 func (r UpdateRequest) ToCommand() (deploymentservice.UpdateCommand, error) {
 	id, err := uuid.Parse(r.ID)
 	if err != nil {
-		return deploymentservice.UpdateCommand{}, echo.NewHTTPError(http.StatusBadRequest, "invalid id format")
+		return deploymentservice.UpdateCommand{}, echo.NewHTTPError(http.StatusBadRequest, "invalid deploymentId format")
 	}
 
 	return deploymentservice.UpdateCommand{
@@ -230,7 +230,7 @@ func (r UpdateRequest) ToCommand() (deploymentservice.UpdateCommand, error) {
 func (r EnableRequest) ToCommand() (deploymentservice.EnableCommand, error) {
 	id, err := uuid.Parse(r.ID)
 	if err != nil {
-		return deploymentservice.EnableCommand{}, echo.NewHTTPError(http.StatusBadRequest, "invalid id format")
+		return deploymentservice.EnableCommand{}, echo.NewHTTPError(http.StatusBadRequest, "invalid deploymentId format")
 	}
 
 	return deploymentservice.EnableCommand{ID: id}, nil
@@ -239,7 +239,7 @@ func (r EnableRequest) ToCommand() (deploymentservice.EnableCommand, error) {
 func (r DisableRequest) ToCommand() (deploymentservice.DisableCommand, error) {
 	id, err := uuid.Parse(r.ID)
 	if err != nil {
-		return deploymentservice.DisableCommand{}, echo.NewHTTPError(http.StatusBadRequest, "invalid id format")
+		return deploymentservice.DisableCommand{}, echo.NewHTTPError(http.StatusBadRequest, "invalid deploymentId format")
 	}
 
 	return deploymentservice.DisableCommand{ID: id}, nil
@@ -248,7 +248,7 @@ func (r DisableRequest) ToCommand() (deploymentservice.DisableCommand, error) {
 func (r DeleteRequest) ToCommand() (deploymentservice.DeleteCommand, error) {
 	id, err := uuid.Parse(r.ID)
 	if err != nil {
-		return deploymentservice.DeleteCommand{}, echo.NewHTTPError(http.StatusBadRequest, "invalid id format")
+		return deploymentservice.DeleteCommand{}, echo.NewHTTPError(http.StatusBadRequest, "invalid deploymentId format")
 	}
 
 	return deploymentservice.DeleteCommand{ID: id}, nil
@@ -257,7 +257,7 @@ func (r DeleteRequest) ToCommand() (deploymentservice.DeleteCommand, error) {
 func (r RollbackRequest) ToCommand() (deploymentservice.RollbackCommand, error) {
 	id, err := uuid.Parse(r.ID)
 	if err != nil {
-		return deploymentservice.RollbackCommand{}, echo.NewHTTPError(http.StatusBadRequest, "invalid id format")
+		return deploymentservice.RollbackCommand{}, echo.NewHTTPError(http.StatusBadRequest, "invalid deploymentId format")
 	}
 	revisionID, err := uuid.Parse(r.RevisionID)
 	if err != nil {
@@ -301,7 +301,7 @@ func (r *CreateRequestExecutionLimits) ToCommand() *deploymentservice.CreateComm
 func (r CreateOrReplaceExecutionLimitsRequest) ToCommand() (deploymentservice.CreateOrReplaceExecutionLimitsCommand, error) {
 	id, err := uuid.Parse(r.ID)
 	if err != nil {
-		return deploymentservice.CreateOrReplaceExecutionLimitsCommand{}, echo.NewHTTPError(http.StatusBadRequest, "invalid id format")
+		return deploymentservice.CreateOrReplaceExecutionLimitsCommand{}, echo.NewHTTPError(http.StatusBadRequest, "invalid deploymentId format")
 	}
 
 	return deploymentservice.CreateOrReplaceExecutionLimitsCommand{
@@ -319,7 +319,7 @@ func (r CreateOrReplaceExecutionLimitsRequest) ToCommand() (deploymentservice.Cr
 func (r CreateOrReplaceFailureResponseRequest) ToCommand() (deploymentservice.CreateOrReplaceFailureResponseCommand, error) {
 	id, err := uuid.Parse(r.ID)
 	if err != nil {
-		return deploymentservice.CreateOrReplaceFailureResponseCommand{}, echo.NewHTTPError(http.StatusBadRequest, "invalid id format")
+		return deploymentservice.CreateOrReplaceFailureResponseCommand{}, echo.NewHTTPError(http.StatusBadRequest, "invalid deploymentId format")
 	}
 
 	return deploymentservice.CreateOrReplaceFailureResponseCommand{
@@ -333,7 +333,7 @@ func (r CreateOrReplaceFailureResponseRequest) ToCommand() (deploymentservice.Cr
 func (r DeleteExecutionLimitsRequest) ToCommand() (deploymentservice.DeleteExecutionLimitsCommand, error) {
 	id, err := uuid.Parse(r.ID)
 	if err != nil {
-		return deploymentservice.DeleteExecutionLimitsCommand{}, echo.NewHTTPError(http.StatusBadRequest, "invalid id format")
+		return deploymentservice.DeleteExecutionLimitsCommand{}, echo.NewHTTPError(http.StatusBadRequest, "invalid deploymentId format")
 	}
 
 	return deploymentservice.DeleteExecutionLimitsCommand{ID: id}, nil
@@ -342,7 +342,7 @@ func (r DeleteExecutionLimitsRequest) ToCommand() (deploymentservice.DeleteExecu
 func (r DeleteFailureResponseRequest) ToCommand() (deploymentservice.DeleteFailureResponseCommand, error) {
 	id, err := uuid.Parse(r.ID)
 	if err != nil {
-		return deploymentservice.DeleteFailureResponseCommand{}, echo.NewHTTPError(http.StatusBadRequest, "invalid id format")
+		return deploymentservice.DeleteFailureResponseCommand{}, echo.NewHTTPError(http.StatusBadRequest, "invalid deploymentId format")
 	}
 
 	return deploymentservice.DeleteFailureResponseCommand{ID: id}, nil

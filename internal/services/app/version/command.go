@@ -18,20 +18,26 @@ package version
 import (
 	validation "github.com/go-ozzo/ozzo-validation/v4"
 	"github.com/google/uuid"
+	versionrepo "github.com/mikhail5545/wasmforge/internal/database/app/version"
+	serviceerrors "github.com/mikhail5545/wasmforge/internal/errors"
 	versionmodel "github.com/mikhail5545/wasmforge/internal/models/app/version"
 	validationutil "github.com/mikhail5545/wasmforge/internal/util/validation"
 )
 
 type (
 	GetCommand struct {
-		ID      *uuid.UUID
-		AppID   *uuid.UUID
-		Version *string
+		AppID     *uuid.UUID
+		AppSlug   *string
+		VersionID *uuid.UUID
+		Version   *string
 	}
 
 	ListCommand struct {
+		AppID   *uuid.UUID
+		AppSlug *string
+
+		Versions          []string
 		IDs               uuid.UUIDs
-		AppIDs            uuid.UUIDs
 		ArtifactObjectIDs uuid.UUIDs
 
 		Kinds       []versionmodel.Kind
@@ -55,20 +61,24 @@ type (
 	}
 
 	DeleteCommand struct {
-		ID uuid.UUID
+		ID    uuid.UUID
+		AppID uuid.UUID
 	}
 )
 
 func (c GetCommand) Validate() error {
 	return validation.ValidateStruct(&c,
-		validation.Field(&c.ID, validation.By(validationutil.ValidateUUIDv7), validation.When(
-			c.AppID == nil || c.Version == nil, validation.Required,
-		)),
-		validation.Field(&c.AppID, validation.By(validationutil.ValidateUUIDv7), validation.When(
-			c.ID == nil, validation.Required,
+		validation.Field(&c.VersionID, validation.By(validationutil.ValidateUUIDv7), validation.When(
+			c.Version == nil, validation.Required,
 		)),
 		validation.Field(&c.Version, validation.By(validationutil.ValidateSemver), validation.When(
-			c.ID == nil, validation.Required,
+			c.VersionID == nil, validation.Required,
+		)),
+		validation.Field(&c.AppID, validation.By(validationutil.ValidateUUIDv7), validation.When(
+			c.AppSlug == nil, validation.Required,
+		)),
+		validation.Field(&c.AppSlug, validation.Length(2, 150), validation.By(validationutil.ValidateSlug), validation.When(
+			c.AppID == nil, validation.Required,
 		)),
 	)
 }
@@ -76,7 +86,12 @@ func (c GetCommand) Validate() error {
 func (c ListCommand) Validate() error {
 	return validation.ValidateStruct(&c,
 		validation.Field(&c.IDs, validation.Each(validation.By(validationutil.ValidateUUIDv7))),
-		validation.Field(&c.AppIDs, validation.Each(validation.By(validationutil.ValidateUUIDv7))),
+		validation.Field(&c.AppID, validation.By(validationutil.ValidateUUIDv7), validation.When(
+			c.AppSlug == nil, validation.Required,
+		)),
+		validation.Field(&c.AppSlug, validation.Length(2, 150), validation.By(validationutil.ValidateSlug), validation.When(
+			c.AppID == nil, validation.Required,
+		)),
 		validation.Field(&c.ArtifactObjectIDs, validation.Each(validation.By(validationutil.ValidateUUIDv7))),
 		validation.Field(&c.Kinds, validation.Each(validation.In(versionmodel.KindApp, versionmodel.KindPlugin))),
 		validation.Field(&c.Entrypoints, validation.Each(validation.In(
@@ -121,5 +136,40 @@ func (c CreateCommand) Validate() error {
 func (c DeleteCommand) Validate() error {
 	return validation.ValidateStruct(&c,
 		validation.Field(&c.ID, validation.Required, validation.By(validationutil.ValidateUUIDv7)),
+		validation.Field(&c.AppID, validation.Required, validation.By(validationutil.ValidateUUIDv7)),
 	)
+}
+
+func (c GetCommand) resolveIdentifiers() ([]versionrepo.FilterOption, error) {
+	appId, err := resolveAppIdentifier(c.AppID, c.AppSlug)
+	if err != nil {
+		return nil, err
+	}
+
+	versionId, err := resolveVersionIdentifier(c.VersionID, c.Version)
+	if err != nil {
+		return nil, err
+	}
+
+	return []versionrepo.FilterOption{appId, versionId}, nil
+}
+
+func resolveAppIdentifier(id *uuid.UUID, slug *string) (versionrepo.FilterOption, error) {
+	if id != nil {
+		return versionrepo.WithAppIDs(*id), nil
+	}
+	if slug != nil {
+		return versionrepo.WithAppSlugs(*slug), nil
+	}
+	return nil, serviceerrors.NewValidationError("either app ID or slug must be provided", nil)
+}
+
+func resolveVersionIdentifier(id *uuid.UUID, version *string) (versionrepo.FilterOption, error) {
+	if id != nil {
+		return versionrepo.WithIDs(*id), nil
+	}
+	if version != nil {
+		return versionrepo.WithVersions(*version), nil
+	}
+	return nil, serviceerrors.NewValidationError("either version ID or version string must be provided", nil)
 }

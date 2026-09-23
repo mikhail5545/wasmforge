@@ -27,12 +27,13 @@ import (
 
 type (
 	GetRequest struct {
-		ID string `param:"id" json:"-"`
+		ID           string `param:"revisionId" json:"-"`
+		DeploymentID string `param:"deploymentId" json:"-"`
 	}
 
 	ListRequest struct {
+		DeploymentID   string                   `param:"deploymentId" json:"-"`
 		IDs            []string                 `query:"ids"`
-		DeploymentIDs  []string                 `query:"deploymentIds"`
 		Numbers        []uint64                 `query:"numbers"`
 		Actions        []revisionmodel.Action   `query:"actions"`
 		OrderField     revisionmodel.OrderField `query:"orderField"`
@@ -45,10 +46,15 @@ type (
 func (r GetRequest) ToCommand() (revisionservice.GetCommand, error) {
 	id, err := uuid.Parse(r.ID)
 	if err != nil {
-		return revisionservice.GetCommand{}, echo.NewHTTPError(http.StatusBadRequest, "invalid id format")
+		return revisionservice.GetCommand{}, echo.NewHTTPError(http.StatusBadRequest, "invalid revisionId format")
+	}
+	deploymentID, err := uuid.Parse(r.DeploymentID)
+	if err != nil {
+		return revisionservice.GetCommand{}, echo.NewHTTPError(http.StatusBadRequest, "invalid deploymentId format")
 	}
 	return revisionservice.GetCommand{
-		ID: id,
+		ID:           id,
+		DeploymentID: deploymentID,
 	}, nil
 }
 
@@ -57,13 +63,13 @@ func (r ListRequest) ToCommand() (revisionservice.ListCommand, error) {
 	if err != nil {
 		return revisionservice.ListCommand{}, echo.NewHTTPError(http.StatusBadRequest, "invalid ids format")
 	}
-	deploymentIDs, err := uuidutil.ParseSlice(r.DeploymentIDs)
+	deploymentID, err := uuid.Parse(r.DeploymentID)
 	if err != nil {
-		return revisionservice.ListCommand{}, echo.NewHTTPError(http.StatusBadRequest, "invalid deploymentIds format")
+		return revisionservice.ListCommand{}, echo.NewHTTPError(http.StatusBadRequest, "invalid deploymentId format")
 	}
 	return revisionservice.ListCommand{
 		IDs:            ids,
-		DeploymentIDs:  deploymentIDs,
+		DeploymentID:   deploymentID,
 		Numbers:        r.Numbers,
 		Actions:        r.Actions,
 		OrderField:     r.OrderField,

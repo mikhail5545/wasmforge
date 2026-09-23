@@ -45,7 +45,7 @@ func (s *Service) Get(ctx context.Context, cmd GetCommand) (*revisionmodel.Deplo
 		return nil, inerrors.NewValidationError("", err)
 	}
 
-	revision, err := s.uow.DeploymentRevisions().Get(ctx, revisionrepo.WithIDs(cmd.ID))
+	revision, err := s.uow.DeploymentRevisions().Get(ctx, revisionrepo.WithIDs(cmd.ID), revisionrepo.WithDeploymentIDs(cmd.DeploymentID))
 	if err != nil {
 		if errors.Is(err, database.ErrNotFound) {
 			return nil, inerrors.NewNotFoundError("Deployment revision not found.")
@@ -63,7 +63,7 @@ func (s *Service) List(ctx context.Context, cmd ListCommand) ([]*revisionmodel.D
 
 	revisions, nextPageToken, err := s.uow.DeploymentRevisions().List(ctx,
 		revisionrepo.WithIDs(cmd.IDs...),
-		revisionrepo.WithDeploymentIDs(cmd.DeploymentIDs...),
+		revisionrepo.WithDeploymentIDs(cmd.DeploymentID),
 		revisionrepo.WithNumbers(cmd.Numbers...),
 		revisionrepo.WithActions(cmd.Actions...),
 		revisionrepo.WithOrder(cmd.OrderField, cmd.OrderDirection),

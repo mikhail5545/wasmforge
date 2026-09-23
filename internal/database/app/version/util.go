@@ -48,7 +48,7 @@ func applyRequiredJoins(db *gorm.DB, f *filter) *gorm.DB {
 	if len(f.ArtifactObjectIDs) > 0 || len(f.Kinds) > 0 || len(f.Entrypoints) > 0 {
 		db = db.Joins("JOIN app_version_artifacts ON app_versions.id = app_version_artifacts.app_version_id")
 	}
-	if len(f.ProjectIDs) > 0 {
+	if len(f.ProjectIDs) > 0 || len(f.AppSlugs) > 0 {
 		db = db.Joins("JOIN apps ON app_versions.app_id = apps.id")
 	}
 	return db
@@ -66,6 +66,9 @@ func applyJoinFilters(db *gorm.DB, f *filter) *gorm.DB {
 	}
 	if len(f.ProjectIDs) > 0 {
 		db = db.Where("apps.project_id IN ?", f.ProjectIDs)
+	}
+	if len(f.AppSlugs) > 0 {
+		db = db.Where("apps.slug IN ?", f.AppSlugs)
 	}
 	return db
 }

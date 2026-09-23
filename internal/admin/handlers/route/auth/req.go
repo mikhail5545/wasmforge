@@ -26,11 +26,11 @@ import (
 
 type (
 	GetRequest struct {
-		RouteID string `path:"id" json:"-"`
+		RouteID string `param:"routeId" json:"-"`
 	}
 
 	CreateRequest struct {
-		RouteID string `path:"id" json:"-"`
+		RouteID string `param:"routeId" json:"-"`
 
 		IssueTokens    bool `json:"issueTokens"`
 		ValidateTokens bool `json:"validateTokens"`
@@ -61,7 +61,7 @@ type (
 	}
 
 	UpdateRequest struct {
-		RouteID string `path:"id" json:"-"`
+		RouteID string `param:"routeId" json:"-"`
 
 		IssueTokens    bool `json:"issueTokens"`
 		ValidateTokens bool `json:"validateTokens"`
@@ -71,15 +71,15 @@ type (
 	}
 
 	EnableRequest struct {
-		RouteID string `path:"id" json:"-"`
+		RouteID string `param:"routeId" json:"-"`
 	}
 
 	DisableRequest struct {
-		RouteID string `path:"id" json:"-"`
+		RouteID string `param:"routeId" json:"-"`
 	}
 
 	DeleteRequest struct {
-		RouteID string `path:"id" json:"-"`
+		RouteID string `param:"routeId" json:"-"`
 	}
 )
 

@@ -17,24 +17,25 @@ package version
 
 import (
 	"net/http"
+	"strings"
 
 	"github.com/google/uuid"
 	"github.com/labstack/echo/v5"
 	versionmodel "github.com/mikhail5545/wasmforge/internal/models/app/version"
 	versionservice "github.com/mikhail5545/wasmforge/internal/services/app/version"
 	uuidutil "github.com/mikhail5545/wasmforge/internal/util/uuid"
+	validationutil "github.com/mikhail5545/wasmforge/internal/util/validation"
 )
 
 type (
 	GetRequest struct {
-		ID      *string `json:"id"`
-		AppID   *string `query:"appId"`
-		Version *string `query:"version"`
+		AppRef     string `json:"-" param:"appRef"`
+		VersionRef string `json:"-" param:"versionRef"`
 	}
 
 	ListRequest struct {
+		AppRef            string                    `json:"-" param:"appRef"`
 		IDs               []string                  `query:"ids"`
-		AppIDs            []string                  `query:"appIds"`
 		ArtifactObjectIDs []string                  `query:"artifactObjectIds"`
 		Kinds             []versionmodel.Kind       `query:"kinds"`
 		Entrypoints       []versionmodel.Entrypoint `query:"entrypoints"`
@@ -45,7 +46,7 @@ type (
 	}
 
 	CreateRequest struct {
-		AppID            string                  `json:"appId"`
+		AppID            string                  `param:"appId" json:"-"`
 		ArtifactObjectID string                  `json:"artifactObjectId"`
 		Kind             versionmodel.Kind       `json:"kind"`
 		Entrypoint       versionmodel.Entrypoint `json:"entrypoint"`
@@ -53,31 +54,39 @@ type (
 	}
 
 	DeleteRequest struct {
-		ID string `json:"id"`
+		ID    string `param:"versionId" json:"-"`
+		AppId string `param:"appId" json:"-"`
 	}
 )
 
 func (r GetRequest) ToCommand() (versionservice.GetCommand, error) {
-	if r.ID != nil {
-		id, err := uuid.Parse(*r.ID)
-		if err != nil {
-			return versionservice.GetCommand{}, echo.NewHTTPError(http.StatusBadRequest, "invalid id format")
-		}
-		return versionservice.GetCommand{
-			ID: &id,
-		}, nil
+	if strings.TrimSpace(r.AppRef) == "" || strings.TrimSpace(r.VersionRef) == "" {
+		return versionservice.GetCommand{}, echo.NewHTTPError(http.StatusBadRequest, "appRef and versionRef are required")
 	}
-	if r.AppID != nil && r.Version != nil {
-		appID, err := uuid.Parse(*r.AppID)
-		if err != nil {
-			return versionservice.GetCommand{}, echo.NewHTTPError(http.StatusBadRequest, "invalid appId format")
-		}
-		return versionservice.GetCommand{
-			AppID:   &appID,
-			Version: r.Version,
-		}, nil
+	appID, appIDErr := uuid.Parse(r.AppRef)
+	slugErr := validationutil.ValidateSlug(r.AppRef)
+	if appIDErr != nil && slugErr != nil {
+		return versionservice.GetCommand{}, echo.NewHTTPError(http.StatusBadRequest, "invalid appRef format")
 	}
-	return versionservice.GetCommand{}, echo.NewHTTPError(http.StatusBadRequest, "either id or both appId and version must be provided")
+
+	versionID, versionIDErr := uuid.Parse(r.VersionRef)
+	versionErr := validationutil.ValidateSemver(r.VersionRef)
+	if versionIDErr != nil && versionErr != nil {
+		return versionservice.GetCommand{}, echo.NewHTTPError(http.StatusBadRequest, "invalid versionRef format")
+	}
+
+	cmd := versionservice.GetCommand{}
+	if appIDErr == nil {
+		cmd.AppID = &appID
+	} else {
+		cmd.AppSlug = &r.AppRef
+	}
+	if versionIDErr == nil {
+		cmd.VersionID = &versionID
+	} else {
+		cmd.Version = &r.VersionRef
+	}
+	return cmd, nil
 }
 
 func (r ListRequest) ToCommand() (versionservice.ListCommand, error) {
@@ -85,17 +94,17 @@ func (r ListRequest) ToCommand() (versionservice.ListCommand, error) {
 	if err != nil {
 		return versionservice.ListCommand{}, echo.NewHTTPError(http.StatusBadRequest, "invalid ids format")
 	}
-	appIDs, err := uuidutil.ParseSlice(r.AppIDs)
-	if err != nil {
-		return versionservice.ListCommand{}, echo.NewHTTPError(http.StatusBadRequest, "invalid appIds format")
+	appID, appIDErr := uuid.Parse(r.AppRef)
+	slugErr := validationutil.ValidateSlug(r.AppRef)
+	if appIDErr != nil && slugErr != nil {
+		return versionservice.ListCommand{}, echo.NewHTTPError(http.StatusBadRequest, "invalid appRef format")
 	}
 	artifactObjectIDs, err := uuidutil.ParseSlice(r.ArtifactObjectIDs)
 	if err != nil {
 		return versionservice.ListCommand{}, echo.NewHTTPError(http.StatusBadRequest, "invalid artifactObjectIds format")
 	}
-	return versionservice.ListCommand{
+	cmd := versionservice.ListCommand{
 		IDs:               ids,
-		AppIDs:            appIDs,
 		ArtifactObjectIDs: artifactObjectIDs,
 		Kinds:             r.Kinds,
 		Entrypoints:       r.Entrypoints,
@@ -103,7 +112,13 @@ func (r ListRequest) ToCommand() (versionservice.ListCommand, error) {
 		OrderDirection:    r.OrderDirection,
 		PageSize:          r.PageSize,
 		PageToken:         r.PageToken,
-	}, nil
+	}
+	if appIDErr == nil {
+		cmd.AppID = &appID
+	} else {
+		cmd.AppSlug = &r.AppRef
+	}
+	return cmd, nil
 }
 
 func (r CreateRequest) ToCommand() (versionservice.CreateCommand, error) {
@@ -127,9 +142,14 @@ func (r CreateRequest) ToCommand() (versionservice.CreateCommand, error) {
 func (r DeleteRequest) ToCommand() (versionservice.DeleteCommand, error) {
 	id, err := uuid.Parse(r.ID)
 	if err != nil {
-		return versionservice.DeleteCommand{}, echo.NewHTTPError(http.StatusBadRequest, "invalid id format")
+		return versionservice.DeleteCommand{}, echo.NewHTTPError(http.StatusBadRequest, "invalid versionId format")
+	}
+	appID, err := uuid.Parse(r.AppId)
+	if err != nil {
+		return versionservice.DeleteCommand{}, echo.NewHTTPError(http.StatusBadRequest, "invalid appId format")
 	}
 	return versionservice.DeleteCommand{
-		ID: id,
+		ID:    id,
+		AppID: appID,
 	}, nil
 }

@@ -55,9 +55,9 @@ func (s *Service) Get(ctx context.Context, cmd GetCommand) (*versionmodel.AppVer
 		return nil, serviceerrors.NewValidationError("", err)
 	}
 
-	opt, err := disambiguateIdentifier(cmd)
+	opt, err := cmd.resolveIdentifiers()
 	if err != nil {
-		return nil, serviceerrors.NewValidationError("", err)
+		return nil, err
 	}
 	opt = append(opt, versionrepo.WithPreloads(versionrepo.PreloadArtifact))
 
@@ -74,9 +74,13 @@ func (s *Service) List(ctx context.Context, cmd ListCommand) ([]*versionmodel.Ap
 		return nil, "", serviceerrors.NewValidationError("", err)
 	}
 
+	appIdOpt, err := resolveAppIdentifier(cmd.AppID, cmd.AppSlug)
+	if err != nil {
+		return nil, "", err
+	}
 	opt := []versionrepo.FilterOption{
+		appIdOpt,
 		versionrepo.WithIDs(cmd.IDs...),
-		versionrepo.WithAppIDs(cmd.AppIDs...),
 		versionrepo.WithArtifactObjectIDs(cmd.ArtifactObjectIDs...),
 		versionrepo.WithKinds(cmd.Kinds...),
 		versionrepo.WithEntrypoints(cmd.Entrypoints...),
@@ -155,17 +159,20 @@ func (s *Service) Delete(ctx context.Context, cmd DeleteCommand) error {
 	}
 
 	return s.transactor.WithinTransaction(ctx, func(txUow uow.UnitOfWork) error {
-		version, err := s.getVersion(ctx, txUow, cmd.ID)
-		if err != nil {
-			return err
-		}
-
-		app, err := s.getApp(ctx, txUow, version.AppID, apprepo.WithFields("id", "status"))
+		app, err := s.getApp(ctx, txUow, cmd.AppID, apprepo.WithFields("id", "status"))
 		if err != nil {
 			return err
 		}
 		if app.Status != appmodel.StatusArchived {
 			return serviceerrors.NewConflictError("Cannot delete version for non-archived app.")
+		}
+
+		version, err := s.getVersion(ctx, txUow, cmd.ID)
+		if err != nil {
+			return err
+		}
+		if version.AppID != app.ID {
+			return serviceerrors.NewConflictError("Version does not belong to the specified app.")
 		}
 
 		if err := txUow.AppVersions().Delete(ctx, versionrepo.WithIDs(version.ID)); err != nil {

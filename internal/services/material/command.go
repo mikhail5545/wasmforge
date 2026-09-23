@@ -20,19 +20,24 @@ import (
 
 	validation "github.com/go-ozzo/ozzo-validation/v4"
 	"github.com/google/uuid"
+	materialrepo "github.com/mikhail5545/wasmforge/internal/database/storage/crypto/material"
+	serviceerrors "github.com/mikhail5545/wasmforge/internal/errors"
 	materialmodel "github.com/mikhail5545/wasmforge/internal/models/storage/crypto/material"
 	validationutil "github.com/mikhail5545/wasmforge/internal/util/validation"
 )
 
 type (
 	GetCommand struct {
-		ID uuid.UUID
+		ID          uuid.UUID
+		ProjectID   *uuid.UUID
+		ProjectSlug *string
 	}
 
 	ListCommand struct {
-		IDs        uuid.UUIDs
-		ProjectIDs uuid.UUIDs
-		KeyIDs     []string
+		IDs         uuid.UUIDs
+		ProjectID   *uuid.UUID
+		ProjectSlug *string
+		KeyIDs      []string
 
 		Kinds              []materialmodel.CryptoMaterialKind
 		Encrypted          *bool
@@ -53,20 +58,32 @@ type (
 	}
 
 	DeleteCommand struct {
-		ID uuid.UUID
+		ID        uuid.UUID
+		ProjectID uuid.UUID
 	}
 )
 
 func (c GetCommand) Validate() error {
 	return validation.ValidateStruct(&c,
 		validation.Field(&c.ID, validation.Required, validation.By(validationutil.ValidateUUIDv7)),
+		validation.Field(&c.ProjectID, validation.By(validationutil.ValidateUUIDv7), validation.When(
+			c.ProjectSlug == nil, validation.Required,
+		)),
+		validation.Field(&c.ProjectSlug, validation.Length(2, 150), validation.By(validationutil.ValidateUUIDv7), validation.When(
+			c.ProjectID == nil, validation.Required,
+		)),
 	)
 }
 
 func (c ListCommand) Validate() error {
 	return validation.ValidateStruct(&c,
 		validation.Field(&c.IDs, validation.Each(validation.By(validationutil.ValidateUUIDv7))),
-		validation.Field(&c.ProjectIDs, validation.Each(validation.By(validationutil.ValidateUUIDv7))),
+		validation.Field(&c.ProjectID, validation.By(validationutil.ValidateUUIDv7), validation.When(
+			c.ProjectSlug == nil, validation.Required,
+		)),
+		validation.Field(&c.ProjectSlug, validation.Length(2, 150), validation.By(validationutil.ValidateUUIDv7), validation.When(
+			c.ProjectID == nil, validation.Required,
+		)),
 		validation.Field(&c.KeyIDs, validation.Each(validation.Length(3, 300))),
 		validation.Field(&c.OrderField, validation.Required, validation.In(
 			materialmodel.OrderFieldCreatedAt,
@@ -91,5 +108,16 @@ func (c UploadCommand) Validate() error {
 func (c DeleteCommand) Validate() error {
 	return validation.ValidateStruct(&c,
 		validation.Field(&c.ID, validation.Required, validation.By(validationutil.ValidateUUIDv7)),
+		validation.Field(&c.ProjectID, validation.Required, validation.By(validationutil.ValidateUUIDv7)),
 	)
+}
+
+func resolveProjectIdentifier(id *uuid.UUID, slug *string) (materialrepo.FilterOption, error) {
+	if id != nil {
+		return materialrepo.WithProjectIDs(*id), nil
+	}
+	if slug != nil {
+		return materialrepo.WithProjectSlugs(*slug), nil
+	}
+	return nil, serviceerrors.NewValidationError("Either project ID or slug must be provided.")
 }

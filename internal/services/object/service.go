@@ -102,7 +102,7 @@ func (s *Service) Upload(ctx context.Context, cmd UploadCommand) (*objectmodel.A
 		return nil, serviceerrors.NewValidationError("", err)
 	}
 
-	project, err := s.getProject(ctx, s.uow, cmd.ProjectID)
+	project, err := s.getProject(ctx, cmd.ProjectID)
 	if err != nil {
 		return nil, err
 	}
@@ -134,12 +134,25 @@ func (s *Service) Delete(ctx context.Context, cmd DeleteCommand) error {
 		return serviceerrors.NewValidationError("", err)
 	}
 
-	project, err := s.getProject(ctx, s.uow, cmd.ProjectID)
+	project, err := s.getProject(ctx, cmd.ProjectID)
 	if err != nil {
 		return err
 	}
 	if project.Status == projectmodel.StatusArchived {
 		return serviceerrors.NewConflictError("Cannot delete object; the project is archived.")
+	}
+
+	object, err := s.uow.Objects().Get(ctx, objectrepo.WithIDs(cmd.ID))
+	if err != nil {
+		if errors.Is(err, database.ErrNotFound) {
+			return serviceerrors.NewNotFoundError("Object not found.")
+		}
+		s.logger.Error("failed to get object", zap.String("id", cmd.ID.String()), zap.Error(err))
+		return fmt.Errorf("failed to get object: %w", err)
+	}
+
+	if object.ProjectID != project.ID {
+		return serviceerrors.NewConflictError("Object does not belong to the specified project.")
 	}
 
 	appVersionsCount, err := s.uow.AppVersions().Count(ctx, versionrepo.WithArtifactObjectIDs(cmd.ID))
@@ -181,8 +194,8 @@ func mapStorageError(err error) error {
 	}
 }
 
-func (s *Service) getProject(ctx context.Context, txUow uow.UnitOfWork, projectID uuid.UUID) (*projectmodel.Project, error) {
-	project, err := txUow.Projects().Get(ctx, projectrepo.WithIDs(projectID))
+func (s *Service) getProject(ctx context.Context, projectID uuid.UUID) (*projectmodel.Project, error) {
+	project, err := s.uow.Projects().Get(ctx, projectrepo.WithIDs(projectID))
 	if err != nil {
 		if errors.Is(err, database.ErrNotFound) {
 			return nil, serviceerrors.NewNotFoundError("Project not found.")

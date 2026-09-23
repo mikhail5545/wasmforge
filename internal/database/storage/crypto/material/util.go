@@ -46,6 +46,9 @@ func applyFilters(db *gorm.DB, filter *filter) *gorm.DB {
 	if filter.HasPrivateMaterial != nil {
 		db = db.Where("private_material = ?", *filter.HasPrivateMaterial)
 	}
+	if len(filter.ProjectSlugs) > 0 {
+		db = db.Joins("JOIN projects ON projects.id = crypto_materials.project_id").Where("projects.slug IN ?", filter.ProjectSlugs)
+	}
 	return db
 }
 

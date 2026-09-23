@@ -18,22 +18,25 @@ package material
 import (
 	"mime/multipart"
 	"net/http"
+	"strings"
 
 	"github.com/google/uuid"
 	"github.com/labstack/echo/v5"
 	materialmodel "github.com/mikhail5545/wasmforge/internal/models/storage/crypto/material"
 	materialservice "github.com/mikhail5545/wasmforge/internal/services/material"
 	uuidutil "github.com/mikhail5545/wasmforge/internal/util/uuid"
+	validationutil "github.com/mikhail5545/wasmforge/internal/util/validation"
 )
 
 type (
 	GetRequest struct {
-		ID string `json:"-" param:"id"`
+		ID         string `json:"-" param:"materialId"`
+		ProjectRef string `json:"-" param:"projectRef"`
 	}
 
 	ListRequest struct {
+		ProjectRef         string                             `json:"-" param:"projectRef"`
 		IDs                []string                           `query:"ids"`
-		ProjectIDs         []string                           `query:"projectIds"`
 		KeyIDs             []string                           `query:"keyIds"`
 		Kinds              []materialmodel.CryptoMaterialKind `query:"kinds"`
 		Encrypted          *bool                              `query:"encrypted"`
@@ -51,18 +54,33 @@ type (
 	}
 
 	DeleteRequest struct {
-		ID string `json:"-" param:"id"`
+		ID        string `json:"-" param:"id"`
+		ProjectID string `json:"-" param:"projectId"`
 	}
 )
 
 func (r GetRequest) ToCommand() (materialservice.GetCommand, error) {
 	id, err := uuid.Parse(r.ID)
 	if err != nil {
-		return materialservice.GetCommand{}, echo.NewHTTPError(http.StatusBadRequest, "Invalid id format")
+		return materialservice.GetCommand{}, echo.NewHTTPError(http.StatusBadRequest, "Invalid materialId format")
 	}
-	return materialservice.GetCommand{
+	if strings.TrimSpace(r.ProjectRef) == "" {
+		return materialservice.GetCommand{}, echo.NewHTTPError(http.StatusBadRequest, "projectRef is required")
+	}
+	uid, uidErr := uuid.Parse(r.ProjectRef)
+	slugErr := validationutil.ValidateSlug(r.ProjectRef)
+	if uidErr != nil && slugErr != nil {
+		return materialservice.GetCommand{}, echo.NewHTTPError(http.StatusBadRequest, "Invalid projectRef format")
+	}
+	cmd := materialservice.GetCommand{
 		ID: id,
-	}, nil
+	}
+	if uidErr == nil {
+		cmd.ProjectID = &uid
+	} else {
+		cmd.ProjectSlug = &r.ProjectRef
+	}
+	return cmd, nil
 }
 
 func (r ListRequest) ToCommand() (materialservice.ListCommand, error) {
@@ -70,13 +88,16 @@ func (r ListRequest) ToCommand() (materialservice.ListCommand, error) {
 	if err != nil {
 		return materialservice.ListCommand{}, echo.NewHTTPError(http.StatusBadRequest, "Invalid ids format")
 	}
-	projectIDs, err := uuidutil.ParseSlice(r.ProjectIDs)
-	if err != nil {
-		return materialservice.ListCommand{}, echo.NewHTTPError(http.StatusBadRequest, "Invalid projectIds format")
+	if strings.TrimSpace(r.ProjectRef) == "" {
+		return materialservice.ListCommand{}, echo.NewHTTPError(http.StatusBadRequest, "projectRef is required")
 	}
-	return materialservice.ListCommand{
+	uid, uidErr := uuid.Parse(r.ProjectRef)
+	slugErr := validationutil.ValidateSlug(r.ProjectRef)
+	if uidErr != nil && slugErr != nil {
+		return materialservice.ListCommand{}, echo.NewHTTPError(http.StatusBadRequest, "Invalid projectRef format")
+	}
+	cmd := materialservice.ListCommand{
 		IDs:                ids,
-		ProjectIDs:         projectIDs,
 		KeyIDs:             r.KeyIDs,
 		Kinds:              r.Kinds,
 		Encrypted:          r.Encrypted,
@@ -85,7 +106,13 @@ func (r ListRequest) ToCommand() (materialservice.ListCommand, error) {
 		OrderDirection:     r.OrderDirection,
 		PageSize:           r.PageSize,
 		PageToken:          r.PageToken,
-	}, nil
+	}
+	if uidErr == nil {
+		cmd.ProjectID = &uid
+	} else {
+		cmd.ProjectSlug = &r.ProjectRef
+	}
+	return cmd, nil
 }
 
 func (r UploadRequest) ToCommand(files []*multipart.FileHeader) (materialservice.UploadCommand, error) {
@@ -104,9 +131,14 @@ func (r UploadRequest) ToCommand(files []*multipart.FileHeader) (materialservice
 func (r DeleteRequest) ToCommand() (materialservice.DeleteCommand, error) {
 	id, err := uuid.Parse(r.ID)
 	if err != nil {
-		return materialservice.DeleteCommand{}, echo.NewHTTPError(http.StatusBadRequest, "Invalid id format")
+		return materialservice.DeleteCommand{}, echo.NewHTTPError(http.StatusBadRequest, "Invalid materialId format")
+	}
+	projectID, err := uuid.Parse(r.ProjectID)
+	if err != nil {
+		return materialservice.DeleteCommand{}, echo.NewHTTPError(http.StatusBadRequest, "Invalid projectId format")
 	}
 	return materialservice.DeleteCommand{
-		ID: id,
+		ID:        id,
+		ProjectID: projectID,
 	}, nil
 }

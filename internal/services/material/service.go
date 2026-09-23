@@ -20,11 +20,13 @@ import (
 	"errors"
 	"fmt"
 
+	"github.com/google/uuid"
 	"github.com/mikhail5545/wasmforge/internal/database"
 	projectrepo "github.com/mikhail5545/wasmforge/internal/database/project"
 	materialrepo "github.com/mikhail5545/wasmforge/internal/database/storage/crypto/material"
 	"github.com/mikhail5545/wasmforge/internal/database/uow"
 	inerrors "github.com/mikhail5545/wasmforge/internal/errors"
+	projectmodel "github.com/mikhail5545/wasmforge/internal/models/project"
 	materialmodel "github.com/mikhail5545/wasmforge/internal/models/storage/crypto/material"
 	"github.com/mikhail5545/wasmforge/internal/storage/materials"
 	"go.uber.org/zap"
@@ -49,7 +51,11 @@ func (s *Service) Get(ctx context.Context, cmd GetCommand) (*materialmodel.Crypt
 		return nil, inerrors.NewValidationError("", err)
 	}
 
-	material, err := s.uow.CryptoMaterials().Get(ctx, materialrepo.WithIDs(cmd.ID), materialrepo.WithPreloads(materialrepo.PreloadEntries))
+	projectIdOpt, err := resolveProjectIdentifier(cmd.ProjectID, cmd.ProjectSlug)
+	if err != nil {
+		return nil, err
+	}
+	material, err := s.uow.CryptoMaterials().Get(ctx, materialrepo.WithIDs(cmd.ID), projectIdOpt, materialrepo.WithPreloads(materialrepo.PreloadEntries))
 	if err != nil {
 		if errors.Is(err, database.ErrNotFound) {
 			return nil, inerrors.NewNotFoundError("Crypto material not found.")
@@ -65,9 +71,13 @@ func (s *Service) List(ctx context.Context, cmd ListCommand) ([]*materialmodel.C
 		return nil, "", inerrors.NewValidationError("", err)
 	}
 
+	projectIdOpt, err := resolveProjectIdentifier(cmd.ProjectID, cmd.ProjectSlug)
+	if err != nil {
+		return nil, "", err
+	}
 	opt := []materialrepo.FilterOption{
 		materialrepo.WithIDs(cmd.IDs...),
-		materialrepo.WithProjectIDs(cmd.IDs...),
+		projectIdOpt,
 		materialrepo.WithKeyIDs(cmd.KeyIDs...),
 		materialrepo.WithOrder(cmd.OrderField, cmd.OrderDirection),
 		materialrepo.WithPagination(cmd.PageSize, cmd.PageToken),
@@ -92,13 +102,12 @@ func (s *Service) Upload(ctx context.Context, cmd UploadCommand) (*materialmodel
 		return nil, inerrors.NewValidationError("", err)
 	}
 
-	project, err := s.uow.Projects().Get(ctx, projectrepo.WithIDs(cmd.ProjectID))
+	project, err := s.getProject(ctx, cmd.ProjectID)
 	if err != nil {
-		if errors.Is(err, database.ErrNotFound) {
-			return nil, inerrors.NewNotFoundError("Project not found.")
-		}
-		s.logger.Error("failed to get project", zap.String("project_id", cmd.ProjectID.String()), zap.Error(err))
-		return nil, fmt.Errorf("failed to get project: %w", err)
+		return nil, err
+	}
+	if project.Status == projectmodel.StatusArchived {
+		return nil, inerrors.NewConflictError("Cannot upload crypto material; the project is archived.")
 	}
 
 	params := materials.UploadFromMultipartParams{
@@ -133,6 +142,14 @@ func (s *Service) Delete(ctx context.Context, cmd DeleteCommand) error {
 		return inerrors.NewValidationError("", err)
 	}
 
+	project, err := s.getProject(ctx, cmd.ProjectID)
+	if err != nil {
+		return err
+	}
+	if project.Status == projectmodel.StatusArchived {
+		return inerrors.NewConflictError("Cannot delete crypto material; the project is archived.")
+	}
+
 	material, err := s.uow.CryptoMaterials().Get(ctx, materialrepo.WithIDs(cmd.ID))
 	if err != nil {
 		if errors.Is(err, database.ErrNotFound) {
@@ -140,6 +157,9 @@ func (s *Service) Delete(ctx context.Context, cmd DeleteCommand) error {
 		}
 		s.logger.Error("failed to get crypto material", zap.String("id", cmd.ID.String()), zap.Error(err))
 		return fmt.Errorf("failed to get crypto material: %w", err)
+	}
+	if project.ID != material.ProjectID {
+		return inerrors.NewConflictError("Crypto material does not belong to the specified project.")
 	}
 
 	config, err := s.uow.Config().Get(ctx)
@@ -162,4 +182,16 @@ func (s *Service) Delete(ctx context.Context, cmd DeleteCommand) error {
 		}
 	}
 	return s.manager.Delete(ctx, cmd.ID)
+}
+
+func (s *Service) getProject(ctx context.Context, projectID uuid.UUID) (*projectmodel.Project, error) {
+	project, err := s.uow.Projects().Get(ctx, projectrepo.WithIDs(projectID))
+	if err != nil {
+		if errors.Is(err, database.ErrNotFound) {
+			return nil, inerrors.NewNotFoundError("Project not found.")
+		}
+		s.logger.Error("failed to get project", zap.String("project_id", projectID.String()), zap.Error(err))
+		return nil, fmt.Errorf("failed to get project: %w", err)
+	}
+	return project, nil
 }

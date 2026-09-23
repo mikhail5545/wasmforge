@@ -26,8 +26,9 @@ import (
 )
 
 type filter struct {
-	IDs        uuid.UUIDs
-	ProjectIDs uuid.UUIDs
+	IDs          uuid.UUIDs
+	ProjectIDs   uuid.UUIDs
+	ProjectSlugs []string
 
 	ObjectRef *core.ObjectRef
 
@@ -51,6 +52,12 @@ func WithIDs(ids ...uuid.UUID) FilterOption {
 func WithProjectIDs(ids ...uuid.UUID) FilterOption {
 	return func(filter *filter) {
 		filter.ProjectIDs = uuidutil.OmitEmpty(ids)
+	}
+}
+
+func WithProjectSlugs(slugs ...string) FilterOption {
+	return func(filter *filter) {
+		filter.ProjectSlugs = stringsutil.OmitEmpty(slugs)
 	}
 }
 

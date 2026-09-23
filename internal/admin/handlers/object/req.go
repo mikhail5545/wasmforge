@@ -18,22 +18,25 @@ package object
 import (
 	"mime/multipart"
 	"net/http"
+	"strings"
 
 	"github.com/google/uuid"
 	"github.com/labstack/echo/v5"
 	objectmodel "github.com/mikhail5545/wasmforge/internal/models/storage/object"
 	objectservice "github.com/mikhail5545/wasmforge/internal/services/object"
 	uuidutil "github.com/mikhail5545/wasmforge/internal/util/uuid"
+	validationutil "github.com/mikhail5545/wasmforge/internal/util/validation"
 )
 
 type (
 	GetRequest struct {
-		ID string `json:"-" param:"id"`
+		ID         string `json:"-" param:"objectId"`
+		ProjectRef string `json:"-" param:"projectRef"`
 	}
 
 	ListRequest struct {
+		ProjectRef     string                 `json:"-" param:"projectRef"`
 		IDs            []string               `query:"ids"`
-		ProjectIDs     []string               `query:"projectIds"`
 		OrderField     objectmodel.OrderField `query:"orderField"`
 		OrderDirection string                 `query:"orderDirection"`
 		PageSize       int                    `query:"pageSize"`
@@ -41,24 +44,39 @@ type (
 	}
 
 	UploadRequest struct {
+		ProjectID string `json:"-" param:"projectId"`
 		Name      string `json:"name"`
-		ProjectID string `param:"id" json:"-"`
 		SizeBytes int64  `json:"sizeBytes"`
 	}
 
 	DeleteRequest struct {
-		ID string `json:"-" param:"id"`
+		ID        string `json:"-" param:"objectId"`
+		ProjectID string `json:"-" param:"projectId"`
 	}
 )
 
 func (r GetRequest) ToCommand() (objectservice.GetCommand, error) {
 	id, err := uuid.Parse(r.ID)
 	if err != nil {
-		return objectservice.GetCommand{}, echo.NewHTTPError(http.StatusBadRequest, "Invalid id format")
+		return objectservice.GetCommand{}, echo.NewHTTPError(http.StatusBadRequest, "Invalid objectId format")
 	}
-	return objectservice.GetCommand{
+	if strings.TrimSpace(r.ProjectRef) == "" {
+		return objectservice.GetCommand{}, echo.NewHTTPError(http.StatusBadRequest, "projectRef is required")
+	}
+	uid, uidErr := uuid.Parse(r.ProjectRef)
+	slugErr := validationutil.ValidateSlug(r.ProjectRef)
+	if uidErr != nil && slugErr != nil {
+		return objectservice.GetCommand{}, echo.NewHTTPError(http.StatusBadRequest, "Invalid projectRef format")
+	}
+	cmd := objectservice.GetCommand{
 		ID: id,
-	}, nil
+	}
+	if uidErr == nil {
+		cmd.ProjectID = &uid
+	} else {
+		cmd.ProjectSlug = &r.ProjectRef
+	}
+	return cmd, nil
 }
 
 func (r ListRequest) ToCommand() (objectservice.ListCommand, error) {
@@ -66,18 +84,27 @@ func (r ListRequest) ToCommand() (objectservice.ListCommand, error) {
 	if err != nil {
 		return objectservice.ListCommand{}, echo.NewHTTPError(http.StatusBadRequest, "Invalid ids format")
 	}
-	projectIDs, err := uuidutil.ParseSlice(r.ProjectIDs)
-	if err != nil {
-		return objectservice.ListCommand{}, echo.NewHTTPError(http.StatusBadRequest, "Invalid projectIds format")
+	if strings.TrimSpace(r.ProjectRef) == "" {
+		return objectservice.ListCommand{}, echo.NewHTTPError(http.StatusBadRequest, "projectRef is required")
 	}
-	return objectservice.ListCommand{
+	uid, uidErr := uuid.Parse(r.ProjectRef)
+	slugErr := validationutil.ValidateSlug(r.ProjectRef)
+	if uidErr != nil && slugErr != nil {
+		return objectservice.ListCommand{}, echo.NewHTTPError(http.StatusBadRequest, "Invalid projectRef format")
+	}
+	cmd := objectservice.ListCommand{
 		IDs:            ids,
-		ProjectIDs:     projectIDs,
 		OrderField:     r.OrderField,
 		OrderDirection: r.OrderDirection,
 		PageSize:       r.PageSize,
 		PageToken:      r.PageToken,
-	}, nil
+	}
+	if uidErr == nil {
+		cmd.ProjectID = &uid
+	} else {
+		cmd.ProjectSlug = &r.ProjectRef
+	}
+	return cmd, nil
 }
 
 func (r UploadRequest) ToCommand(fileHeader *multipart.FileHeader) (objectservice.UploadCommand, error) {
@@ -98,7 +125,12 @@ func (r DeleteRequest) ToCommand() (objectservice.DeleteCommand, error) {
 	if err != nil {
 		return objectservice.DeleteCommand{}, echo.NewHTTPError(http.StatusBadRequest, "Invalid id format")
 	}
+	projectID, err := uuid.Parse(r.ProjectID)
+	if err != nil {
+		return objectservice.DeleteCommand{}, echo.NewHTTPError(http.StatusBadRequest, "Invalid projectId format")
+	}
 	return objectservice.DeleteCommand{
-		ID: id,
+		ID:        id,
+		ProjectID: projectID,
 	}, nil
 }

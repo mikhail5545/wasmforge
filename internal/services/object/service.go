@@ -20,11 +20,14 @@ import (
 	"errors"
 	"fmt"
 
+	"github.com/google/uuid"
 	"github.com/mikhail5545/wasmforge/internal/database"
 	versionrepo "github.com/mikhail5545/wasmforge/internal/database/app/version"
+	projectrepo "github.com/mikhail5545/wasmforge/internal/database/project"
 	objectrepo "github.com/mikhail5545/wasmforge/internal/database/storage/object"
 	"github.com/mikhail5545/wasmforge/internal/database/uow"
 	serviceerrors "github.com/mikhail5545/wasmforge/internal/errors"
+	projectmodel "github.com/mikhail5545/wasmforge/internal/models/project"
 	objectmodel "github.com/mikhail5545/wasmforge/internal/models/storage/object"
 	"github.com/mikhail5545/wasmforge/internal/storage/artifacts"
 	"github.com/mikhail5545/wasmforge/internal/storage/core"
@@ -57,7 +60,11 @@ func (s *Service) Get(ctx context.Context, cmd GetCommand) (*objectmodel.Artifac
 	if err := cmd.Validate(); err != nil {
 		return nil, serviceerrors.NewValidationError("", err)
 	}
-	obj, err := s.uow.Objects().Get(ctx, objectrepo.WithIDs(cmd.ID))
+	projectIdOpt, err := resolveProjectIdentifier(cmd.ProjectID, cmd.ProjectSlug)
+	if err != nil {
+		return nil, err
+	}
+	obj, err := s.uow.Objects().Get(ctx, objectrepo.WithIDs(cmd.ID), projectIdOpt)
 	if err != nil {
 		if errors.Is(err, database.ErrNotFound) {
 			return nil, serviceerrors.NewNotFoundError("Object not found.")
@@ -73,9 +80,13 @@ func (s *Service) List(ctx context.Context, cmd ListCommand) ([]*objectmodel.Art
 		return nil, "", serviceerrors.NewValidationError("", err)
 	}
 
+	projectIdOpt, err := resolveProjectIdentifier(cmd.ProjectID, cmd.ProjectSlug)
+	if err != nil {
+		return nil, "", err
+	}
 	objects, token, err := s.uow.Objects().List(ctx,
+		projectIdOpt,
 		objectrepo.WithIDs(cmd.IDs...),
-		objectrepo.WithProjectIDs(cmd.ProjectIDs...),
 		objectrepo.WithOrder(cmd.OrderField, cmd.OrderDirection),
 		objectrepo.WithPagination(cmd.PageSize, cmd.PageToken),
 	)
@@ -89,6 +100,14 @@ func (s *Service) List(ctx context.Context, cmd ListCommand) ([]*objectmodel.Art
 func (s *Service) Upload(ctx context.Context, cmd UploadCommand) (*objectmodel.ArtifactObject, error) {
 	if err := cmd.Validate(); err != nil {
 		return nil, serviceerrors.NewValidationError("", err)
+	}
+
+	project, err := s.getProject(ctx, s.uow, cmd.ProjectID)
+	if err != nil {
+		return nil, err
+	}
+	if project.Status == projectmodel.StatusArchived {
+		return nil, serviceerrors.NewConflictError("Cannot upload object; the project is archived.")
 	}
 
 	params := artifacts.UploadFromMultipartParams{
@@ -113,6 +132,14 @@ func (s *Service) Upload(ctx context.Context, cmd UploadCommand) (*objectmodel.A
 func (s *Service) Delete(ctx context.Context, cmd DeleteCommand) error {
 	if err := cmd.Validate(); err != nil {
 		return serviceerrors.NewValidationError("", err)
+	}
+
+	project, err := s.getProject(ctx, s.uow, cmd.ProjectID)
+	if err != nil {
+		return err
+	}
+	if project.Status == projectmodel.StatusArchived {
+		return serviceerrors.NewConflictError("Cannot delete object; the project is archived.")
 	}
 
 	appVersionsCount, err := s.uow.AppVersions().Count(ctx, versionrepo.WithArtifactObjectIDs(cmd.ID))
@@ -152,4 +179,16 @@ func mapStorageError(err error) error {
 	default:
 		return err
 	}
+}
+
+func (s *Service) getProject(ctx context.Context, txUow uow.UnitOfWork, projectID uuid.UUID) (*projectmodel.Project, error) {
+	project, err := txUow.Projects().Get(ctx, projectrepo.WithIDs(projectID))
+	if err != nil {
+		if errors.Is(err, database.ErrNotFound) {
+			return nil, serviceerrors.NewNotFoundError("Project not found.")
+		}
+		s.logger.Error("failed to get project", zap.String("id", projectID.String()), zap.Error(err))
+		return nil, fmt.Errorf("failed to get project: %w", err)
+	}
+	return project, nil
 }

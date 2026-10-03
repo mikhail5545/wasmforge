@@ -44,7 +44,7 @@ func New(cfg Config, logger *zap.Logger) *ObjectStore {
 	if logger == nil {
 		logger = zap.NewNop()
 	}
-	return &ObjectStore{cfg: cfg, logger: logger.With(zap.String("component", "filesystem-object-store"))}
+	return &ObjectStore{cfg: cfg, logger: logger.Named("filesystem-object-store")}
 }
 
 func (s *ObjectStore) Put(_ context.Context, ref core.ObjectRef, r io.Reader) (core.ObjectInfo, error) {

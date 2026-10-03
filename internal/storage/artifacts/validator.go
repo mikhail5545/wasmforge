@@ -34,7 +34,6 @@ type (
 		Name     string
 		SizeHint int64
 		R        io.Reader
-		Ref      core.ObjectRef
 	}
 
 	ValidationResult struct {

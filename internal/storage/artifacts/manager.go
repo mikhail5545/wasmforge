@@ -30,6 +30,7 @@ import (
 	"github.com/google/uuid"
 	"github.com/mikhail5545/wasmforge/internal/database"
 	objectrepo "github.com/mikhail5545/wasmforge/internal/database/storage/object"
+	"github.com/mikhail5545/wasmforge/internal/database/uow"
 	objectmodel "github.com/mikhail5545/wasmforge/internal/models/storage/object"
 	"github.com/mikhail5545/wasmforge/internal/storage/core"
 	"go.uber.org/zap"
@@ -69,22 +70,23 @@ type (
 	}
 
 	ObjectInfo struct {
-		ID        uuid.UUID
-		Name      string
-		ProjectID uuid.UUID
-		Status    objectmodel.Status
-		SizeBytes int64
-		Sha256    string
-		Metadata  Metadata
+		ID              uuid.UUID
+		Name            string
+		ProjectID       uuid.UUID
+		Status          objectmodel.Status
+		SizeBytes       int64
+		Sha256          string
+		Metadata        Metadata
+		StorageProvider core.Provider
 	}
 
 	Config struct {
-		DataRoot           string
 		MaxUploadSizeBytes int64
 	}
 
 	ManagerParams struct {
-		ObjectRepo  objectrepo.Repository
+		Uow         uow.UnitOfWork
+		Transactor  uow.Transactor
 		ObjectStore core.ObjectStore
 	}
 )
@@ -100,8 +102,8 @@ type Manager interface {
 type manager struct {
 	cfg         Config
 	validator   *Validator
-	refBuilder  *RefBuilder
-	objectRepo  objectrepo.Repository
+	uow         uow.UnitOfWork
+	transactor  uow.Transactor
 	objectStore core.ObjectStore
 	logger      *zap.Logger
 }
@@ -110,9 +112,9 @@ func NewManager(cfg Config, params ManagerParams, compiler ModuleCompiler, logge
 	return &manager{
 		cfg:         cfg,
 		validator:   NewValidator(compiler, logger),
-		refBuilder:  NewRefBuilder(cfg.DataRoot),
+		uow:         params.Uow,
+		transactor:  params.Transactor,
 		objectStore: params.ObjectStore,
-		objectRepo:  params.ObjectRepo,
 		logger:      logger.Named("storage-artefacts-manager"),
 	}
 }
@@ -181,20 +183,20 @@ func (m *manager) Upload(ctx context.Context, params UploadParams) (ObjectInfo, 
 		return ObjectInfo{}, core.NewSizeLimitExceededError(fmt.Sprintf("file size %d exceeds the maximum allowed size of %d bytes", params.SizeBytes, m.cfg.MaxUploadSizeBytes))
 	}
 
-	tempRef, err := m.refBuilder.BuildTemp()
+	tempKey, err := core.BuildTempKey()
 	if err != nil {
 		return ObjectInfo{}, err
 	}
 	defer func() {
-		if err := os.Remove(tempRef.Key); err != nil && !errors.Is(err, os.ErrNotExist) {
-			m.logger.Warn("failed to remove temporary artifact", zap.String("key", tempRef.Key), zap.Error(err))
+		if err := os.Remove(tempKey); err != nil && !errors.Is(err, os.ErrNotExist) {
+			m.logger.Warn("failed to remove temporary artifact", zap.String("key", tempKey), zap.Error(err))
 		}
 	}()
-	if err := os.MkdirAll(filepath.Dir(tempRef.Key), 0755); err != nil {
+	if err := os.MkdirAll(filepath.Dir(tempKey), 0755); err != nil {
 		return ObjectInfo{}, fmt.Errorf("create temporary artifact directory: %w", err)
 	}
 
-	dest, err := os.Create(tempRef.Key)
+	dest, err := os.Create(tempKey)
 	if err != nil {
 		m.logger.Error("failed to create temp file", zap.Error(err))
 		return ObjectInfo{}, fmt.Errorf("failed to create temp file: %w", err)
@@ -215,14 +217,14 @@ func (m *manager) Upload(ctx context.Context, params UploadParams) (ObjectInfo, 
 	if written > m.cfg.MaxUploadSizeBytes {
 		return ObjectInfo{}, core.NewSizeLimitExceededError(fmt.Sprintf("file exceeds maximum size of %d bytes", m.cfg.MaxUploadSizeBytes))
 	}
-	m.logger.Debug("saved file to temporary storage", zap.String("key", tempRef.Key))
+	m.logger.Debug("saved file to temporary storage", zap.String("key", tempKey))
 	if err := dest.Close(); err != nil {
 		m.logger.Error("failed to close temp file", zap.Error(err))
 		return ObjectInfo{}, fmt.Errorf("failed to close temp file: %w", err)
 	}
 
 	// Reopen for reading
-	readDest, err := os.Open(tempRef.Key)
+	readDest, err := os.Open(tempKey)
 	if err != nil {
 		m.logger.Error("failed to open temp file", zap.Error(err))
 		return ObjectInfo{}, fmt.Errorf("failed to open temp file: %w", err)
@@ -237,7 +239,6 @@ func (m *manager) Upload(ctx context.Context, params UploadParams) (ObjectInfo, 
 		Name:     params.UploadName,
 		R:        readDest,
 		SizeHint: params.SizeBytes,
-		Ref:      tempRef,
 	}
 	validationRes, err := m.validator.Validate(ctx, validationInput)
 	if err != nil {
@@ -247,10 +248,10 @@ func (m *manager) Upload(ctx context.Context, params UploadParams) (ObjectInfo, 
 
 	m.logger.Debug("validation successful, proceeding to moving file to final location")
 
-	return m.saveArtifact(ctx, validationRes, params, tempRef)
+	return m.saveArtifact(ctx, validationRes, params, tempKey)
 }
 
-func (m *manager) saveArtifact(ctx context.Context, validationRes ValidationResult, params UploadParams, tempRef core.ObjectRef) (ObjectInfo, error) {
+func (m *manager) saveArtifact(ctx context.Context, validationRes ValidationResult, params UploadParams, tempKey string) (ObjectInfo, error) {
 	artifactID, err := uuid.NewV7()
 	if err != nil {
 		m.logger.Error("failed to generate artifact ID", zap.Error(err))
@@ -263,10 +264,18 @@ func (m *manager) saveArtifact(ctx context.Context, validationRes ValidationResu
 		return ObjectInfo{}, fmt.Errorf("failed to marshal artifact metadata: %w", err)
 	}
 
-	savedRef := m.refBuilder.Build(params.ProjectID, artifactID)
+	savedKey, err := core.BuildKey(core.BuildKeyParams{
+		ObjectType: core.ObjectArtifact,
+		ObjectID:   artifactID,
+		ProjectID:  params.ProjectID,
+	})
+	savedRef := core.ObjectRef{
+		Bucket: core.BucketArtifacts,
+		Key:    savedKey,
+	}
 
 	// Reopen for reading
-	file, err := os.Open(tempRef.Key)
+	file, err := os.Open(tempKey)
 	if err != nil {
 		m.logger.Error("failed to open temp file", zap.Error(err))
 		return ObjectInfo{}, fmt.Errorf("failed to open temp file: %w", err)
@@ -277,27 +286,32 @@ func (m *manager) saveArtifact(ctx context.Context, validationRes ValidationResu
 		}
 	}()
 
-	info, err := m.objectStore.Put(ctx, savedRef, file)
+	info, err := m.objectStore.Put(ctx, core.PutObjectData{
+		ChecksumSHA256Hex: validationRes.ChecksumSHA256Hex,
+		SizeBytes:         params.SizeBytes,
+		Ref:               savedRef,
+		R:                 file,
+	})
 	if err != nil {
 		m.logger.Error("failed to save artifact", zap.Error(err))
 		return ObjectInfo{}, fmt.Errorf("failed to save artifact: %w", err)
 	}
 
 	object := &objectmodel.ArtifactObject{
-		ID:        artifactID,
-		ProjectID: params.ProjectID,
-		Bucket:    savedRef.Bucket.String(),
-		Key:       savedRef.Key,
-		Name:      params.UploadName,
-		Sha256:    validationRes.ChecksumSHA256Hex,
-		SizeBytes: info.SizeBytes,
-		Status:    objectmodel.StatusValidated,
-		Metadata:  metadata,
+		ID:              artifactID,
+		ProjectID:       params.ProjectID,
+		Key:             savedRef.Key,
+		Name:            params.UploadName,
+		Sha256:          validationRes.ChecksumSHA256Hex,
+		SizeBytes:       info.SizeBytes,
+		Status:          objectmodel.StatusValidated,
+		StorageProvider: m.objectStore.Kind(),
+		Metadata:        metadata,
 	}
 
 	m.logger.Debug("saving artifact info to the database", zap.String("name", params.UploadName))
-	err = m.objectRepo.Transaction(ctx, func(txRepo objectrepo.Repository) error {
-		if err := txRepo.Create(ctx, object); err != nil {
+	err = m.transactor.WithinTransaction(ctx, func(txUow uow.UnitOfWork) error {
+		if err := txUow.Objects().Create(ctx, object); err != nil {
 			if errors.Is(err, database.ErrDuplicatedKey) {
 				return core.NewDuplicateInputError("same file with the same checksum already exists")
 			}
@@ -314,19 +328,20 @@ func (m *manager) saveArtifact(ctx context.Context, validationRes ValidationResu
 		return ObjectInfo{}, err
 	}
 	return ObjectInfo{
-		ID:        artifactID,
-		Name:      object.Name,
-		ProjectID: object.ProjectID,
-		Status:    object.Status,
-		SizeBytes: object.SizeBytes,
-		Sha256:    object.Sha256,
-		Metadata:  validationRes.Metadata,
+		ID:              artifactID,
+		Name:            object.Name,
+		ProjectID:       object.ProjectID,
+		Status:          object.Status,
+		SizeBytes:       object.SizeBytes,
+		Sha256:          object.Sha256,
+		Metadata:        validationRes.Metadata,
+		StorageProvider: object.StorageProvider,
 	}, nil
 }
 
 func (m *manager) Delete(ctx context.Context, id uuid.UUID) error {
-	return m.objectRepo.Transaction(ctx, func(txRepo objectrepo.Repository) error {
-		object, err := txRepo.Get(ctx, objectrepo.WithIDs(id))
+	return m.transactor.WithinTransaction(ctx, func(txUow uow.UnitOfWork) error {
+		object, err := txUow.Objects().Get(ctx, objectrepo.WithIDs(id))
 		if err != nil {
 			if errors.Is(err, database.ErrNotFound) {
 				return core.NewObjectNotFoundError("Artifact not found.")
@@ -336,11 +351,11 @@ func (m *manager) Delete(ctx context.Context, id uuid.UUID) error {
 		}
 
 		ref := core.ObjectRef{
-			Bucket: core.BucketType(object.Bucket),
+			Bucket: core.BucketArtifacts,
 			Key:    object.Key,
 		}
 
-		if err := txRepo.Delete(ctx, objectrepo.WithIDs(id)); err != nil {
+		if err := txUow.Objects().Delete(ctx, objectrepo.WithIDs(id)); err != nil {
 			m.logger.Error("failed to delete artifact object from database", zap.Error(err))
 			return fmt.Errorf("failed to delete artifact object from database: %w", err)
 		}

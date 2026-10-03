@@ -31,8 +31,11 @@ import (
 )
 
 type Config struct {
-	DataRoot     string
-	MaxSizeBytes int64
+	DataRoot              string
+	MaxSizeBytes          int64
+	TempBucket            string
+	ArtifactsBucket       string
+	CryptoMaterialsBucket string
 }
 
 type ObjectStore struct {
@@ -47,11 +50,17 @@ func New(cfg Config, logger *zap.Logger) *ObjectStore {
 	return &ObjectStore{cfg: cfg, logger: logger.Named("filesystem-object-store")}
 }
 
-func (s *ObjectStore) Put(_ context.Context, ref core.ObjectRef, r io.Reader) (core.ObjectInfo, error) {
-	if err := os.MkdirAll(filepath.Dir(ref.Key), 0755); err != nil {
-		return core.ObjectInfo{}, fmt.Errorf("create object directory: %w", err)
+func (s *ObjectStore) Put(_ context.Context, data core.PutObjectData) (core.ObjectInfo, error) {
+	physicalBucket, err := s.resolveBucket(data.Ref)
+	if err != nil {
+		return core.ObjectInfo{}, fmt.Errorf("failed to resolve bucket: %w", err)
 	}
-	dest, err := os.Create(ref.Key)
+
+	path := filepath.Join(s.cfg.DataRoot, physicalBucket, data.Ref.Key)
+	if err := os.MkdirAll(filepath.Dir(path), 0755); err != nil {
+		return core.ObjectInfo{}, fmt.Errorf("failed to create object directory: %w", err)
+	}
+	dest, err := os.Create(data.Ref.Key)
 	if err != nil {
 		return core.ObjectInfo{}, err
 	}
@@ -62,31 +71,36 @@ func (s *ObjectStore) Put(_ context.Context, ref core.ObjectRef, r io.Reader) (c
 	}()
 
 	hasher := sha256.New()
-	s.logger.Debug("starting to stream object into storage", zap.String("key", ref.Key))
-	written, err := io.Copy(io.MultiWriter(dest, hasher), io.LimitReader(r, s.cfg.MaxSizeBytes))
+	s.logger.Debug("starting to stream object into storage", zap.String("key", data.Ref.Key))
+	written, err := io.Copy(io.MultiWriter(dest, hasher), io.LimitReader(data.R, s.cfg.MaxSizeBytes))
 	if err != nil {
 		s.logger.Error("failed to write object", zap.Error(err))
 		return core.ObjectInfo{}, fmt.Errorf("failed to write object: %w", err)
 	}
 	if written > s.cfg.MaxSizeBytes {
 		s.logger.Warn("data exceeded size limit while streaming", zap.Int64("max_size_bytes", s.cfg.MaxSizeBytes), zap.Int64("written_bytes", written))
-		if removeErr := os.Remove(ref.Key); removeErr != nil {
+		if removeErr := os.Remove(data.Ref.Key); removeErr != nil {
 			s.logger.Error("failed to remove oversized destination file", zap.Error(removeErr))
 		}
 		return core.ObjectInfo{}, core.NewSizeLimitExceededError("written file exceeds maximum allowed size")
 	}
 
 	hash := hex.EncodeToString(hasher.Sum(nil))
-	s.logger.Debug("object saved successfully", zap.Int64("bytes_written", written), zap.String("key", ref.Key))
+	s.logger.Debug("object saved successfully", zap.Int64("bytes_written", written), zap.String("key", data.Ref.Key))
 	return core.ObjectInfo{
-		Ref:       ref,
+		Ref:       data.Ref,
 		SizeBytes: written,
 		Checksum:  hash,
 	}, nil
 }
 
 func (s *ObjectStore) Get(_ context.Context, ref core.ObjectRef) (io.ReadCloser, core.ObjectInfo, error) {
-	file, err := os.Open(ref.Key)
+	physicalBucket, err := s.resolveBucket(ref)
+	if err != nil {
+		return nil, core.ObjectInfo{}, fmt.Errorf("failed to resolve bucket: %w", err)
+	}
+	path := filepath.Join(s.cfg.DataRoot, physicalBucket, ref.Key)
+	file, err := os.Open(path)
 	if err != nil {
 		if errors.Is(err, os.ErrNotExist) {
 			return nil, core.ObjectInfo{}, core.NewObjectNotFoundError(ref.Key)
@@ -105,7 +119,12 @@ func (s *ObjectStore) Get(_ context.Context, ref core.ObjectRef) (io.ReadCloser,
 }
 
 func (s *ObjectStore) Delete(_ context.Context, ref core.ObjectRef) error {
-	if err := os.Remove(ref.Key); err != nil {
+	physicalBucket, err := s.resolveBucket(ref)
+	if err != nil {
+		return fmt.Errorf("failed to resolve bucket: %w", err)
+	}
+	path := filepath.Join(s.cfg.DataRoot, physicalBucket, ref.Key)
+	if err := os.Remove(path); err != nil {
 		if errors.Is(err, os.ErrNotExist) {
 			s.logger.Warn("file does not exist, nothing to delete", zap.String("key", ref.Key))
 			return core.NewObjectNotFoundError(ref.Key)
@@ -117,7 +136,12 @@ func (s *ObjectStore) Delete(_ context.Context, ref core.ObjectRef) error {
 }
 
 func (s *ObjectStore) Exists(_ context.Context, ref core.ObjectRef) (bool, error) {
-	_, err := os.Stat(ref.Key)
+	physicalBucket, err := s.resolveBucket(ref)
+	if err != nil {
+		return false, fmt.Errorf("failed to resolve bucket: %w", err)
+	}
+	path := filepath.Join(s.cfg.DataRoot, physicalBucket, ref.Key)
+	_, err = os.Stat(path)
 	if err != nil {
 		if errors.Is(err, os.ErrNotExist) {
 			return false, nil
@@ -126,4 +150,27 @@ func (s *ObjectStore) Exists(_ context.Context, ref core.ObjectRef) (bool, error
 		return false, fmt.Errorf("failed to stat file: %w", err)
 	}
 	return true, nil
+}
+
+func (s *ObjectStore) Kind() core.Provider {
+	return core.ProviderLocalFS
+}
+
+func (s *ObjectStore) resolveBucket(ref core.ObjectRef) (string, error) {
+	if ref.Bucket == "" {
+		return "", fmt.Errorf("bucket cannot be empty")
+	}
+	if ref.Key == "" {
+		return "", fmt.Errorf("key cannot be empty")
+	}
+	switch ref.Bucket {
+	case core.BucketTemp:
+		return s.cfg.TempBucket, nil
+	case core.BucketArtifacts:
+		return s.cfg.ArtifactsBucket, nil
+	case core.BucketCryptoMaterials:
+		return s.cfg.CryptoMaterialsBucket, nil
+	default:
+		return "", fmt.Errorf("unsupported bucket type: %s", ref.Bucket)
+	}
 }

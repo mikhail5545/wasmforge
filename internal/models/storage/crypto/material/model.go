@@ -21,6 +21,7 @@ import (
 
 	"github.com/google/uuid"
 	entrymodel "github.com/mikhail5545/wasmforge/internal/models/storage/crypto/entry"
+	"github.com/mikhail5545/wasmforge/internal/storage/core"
 	"gorm.io/datatypes"
 	"gorm.io/gorm"
 )
@@ -48,6 +49,8 @@ type CryptoMaterial struct {
 	KeyID *string            `gorm:"type:varchar(300);uniqueIndex" json:"keyId"`
 	Name  string             `gorm:"type:varchar(300)" json:"name"`
 	Kind  CryptoMaterialKind `gorm:"type:varchar(64);not null" json:"kind"`
+	// StorageProvider indicates the storage provider used for this material (e.g., "local_fs", "s3").
+	StorageProvider core.Provider `gorm:"type:varchar(32);not null" json:"storageProvider"`
 
 	Encrypted          bool `gorm:"default:false" json:"encrypted"`
 	HasPrivateMaterial bool `gorm:"default:false" json:"hasPrivateMaterial"`

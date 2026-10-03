@@ -25,12 +25,13 @@ import (
 
 	validation "github.com/go-ozzo/ozzo-validation/v4"
 	"github.com/google/uuid"
+	"github.com/mikhail5545/wasmforge/internal/database"
 	objectrepo "github.com/mikhail5545/wasmforge/internal/database/storage/object"
+	"github.com/mikhail5545/wasmforge/internal/database/uow"
 	objectmodel "github.com/mikhail5545/wasmforge/internal/models/storage/object"
 	"github.com/mikhail5545/wasmforge/internal/storage/core"
 	validationutil "github.com/mikhail5545/wasmforge/internal/util/validation"
 	"go.uber.org/zap"
-	"gorm.io/gorm"
 )
 
 type (
@@ -38,10 +39,10 @@ type (
 	// Must specify one of the following identifiers, otherwise validation will fail:
 	//
 	//	- ID
-	// 	- Ref
+	// 	- Key
 	LoadOptions struct {
 		ID  *uuid.UUID
-		Ref *core.ObjectRef
+		Key *string
 	}
 
 	LoadedArtifactObject struct {
@@ -51,8 +52,8 @@ type (
 	}
 
 	ProviderParams struct {
-		DataRoot    string
-		ObjectRepo  objectrepo.Repository
+		Uow         uow.UnitOfWork
+		Transactor  uow.Transactor
 		ObjectStore core.ObjectStore
 	}
 )
@@ -66,16 +67,16 @@ type Provider interface {
 }
 
 type provider struct {
-	dataRoot    string
-	objectRepo  objectrepo.Repository
+	uow         uow.UnitOfWork
+	transactor  uow.Transactor
 	objectStore core.ObjectStore
 	logger      *zap.Logger
 }
 
 func NewProvider(params ProviderParams, logger *zap.Logger) Provider {
 	return &provider{
-		dataRoot:    params.DataRoot,
-		objectRepo:  params.ObjectRepo,
+		uow:         params.Uow,
+		transactor:  params.Transactor,
 		objectStore: params.ObjectStore,
 		logger:      logger.Named("storage-artefact-provider"),
 	}
@@ -91,14 +92,13 @@ func (p *provider) LoadArtifact(ctx context.Context, options LoadOptions) (Loade
 		return LoadedArtifactObject{}, err
 	}
 
-	var ref core.ObjectRef
-	if options.Ref != nil {
-		ref = *options.Ref
+	ref := core.ObjectRef{
+		Bucket: core.BucketArtifacts,
+	}
+	if options.Key != nil {
+		ref.Key = *options.Key
 	} else {
-		ref = core.ObjectRef{
-			Bucket: core.BucketType(object.Bucket),
-			Key:    object.Key,
-		}
+		ref.Key = object.Key
 	}
 
 	r, _, err := p.objectStore.Get(ctx, ref)
@@ -114,13 +114,14 @@ func (p *provider) LoadArtifact(ctx context.Context, options LoadOptions) (Loade
 
 	return LoadedArtifactObject{
 		ArtifactObject: ObjectInfo{
-			ID:        object.ID,
-			ProjectID: object.ProjectID,
-			Name:      object.Name,
-			Status:    object.Status,
-			SizeBytes: object.SizeBytes,
-			Sha256:    object.Sha256,
-			Metadata:  metadata,
+			ID:              object.ID,
+			ProjectID:       object.ProjectID,
+			Name:            object.Name,
+			Status:          object.Status,
+			SizeBytes:       object.SizeBytes,
+			Sha256:          object.Sha256,
+			StorageProvider: object.StorageProvider,
+			Metadata:        metadata,
 		},
 		Ref: ref,
 		R:   r,
@@ -132,7 +133,7 @@ func (p *provider) LoadArtifacts(ctx context.Context, appID, projectID *uuid.UUI
 		return nil, fmt.Errorf("at least one of appID, projectID or ids must be provided")
 	}
 
-	objects, err := p.objectRepo.UnpaginatedList(ctx, objectrepo.WithIDs(ids...))
+	objects, err := p.uow.Objects().UnpaginatedList(ctx, objectrepo.WithIDs(ids...))
 	if err != nil {
 		p.logger.Error("failed to get artifacts from object repository", zap.Error(err))
 		return nil, fmt.Errorf("failed to get artifacts from object repository: %w", err)
@@ -144,7 +145,7 @@ func (p *provider) LoadArtifacts(ctx context.Context, appID, projectID *uuid.UUI
 	loaded := make([]LoadedArtifactObject, 0, len(objects))
 	for _, obj := range objects {
 		ref := core.ObjectRef{
-			Bucket: core.BucketType(obj.Bucket),
+			Bucket: core.BucketArtifacts,
 			Key:    obj.Key,
 		}
 		r, _, err := p.objectStore.Get(ctx, ref)
@@ -159,13 +160,14 @@ func (p *provider) LoadArtifacts(ctx context.Context, appID, projectID *uuid.UUI
 		}
 		loaded = append(loaded, LoadedArtifactObject{
 			ArtifactObject: ObjectInfo{
-				ID:        obj.ID,
-				ProjectID: obj.ProjectID,
-				Name:      obj.Name,
-				Status:    obj.Status,
-				SizeBytes: obj.SizeBytes,
-				Sha256:    obj.Sha256,
-				Metadata:  metadata,
+				ID:              obj.ID,
+				ProjectID:       obj.ProjectID,
+				Name:            obj.Name,
+				Status:          obj.Status,
+				SizeBytes:       obj.SizeBytes,
+				Sha256:          obj.Sha256,
+				Metadata:        metadata,
+				StorageProvider: obj.StorageProvider,
 			},
 			Ref: ref,
 			R:   r,
@@ -178,12 +180,12 @@ func (p *provider) getArtifact(ctx context.Context, options LoadOptions) (*objec
 	var filterOpt []objectrepo.FilterOption
 	if options.ID != nil {
 		filterOpt = append(filterOpt, objectrepo.WithIDs(*options.ID))
-	} else if options.Ref != nil {
-		filterOpt = append(filterOpt, objectrepo.WithObjectRef(*options.Ref))
+	} else if options.Key != nil {
+		filterOpt = append(filterOpt, objectrepo.WithKeys(*options.Key))
 	}
-	artifact, err := p.objectRepo.Get(ctx, filterOpt...)
+	artifact, err := p.uow.Objects().Get(ctx, filterOpt...)
 	if err != nil {
-		if errors.Is(err, gorm.ErrRecordNotFound) {
+		if errors.Is(err, database.ErrNotFound) {
 			return nil, core.NewObjectNotFoundError("Artifact not found.")
 		}
 		p.logger.Error("failed to get artifact", zap.Error(err))
@@ -195,9 +197,9 @@ func (p *provider) getArtifact(ctx context.Context, options LoadOptions) (*objec
 func (opt LoadOptions) Validate() error {
 	return validation.ValidateStruct(&opt,
 		validation.Field(&opt.ID, validation.By(validationutil.IsValidUUIDv7), validation.When(
-			opt.Ref == nil, validation.Required,
+			opt.Key == nil, validation.Required,
 		)),
-		validation.Field(&opt.Ref, validation.When(
+		validation.Field(&opt.Key, validation.When(
 			opt.ID == nil, validation.Required,
 		)),
 	)

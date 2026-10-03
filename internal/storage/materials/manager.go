@@ -110,11 +110,12 @@ type (
 		Entries            int
 		HasPrivateMaterial bool
 		Encrypted          bool
+		StorageProvider    core.Provider
 	}
 
 	ManagerParams struct {
-		MaterialRepo      materialrepo.Repository
-		EntryRepo         entryrepo.Repository
+		Uow               uow.UnitOfWork
+		Transactor        uow.Transactor
 		ObjectStore       core.ObjectStore
 		EncryptionService encryption.Service
 	}
@@ -152,9 +153,6 @@ type Manager interface {
 type manager struct {
 	cfg               Config
 	objectStore       core.ObjectStore
-	refBuilder        *RefBuilder
-	entryRepo         entryrepo.Repository
-	materialRepo      materialrepo.Repository
 	encryptionService encryption.Service
 	validator         *Validator
 	uow               uow.UnitOfWork
@@ -165,11 +163,10 @@ type manager struct {
 func NewManager(cfg Config, params ManagerParams, logger *zap.Logger) Manager {
 	return &manager{
 		objectStore:       params.ObjectStore,
-		materialRepo:      params.MaterialRepo,
-		entryRepo:         params.EntryRepo,
+		uow:               params.Uow,
+		transactor:        params.Transactor,
 		encryptionService: params.EncryptionService,
 		validator:         NewValidator(logger),
-		refBuilder:        NewRefBuilder(cfg.DataRoot),
 		logger:            logger.Named("crypto-material-manager"),
 		cfg:               cfg,
 	}
@@ -289,27 +286,27 @@ func (m *manager) Upload(ctx context.Context, params UploadParams) (MaterialInfo
 	m.logger.Debug("starting certificate upload", zap.String("upload_name", params.UploadName), zap.Int("to_upload_parts", len(params.Parts)))
 
 	var validationParts []ValidationPart
-	metadata := make(map[core.ObjectRef]string)
+	metadata := make(map[string]string)
 
 	for i, part := range params.Parts {
 		if part.SizeBytes > m.cfg.MaxUploadSizeBytes {
 			return MaterialInfo{}, core.NewSizeLimitExceededError(m.cfg.MaxUploadSizeBytes)
 		}
 
-		tempRef, err := m.refBuilder.BuildTemp()
+		tempKey, err := core.BuildTempKey()
 		if err != nil {
 			return MaterialInfo{}, err
 		}
-		metadata[tempRef] = part.Name
+		metadata[tempKey] = part.Name
 
-		dest, err := os.Create(tempRef.Key)
+		dest, err := os.Create(tempKey)
 		if err != nil {
 			m.logger.Error("failed to create temp file", zap.Error(err))
 			return MaterialInfo{}, fmt.Errorf("failed to create temp file: %w", err)
 		}
 
 		cleanupFunctions = append(cleanupFunctions, func() {
-			if err := os.Remove(tempRef.Key); err != nil {
+			if err := os.Remove(tempKey); err != nil {
 				m.logger.Error("failed to remove temp file", zap.Error(err))
 			}
 		})
@@ -321,14 +318,14 @@ func (m *manager) Upload(ctx context.Context, params UploadParams) (MaterialInfo
 			}
 			return MaterialInfo{}, fmt.Errorf("failed to write part to temp file: %w", err)
 		}
-		m.logger.Debug("saved file to temporary storage", zap.String("key", tempRef.Key))
+		m.logger.Debug("saved file to temporary storage", zap.String("key", tempKey))
 		if err := dest.Close(); err != nil {
 			m.logger.Error("failed to close temp file", zap.Error(err))
 			return MaterialInfo{}, fmt.Errorf("failed to close temp file: %w", err)
 		}
 
 		// Re-open for reading
-		readDest, err := os.Open(tempRef.Key)
+		readDest, err := os.Open(tempKey)
 		if err != nil {
 			return MaterialInfo{}, fmt.Errorf("failed to re-open temp file for validation: %w", err)
 		}
@@ -350,11 +347,14 @@ func (m *manager) Upload(ctx context.Context, params UploadParams) (MaterialInfo
 			return MaterialInfo{}, fmt.Errorf("failed to marshal metadata: %w", err)
 		}
 		validationParts = append(validationParts, ValidationPart{
-			Name:      partName,
-			Reader:    readDest,
-			SizeHint:  part.SizeBytes,
-			ObjectRef: tempRef,
-			Metadata:  meta,
+			Name:     partName,
+			Reader:   readDest,
+			SizeHint: part.SizeBytes,
+			ObjectRef: core.ObjectRef{
+				Bucket: core.BucketTemp,
+				Key:    tempKey,
+			},
+			Metadata: meta,
 		})
 	}
 
@@ -405,9 +405,7 @@ func (m *manager) savePublicCertMaterial(
 	var entry *entrymodel.CryptoMaterialEntry
 	var savedRef core.ObjectRef
 
-	err = m.materialRepo.Transaction(ctx, func(txRepo materialrepo.Repository) error {
-		txEntryRepo := m.entryRepo.WithTx(txRepo)
-
+	err = m.transactor.WithinTransaction(ctx, func(txUow uow.UnitOfWork) error {
 		cert := result.Certs[0]
 
 		material = &materialmodel.CryptoMaterial{
@@ -425,20 +423,27 @@ func (m *manager) savePublicCertMaterial(
 			return err
 		}
 
-		savedRef = m.refBuilder.Build(BuildParams{
-			ObjectID:  entry.ID,
+		key, err := core.BuildKey(core.BuildKeyParams{
 			ProjectID: params.ProjectID,
+			ObjectID:  entry.ID,
 			Encrypted: false,
 			Extension: ".crt",
 		})
+		if err != nil {
+			return fmt.Errorf("failed to build object key: %w", err)
+		}
+		savedRef = core.ObjectRef{
+			Bucket: core.BucketCryptoMaterials,
+			Key:    key,
+		}
 
-		if err := txRepo.Create(ctx, material); err != nil {
+		if err := txUow.CryptoMaterials().Create(ctx, material); err != nil {
 			if errors.Is(err, database.ErrDuplicatedKey) {
 				return core.NewDuplicateInputError("Crypto material with the same KID already exists for this project.")
 			}
 			return fmt.Errorf("failed to save crypto material: %w", err)
 		}
-		if err := txEntryRepo.Create(ctx, entry); err != nil {
+		if err := txUow.CryptoEntries().Create(ctx, entry); err != nil {
 			if errors.Is(err, database.ErrDuplicatedKey) {
 				return core.NewDuplicateInputError("Crypto material entry already exists for this project.")
 			}
@@ -464,6 +469,7 @@ func (m *manager) savePublicCertMaterial(
 		HasPrivateMaterial: material.HasPrivateMaterial,
 		Kind:               materialmodel.CryptoMaterialKindPublicCert,
 		Entries:            1,
+		StorageProvider:    m.objectStore.Kind(),
 	}, nil
 }
 
@@ -481,15 +487,14 @@ func (m *manager) saveKeyPairMaterial(ctx context.Context, result *ValidationRes
 	var entries []*entrymodel.CryptoMaterialEntry
 	var savedRefs []core.ObjectRef
 
-	err = m.materialRepo.Transaction(ctx, func(txRepo materialrepo.Repository) error {
-		txEntryRepo := m.entryRepo.WithTx(txRepo)
-
+	err = m.transactor.WithinTransaction(ctx, func(txUow uow.UnitOfWork) error {
 		material = &materialmodel.CryptoMaterial{
 			ID:                 materialID,
 			ProjectID:          params.ProjectID,
 			KeyID:              params.KeyID,
 			Kind:               materialmodel.CryptoMaterialKindKeyPair,
 			Name:               params.UploadName,
+			StorageProvider:    m.objectStore.Kind(),
 			HasPrivateMaterial: true,
 			Encrypted:          true,
 		}
@@ -501,12 +506,19 @@ func (m *manager) saveKeyPairMaterial(ctx context.Context, result *ValidationRes
 			return err
 		}
 		entries = append(entries, pkEntry)
-		savedRefs = append(savedRefs, m.refBuilder.Build(BuildParams{
+		pkKey, err := core.BuildKey(core.BuildKeyParams{
 			ObjectID:  pkEntry.ID,
 			ProjectID: params.ProjectID,
 			Encrypted: true,
 			Extension: ".key",
-		}))
+		})
+		if err != nil {
+			return fmt.Errorf("failed to build object key: %w", err)
+		}
+		savedRefs = append(savedRefs, core.ObjectRef{
+			Bucket: core.BucketCryptoMaterials,
+			Key:    pkKey,
+		})
 
 		// Then save the matching cert or public key (at position 1)
 		if len(result.CAPairs) == 1 {
@@ -516,12 +528,19 @@ func (m *manager) saveKeyPairMaterial(ctx context.Context, result *ValidationRes
 				return err
 			}
 			entries = append(entries, certEntry)
-			savedRefs = append(savedRefs, m.refBuilder.Build(BuildParams{
+			key, err := core.BuildKey(core.BuildKeyParams{
 				ObjectID:  certEntry.ID,
 				ProjectID: params.ProjectID,
 				Encrypted: true,
 				Extension: ".crt",
-			}))
+			})
+			if err != nil {
+				return fmt.Errorf("failed to build object key: %w", err)
+			}
+			savedRefs = append(savedRefs, core.ObjectRef{
+				Bucket: core.BucketCryptoMaterials,
+				Key:    key,
+			})
 		} else if len(result.PublicKeys) == 1 {
 			pub := result.PublicKeys[0]
 			pubEntry, err := m.saveEntry(ctx, materialID, params, entrymodel.CryptoMaterialEntryTypePublicKey, 1, pub.ObjectRef, &pub, false)
@@ -529,21 +548,28 @@ func (m *manager) saveKeyPairMaterial(ctx context.Context, result *ValidationRes
 				return err
 			}
 			entries = append(entries, pubEntry)
-			savedRefs = append(savedRefs, m.refBuilder.Build(BuildParams{
+			key, err := core.BuildKey(core.BuildKeyParams{
 				ObjectID:  pubEntry.ID,
 				ProjectID: params.ProjectID,
 				Encrypted: false,
 				Extension: ".key",
-			}))
+			})
+			if err != nil {
+				return fmt.Errorf("failed to build object key: %w", err)
+			}
+			savedRefs = append(savedRefs, core.ObjectRef{
+				Bucket: core.BucketCryptoMaterials,
+				Key:    key,
+			})
 		}
 
-		if err := txRepo.Create(ctx, material); err != nil {
+		if err := txUow.CryptoMaterials().Create(ctx, material); err != nil {
 			if errors.Is(err, database.ErrDuplicatedKey) {
 				return core.NewDuplicateInputError("Crypto material with the same KID already exists for this project.")
 			}
 			return fmt.Errorf("failed to create material: %w", err)
 		}
-		if err := txEntryRepo.Create(ctx, entries...); err != nil {
+		if err := txUow.CryptoEntries().Create(ctx, entries...); err != nil {
 			if errors.Is(err, database.ErrDuplicatedKey) {
 				return core.NewDuplicateInputError("Crypto material entry already exists for this project.")
 			}
@@ -570,6 +596,7 @@ func (m *manager) saveKeyPairMaterial(ctx context.Context, result *ValidationRes
 		Entries:            len(entries),
 		HasPrivateMaterial: material.HasPrivateMaterial,
 		Encrypted:          material.Encrypted,
+		StorageProvider:    material.StorageProvider,
 	}, nil
 }
 
@@ -595,14 +622,13 @@ func (m *manager) saveBundleMaterial(ctx context.Context, result *ValidationResu
 	var entries []*entrymodel.CryptoMaterialEntry
 	var savedRefs []core.ObjectRef
 
-	err = m.materialRepo.Transaction(ctx, func(txRepo materialrepo.Repository) error {
-		txEntryRepo := m.entryRepo.WithTx(txRepo)
-
+	err = m.transactor.WithinTransaction(ctx, func(txUow uow.UnitOfWork) error {
 		material = &materialmodel.CryptoMaterial{
 			ID:                 materialID,
 			ProjectID:          params.ProjectID,
 			Kind:               kind,
 			Name:               params.UploadName,
+			StorageProvider:    m.objectStore.Kind(),
 			HasPrivateMaterial: false,
 			Encrypted:          false,
 		}
@@ -613,22 +639,29 @@ func (m *manager) saveBundleMaterial(ctx context.Context, result *ValidationResu
 				return err
 			}
 			entries = append(entries, certEntry)
-			savedRefs = append(savedRefs, m.refBuilder.Build(BuildParams{
+			key, err := core.BuildKey(core.BuildKeyParams{
 				ObjectID:  certEntry.ID,
 				ProjectID: params.ProjectID,
 				Encrypted: false,
 				Extension: ".crt",
-			}))
+			})
+			if err != nil {
+				return fmt.Errorf("failed to build key: %w", err)
+			}
+			savedRefs = append(savedRefs, core.ObjectRef{
+				Bucket: core.BucketCryptoMaterials,
+				Key:    key,
+			})
 		}
 
-		if err := txRepo.Create(ctx, material); err != nil {
+		if err := txUow.CryptoMaterials().Create(ctx, material); err != nil {
 			if errors.Is(err, database.ErrDuplicatedKey) {
 				return core.NewDuplicateInputError("Crypto material with the same KID already exists for this project.")
 			}
 			return fmt.Errorf("failed to create material: %w", err)
 		}
 
-		if err := txEntryRepo.Create(ctx, entries...); err != nil {
+		if err := txUow.CryptoEntries().Create(ctx, entries...); err != nil {
 			if errors.Is(err, database.ErrDuplicatedKey) {
 				return core.NewDuplicateInputError("Crypto material entry already exists for this project.")
 			}
@@ -654,6 +687,7 @@ func (m *manager) saveBundleMaterial(ctx context.Context, result *ValidationResu
 		Entries:            len(entries),
 		HasPrivateMaterial: material.HasPrivateMaterial,
 		Encrypted:          material.Encrypted,
+		StorageProvider:    material.StorageProvider,
 	}, nil
 }
 
@@ -689,15 +723,58 @@ func (m *manager) saveEntry(
 	case entrymodel.CryptoMaterialEntryTypePrivateKey, entrymodel.CryptoMaterialEntryTypePublicKey:
 		ext = ".key"
 	}
-	ref := m.refBuilder.Build(BuildParams{
-		ObjectID:  entryID,
-		ProjectID: params.ProjectID,
-		Encrypted: encrypt,
-		Extension: ext,
+	key, err := core.BuildKey(core.BuildKeyParams{
+		ObjectType: core.ObjectCryptoMaterial,
+		ProjectID:  params.ProjectID,
+		ObjectID:   materialID,
+		Encrypted:  encrypt,
+		Extension:  ext,
 	})
-
+	ref := core.ObjectRef{
+		Bucket: core.BucketCryptoMaterials,
+		Key:    key,
+	}
 	var objectInfo core.ObjectInfo
 	var envelope *encryption.Envelope
+	var checksum string
+
+	entry := &entrymodel.CryptoMaterialEntry{
+		ID:              entryID,
+		MaterialID:      materialID,
+		EntryType:       entryType,
+		Position:        position,
+		StorageProvider: m.objectStore.Kind(),
+		Key:             ref.Key,
+		Checksum:        objectInfo.Checksum,
+		SizeBytes:       objectInfo.SizeBytes,
+	}
+
+	switch v := info.(type) {
+	case *CertInfo:
+		entry.Sha256 = v.Sha256Hex
+		entry.Algorithm = &v.PublicKey.Algorithm
+		entry.Details = &v.PublicKey.Details
+		entry.Subject = &v.Subject
+		entry.Issuer = &v.Issuer
+		entry.SerialHex = &v.SerialHex
+		entry.NotBefore = &v.NotBefore
+		entry.NotAfter = &v.NotAfter
+		entry.IsCA = v.IsCA
+		entry.Metadata = datatypes.JSON(v.Metadata)
+		checksum = v.Sha256Hex
+	case *PrivateKeyInfo:
+		entry.Sha256 = v.PublicKey.Fingerprint
+		entry.Algorithm = &v.Algorithm
+		entry.Details = &v.Details
+		entry.Metadata = datatypes.JSON(v.Metadata)
+		checksum = v.PublicKey.Sha256Hex
+	case *PublicKeyInfo:
+		entry.Sha256 = v.Fingerprint
+		entry.Algorithm = &v.Algorithm
+		entry.Details = &v.Details
+		entry.Metadata = datatypes.JSON(v.Metadata)
+		checksum = v.Sha256Hex
+	}
 
 	if encrypt {
 		if m.encryptionService == nil {
@@ -712,26 +789,29 @@ func (m *manager) saveEntry(
 			return nil, fmt.Errorf("failed to encrypt data: %w", err)
 		}
 		envelope = &env
-		objectInfo, err = m.objectStore.Put(ctx, ref, bytes.NewReader(env.Ciphertext))
+		objectInfo, err = m.objectStore.Put(ctx, core.PutObjectData{
+			SizeBytes:         int64(len(env.Ciphertext)),
+			ChecksumSHA256Hex: sha256Hex(env.Ciphertext),
+			Ref:               ref,
+			R:                 bytes.NewReader(env.Ciphertext),
+		})
 		if err != nil {
 			return nil, fmt.Errorf("failed to save encrypted object: %w", err)
 		}
 	} else {
-		objectInfo, err = m.objectStore.Put(ctx, ref, file)
+		stat, err := file.Stat()
+		if err != nil {
+			return nil, fmt.Errorf("failed to stat temp file: %w", err)
+		}
+		objectInfo, err = m.objectStore.Put(ctx, core.PutObjectData{
+			SizeBytes:         stat.Size(),
+			ChecksumSHA256Hex: checksum,
+			Ref:               ref,
+			R:                 file,
+		})
 		if err != nil {
 			return nil, fmt.Errorf("failed to save object: %w", err)
 		}
-	}
-
-	entry := &entrymodel.CryptoMaterialEntry{
-		ID:         entryID,
-		MaterialID: materialID,
-		EntryType:  entryType,
-		Position:   position,
-		Bucket:     string(ref.Bucket),
-		Key:        ref.Key,
-		Checksum:   objectInfo.Checksum,
-		SizeBytes:  objectInfo.SizeBytes,
 	}
 
 	if envelope != nil {
@@ -750,30 +830,6 @@ func (m *manager) saveEntry(
 			}
 			entry.EncryptionProviderMetadata = metaBytes
 		}
-	}
-
-	switch v := info.(type) {
-	case *CertInfo:
-		entry.Sha256 = v.CertSHA256Hex
-		entry.Algorithm = &v.PublicKey.Algorithm
-		entry.Details = &v.PublicKey.Details
-		entry.Subject = &v.Subject
-		entry.Issuer = &v.Issuer
-		entry.SerialHex = &v.SerialHex
-		entry.NotBefore = &v.NotBefore
-		entry.NotAfter = &v.NotAfter
-		entry.IsCA = v.IsCA
-		entry.Metadata = datatypes.JSON(v.Metadata)
-	case *PrivateKeyInfo:
-		entry.Sha256 = v.PublicKey.Fingerprint
-		entry.Algorithm = &v.Algorithm
-		entry.Details = &v.Details
-		entry.Metadata = datatypes.JSON(v.Metadata)
-	case *PublicKeyInfo:
-		entry.Sha256 = v.Fingerprint
-		entry.Algorithm = &v.Algorithm
-		entry.Details = &v.Details
-		entry.Metadata = datatypes.JSON(v.Metadata)
 	}
 
 	return entry, nil
@@ -799,7 +855,7 @@ func (m *manager) Delete(ctx context.Context, id uuid.UUID) error {
 		var refs []core.ObjectRef
 		for _, entry := range entries {
 			refs = append(refs, core.ObjectRef{
-				Bucket: core.BucketType(entry.Bucket),
+				Bucket: core.BucketCryptoMaterials,
 				Key:    entry.Key,
 			})
 		}

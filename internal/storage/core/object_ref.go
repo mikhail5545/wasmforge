@@ -16,9 +16,15 @@
 
 package core
 
-type (
-	BucketType string
+import (
+	"fmt"
+	"path"
+	"path/filepath"
 
+	"github.com/google/uuid"
+)
+
+type (
 	ObjectRef struct {
 		Bucket BucketType
 		Key    string
@@ -31,12 +37,64 @@ type (
 	}
 )
 
-const (
-	BucketTypeArtifacts    BucketType = "artifacts"
-	BucketTypeCertificates BucketType = "certificates"
-	BucketTypeTmp          BucketType = "tmp"
-)
+type BuildKeyParams struct {
+	ObjectType ObjectType
+	ProjectID  uuid.UUID
+	ObjectID   uuid.UUID
+	Encrypted  bool
+	Extension  string
+}
 
-func (t BucketType) String() string {
-	return string(t)
+func BuildKey(params BuildKeyParams) (string, error) {
+	if params.ProjectID == uuid.Nil {
+		return "", fmt.Errorf("projectID cannot be nil")
+	}
+	if params.ObjectID == uuid.Nil {
+		return "", fmt.Errorf("objectID cannot be nil")
+	}
+
+	switch params.ObjectType {
+	case ObjectArtifact:
+		return buildArtifactKey(params.ProjectID, params.ObjectID), nil
+	case ObjectCryptoMaterial:
+		return buildCryptoMaterialEntryKey(params.ProjectID, params.ObjectID, params.Encrypted, params.Extension), nil
+	default:
+		return "", fmt.Errorf("unsupported object type: %s", params.ObjectType)
+	}
+}
+
+func buildArtifactKey(projectID, objectID uuid.UUID) string {
+	return path.Join(
+		"artifacts",
+		projectID.String(),
+		objectID.String()+".wasm",
+	)
+}
+
+func buildCryptoMaterialEntryKey(projectID, objectID uuid.UUID, encrypted bool, extension string) string {
+	if extension == "" {
+		extension = ".pem"
+	}
+	var filename string
+	if encrypted {
+		filename = fmt.Sprintf("%s.%s.enc", objectID.String(), extension)
+	} else {
+		filename = fmt.Sprintf("%s.%s", objectID.String(), extension)
+	}
+	return path.Join(
+		"crypto_materials",
+		projectID.String(),
+		filename,
+	)
+}
+
+func BuildTempKey() (string, error) {
+	randID, err := uuid.NewRandom()
+	if err != nil {
+		return "", fmt.Errorf("failed to generate random ID: %w", err)
+	}
+	return filepath.Join(
+		"tmp",
+		randID.String()+".tmp",
+	), nil
 }

@@ -21,9 +21,41 @@ import (
 	"io"
 )
 
+type Provider string
+type BucketType string
+type ObjectType string
+
+const (
+	ProviderLocalFS Provider = "local_fs"
+	ProviderS3      Provider = "s3"
+
+	BucketTemp            BucketType = "tmp"
+	BucketArtifacts       BucketType = "artifacts"
+	BucketCryptoMaterials BucketType = "crypto_materials"
+
+	ObjectArtifact       ObjectType = "artifact"
+	ObjectCryptoMaterial ObjectType = "crypto_material"
+)
+
+type PutObjectData struct {
+	Ref               ObjectRef
+	SizeBytes         int64
+	ChecksumSHA256Hex string
+	R                 io.Reader
+}
+
 type ObjectStore interface {
-	Put(ctx context.Context, ref ObjectRef, r io.Reader) (ObjectInfo, error)
+	Kind() Provider
+	Put(ctx context.Context, data PutObjectData) (ObjectInfo, error)
 	Get(ctx context.Context, ref ObjectRef) (io.ReadCloser, ObjectInfo, error)
 	Delete(ctx context.Context, ref ObjectRef) error
 	Exists(ctx context.Context, ref ObjectRef) (bool, error)
+}
+
+func (p Provider) String() string {
+	return string(p)
+}
+
+func (t BucketType) String() string {
+	return string(t)
 }

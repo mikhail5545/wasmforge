@@ -77,14 +77,14 @@ type (
 	}
 
 	CertInfo struct {
-		CertSHA256Hex string
-		Subject       string
-		Issuer        string
-		NotBefore     time.Time
-		NotAfter      time.Time
-		IsCA          bool
-		SerialHex     string
-		PublicKey     PublicKeyInfo
+		Sha256Hex string
+		Subject   string
+		Issuer    string
+		NotBefore time.Time
+		NotAfter  time.Time
+		IsCA      bool
+		SerialHex string
+		PublicKey PublicKeyInfo
 
 		Cert *x509.Certificate
 
@@ -113,7 +113,7 @@ type (
 		Fingerprint   string
 		Algorithm     string
 		Details       string // e.g. RSA-2048, ECDSA-P256
-		Sha256        string
+		Sha256Hex     string
 		PartName      string
 		ObjectRef     core.ObjectRef
 		Metadata      json.RawMessage
@@ -321,7 +321,7 @@ func (v *Validator) ValidatePrivateKey(block *pem.Block) (PrivateKeyInfo, error)
 				HasPrivateKey: true,
 				Algorithm:     "Unknown",
 				Details:       "",
-				Sha256:        "",
+				Sha256Hex:     "",
 			},
 			BlockType: block.Type,
 		}, nil
@@ -350,15 +350,15 @@ func (v *Validator) ValidateCertificate(block *pem.Block) (CertInfo, error) {
 	}
 
 	res := CertInfo{
-		CertSHA256Hex: hex.EncodeToString(cert.Raw),
-		Issuer:        cert.Issuer.String(),
-		Subject:       cert.Subject.String(),
-		SerialHex:     serialToHex(cert.SerialNumber),
-		NotBefore:     cert.NotBefore,
-		NotAfter:      cert.NotAfter,
-		IsCA:          cert.IsCA,
-		PublicKey:     pkInfo,
-		Cert:          cert,
+		Sha256Hex: sha256Hex(cert.Raw),
+		Issuer:    cert.Issuer.String(),
+		Subject:   cert.Subject.String(),
+		SerialHex: serialToHex(cert.SerialNumber),
+		NotBefore: cert.NotBefore,
+		NotAfter:  cert.NotAfter,
+		IsCA:      cert.IsCA,
+		PublicKey: pkInfo,
+		Cert:      cert,
 	}
 
 	return res, nil
@@ -388,7 +388,7 @@ func (v *Validator) ValidatePublicKey(block *pem.Block) (PublicKeyInfo, error) {
 	res := PublicKeyInfo{
 		Algorithm: info.Algorithm,
 		Details:   info.Details,
-		Sha256:    info.Sha256,
+		Sha256Hex: info.Sha256Hex,
 	}
 
 	return res, nil
@@ -410,12 +410,12 @@ func (v *Validator) BuildTrustBundle(result *ValidationResult, bundlePEM []byte)
 
 // MatchCAPair tries to match a cert with a private key by comparing SPKI fingerprints
 func (v *Validator) MatchCAPair(cert CertInfo, key PrivateKeyInfo) bool {
-	if cert.PublicKey.Sha256 == "" || key.PublicKey.Sha256 == "" {
+	if cert.PublicKey.Sha256Hex == "" || key.PublicKey.Sha256Hex == "" {
 		return false
 	}
 	return bytes.Equal(
-		[]byte(cert.PublicKey.Sha256),
-		[]byte(key.PublicKey.Sha256),
+		[]byte(cert.PublicKey.Sha256Hex),
+		[]byte(key.PublicKey.Sha256Hex),
 	)
 }
 
@@ -503,7 +503,7 @@ func publicKeyInfo(pub any) (PublicKeyInfo, error) {
 		return PublicKeyInfo{}, fmt.Errorf("failed to marshal public key: %v", err)
 	}
 
-	info := PublicKeyInfo{Sha256: sha256Hex(subjectPublicKeyInfoDER)}
+	info := PublicKeyInfo{Sha256Hex: sha256Hex(subjectPublicKeyInfoDER)}
 
 	switch k := pub.(type) {
 	case *rsa.PublicKey:

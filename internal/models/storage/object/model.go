@@ -19,6 +19,7 @@ import (
 	"time"
 
 	"github.com/google/uuid"
+	"github.com/mikhail5545/wasmforge/internal/storage/core"
 	"gorm.io/datatypes"
 	"gorm.io/gorm"
 )
@@ -52,10 +53,15 @@ type ArtifactObject struct {
 	ID        uuid.UUID `gorm:"type:uuid;primaryKey" json:"id"`
 	CreatedAt time.Time `json:"createdAt"`
 
-	ProjectID uuid.UUID `gorm:"type:uuid;not null;uniqueIndex:idx_artifact_object_project_bucket_key,priority:1;uniqueIndex:idx_artifact_object_project_checksum,priority:1" json:"projectId"`
-	Bucket    string    `gorm:"type:varchar(255);not null;uniqueIndex:idx_artifact_object_project_bucket_key,priority:2" json:"bucket"`
-	Key       string    `gorm:"type:varchar(1024);not null;uniqueIndex:idx_artifact_object_project_bucket_key,priority:3" json:"key"`
-	Name      string    `gorm:"type:varchar(128);not null" json:"name"`
+	// ProjectID is the ID of the project to which the artifact belongs.
+	ProjectID uuid.UUID `gorm:"type:uuid;not null;uniqueIndex:idx_artifact_object_project_checksum,priority:1" json:"projectId"`
+
+	// Key is the unique identifier for the artifact object within the storage system.
+	Key  string `gorm:"type:varchar(1024);not null;uniqueIndex" json:"key"`
+	Name string `gorm:"type:varchar(128);not null" json:"name"`
+
+	// StorageProvider indicates the storage provider used for this object (e.g., "local_fs", "s3").
+	StorageProvider core.Provider `gorm:"type:varchar(32);not null" json:"storageProvider"`
 
 	Sha256    string `gorm:"type:varchar(128);not null;uniqueIndex:idx_artifact_object_project_checksum,priority:2" json:"sha256"`
 	SizeBytes int64  `gorm:"default:0;not null" json:"sizeBytes"`

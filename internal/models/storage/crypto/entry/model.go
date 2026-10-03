@@ -20,6 +20,7 @@ import (
 	"time"
 
 	"github.com/google/uuid"
+	"github.com/mikhail5545/wasmforge/internal/storage/core"
 	"gorm.io/datatypes"
 	"gorm.io/gorm"
 )
@@ -37,12 +38,13 @@ type CryptoMaterialEntry struct {
 	CreatedAt time.Time `json:"createdAt"`
 	UpdatedAt time.Time `json:"updatedAt"`
 
-	ProjectID  uuid.UUID               `gorm:"type:uuid;not null;index;uniqueIndex:idx_material_entry_project_bucket_key,priority:1;uniqueIndex:idx_material_entry_project_sha256,priority:1" json:"projectId"`
-	Bucket     string                  `gorm:"type:varchar(255);not null;uniqueIndex:idx_material_entry_project_bucket_key,priority:3" json:"bucket"`
-	Key        string                  `gorm:"type:varchar(512);not null;uniqueIndex:idx_material_entry_project_bucket_key,priority:2" json:"key"`
+	ProjectID  uuid.UUID               `gorm:"type:uuid;not null;index;uniqueIndex:idx_material_entry_project_sha256,priority:1" json:"projectId"`
+	Key        string                  `gorm:"type:varchar(512);not null" json:"key"`
 	MaterialID uuid.UUID               `gorm:"type:uuid;not null" json:"materialId"`
 	EntryType  CryptoMaterialEntryType `gorm:"not null" json:"entryType"`
-	Position   int                     `gorm:"not null;default:0;check:position_non_neg,position >= 0" json:"position"`
+	// StorageProvider indicates the storage provider used for this object (e.g., "local_fs", "s3").
+	StorageProvider core.Provider `gorm:"type:varchar(32);not null" json:"storageProvider"`
+	Position        int           `gorm:"not null;default:0;check:position_non_neg,position >= 0" json:"position"`
 	// The hexadecimal SHA256 hash of the material content. This is used to ensure that the same material is not stored multiple times for the same project.
 	Sha256    string     `gorm:"type:char(64);not null;uniqueIndex:idx_material_entry_project_sha256,priority:2" json:"sha256"`
 	Algorithm *string    `gorm:"type:varchar(128)" json:"algorithm,omitempty"`      // May be null for encrypted private keys

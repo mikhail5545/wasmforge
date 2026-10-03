@@ -17,13 +17,11 @@ package s3
 
 import (
 	"context"
-	"crypto/sha256"
 	"encoding/base64"
 	"encoding/hex"
 	"errors"
 	"fmt"
 	"io"
-	"os"
 
 	"github.com/aws/aws-sdk-go-v2/aws"
 	"github.com/aws/aws-sdk-go-v2/config"
@@ -35,11 +33,14 @@ import (
 )
 
 type Config struct {
-	AccessKey    string
-	SecretKey    string
-	Region       string
-	Endpoint     string
-	MaxSizeBytes int64
+	AccessKey             string
+	SecretKey             string
+	Region                string
+	Endpoint              string
+	TempBucket            string
+	CryptoMaterialsBucket string
+	ArtifactsBucket       string
+	MaxSizeBytes          int64
 }
 
 type ObjectStore struct {
@@ -78,8 +79,13 @@ func New(ctx context.Context, cfg Config, logger *zap.Logger) (*ObjectStore, err
 }
 
 func (s *ObjectStore) Get(ctx context.Context, ref core.ObjectRef) (io.ReadCloser, core.ObjectInfo, error) {
+	physicalBucket, err := s.resolveBucket(ref)
+	if err != nil {
+		return nil, core.ObjectInfo{}, fmt.Errorf("failed to resolve bucket: %w", err)
+	}
+
 	res, err := s.client.GetObject(ctx, &s3.GetObjectInput{
-		Bucket:       aws.String(ref.Bucket.String()),
+		Bucket:       aws.String(physicalBucket),
 		Key:          aws.String(ref.Key),
 		ChecksumMode: types.ChecksumModeEnabled,
 	})
@@ -103,8 +109,13 @@ func (s *ObjectStore) Get(ctx context.Context, ref core.ObjectRef) (io.ReadClose
 }
 
 func (s *ObjectStore) Exists(ctx context.Context, ref core.ObjectRef) (bool, error) {
-	_, err := s.client.HeadObject(ctx, &s3.HeadObjectInput{
-		Bucket: aws.String(ref.Bucket.String()),
+	physicalBucket, err := s.resolveBucket(ref)
+	if err != nil {
+		return false, fmt.Errorf("failed to resolve bucket: %w", err)
+	}
+
+	_, err = s.client.HeadObject(ctx, &s3.HeadObjectInput{
+		Bucket: aws.String(physicalBucket),
 		Key:    aws.String(ref.Key),
 	})
 	if err != nil {
@@ -117,100 +128,106 @@ func (s *ObjectStore) Exists(ctx context.Context, ref core.ObjectRef) (bool, err
 	return true, nil
 }
 
-func (s *ObjectStore) Put(ctx context.Context, ref core.ObjectRef, r io.Reader) (core.ObjectInfo, error) {
-	// Stage the request body on disk so the checksum can be sent with the S3
-	// request without retaining up to MaxSizeBytes in memory.
-	body, err := os.CreateTemp("", "wasmforge-s3-upload-*")
+func (s *ObjectStore) Put(ctx context.Context, data core.PutObjectData) (core.ObjectInfo, error) {
+	physicalBucket, err := s.resolveBucket(data.Ref)
 	if err != nil {
-		return core.ObjectInfo{}, fmt.Errorf("failed to create temporary upload file: %w", err)
+		return core.ObjectInfo{}, fmt.Errorf("failed to resolve bucket: %w", err)
 	}
-	bodyPath := body.Name()
-	defer func() {
-		if err := body.Close(); err != nil {
-			s.logger.Error("failed to close temporary upload file", zap.Error(err))
-		}
-		if err := os.Remove(bodyPath); err != nil && !errors.Is(err, os.ErrNotExist) {
-			s.logger.Error("failed to remove temporary upload file", zap.Error(err))
-		}
-	}()
 
-	hasher := sha256.New()
-	copyLimit := s.cfg.MaxSizeBytes
-	if copyLimit < 1<<63-1 {
-		copyLimit++
-	}
-	n, err := io.Copy(io.MultiWriter(body, hasher), io.LimitReader(r, copyLimit))
-	if err != nil {
-		s.logger.Error("failed to read object data", zap.Error(err), zap.String("bucket", ref.Bucket.String()), zap.String("key", ref.Key))
-		return core.ObjectInfo{}, fmt.Errorf("failed to read object data: %w", err)
-	}
-	if n > s.cfg.MaxSizeBytes {
+	if data.SizeBytes > s.cfg.MaxSizeBytes {
 		s.logger.Error("object size exceeds maximum allowed size",
 			zap.Int64("max_size_bytes", s.cfg.MaxSizeBytes),
-			zap.String("bucket", ref.Bucket.String()),
-			zap.String("key", ref.Key))
+			zap.String("bucket", data.Ref.Bucket.String()),
+			zap.String("key", data.Ref.Key))
 		return core.ObjectInfo{}, core.NewSizeLimitExceededError("object size exceeds maximum allowed size")
 	}
 
-	checksumBytes := hasher.Sum(nil)
-	checksumString := hex.EncodeToString(checksumBytes)
-	checksumS3 := base64.StdEncoding.EncodeToString(checksumBytes)
-	if _, err := body.Seek(0, io.SeekStart); err != nil {
-		return core.ObjectInfo{}, fmt.Errorf("failed to seek temporary upload file: %w", err)
+	checksumBytes, err := hex.DecodeString(data.ChecksumSHA256Hex)
+	if err != nil {
+		return core.ObjectInfo{}, fmt.Errorf("failed to decode checksum hex string: %w", err)
 	}
+	checksumS3 := base64.StdEncoding.EncodeToString(checksumBytes)
 
 	res, err := s.client.PutObject(ctx, &s3.PutObjectInput{
-		Bucket:         aws.String(ref.Bucket.String()),
-		Key:            aws.String(ref.Key),
+		Bucket:         aws.String(physicalBucket),
+		Key:            aws.String(data.Ref.Key),
 		ChecksumSHA256: aws.String(checksumS3),
-		Body:           body,
+		Body:           data.R,
 	})
 	if err != nil {
-		s.logger.Error("failed to put object to S3", zap.Error(err), zap.String("bucket", ref.Bucket.String()), zap.String("key", ref.Key))
+		s.logger.Error("failed to put object to S3", zap.Error(err), zap.String("bucket", physicalBucket), zap.String("key", data.Ref.Key))
 		return core.ObjectInfo{}, fmt.Errorf("failed to put object to S3: %w", err)
 	}
 
 	if res.ChecksumSHA256 == nil {
-		s.logger.Error("S3 did not return a checksum", zap.String("bucket", ref.Bucket.String()), zap.String("key", ref.Key))
-		return core.ObjectInfo{}, fmt.Errorf("s3 did not return a checksum for object %s/%s", ref.Bucket, ref.Key)
+		s.logger.Error("S3 did not return a checksum", zap.String("bucket", physicalBucket), zap.String("key", data.Ref.Key))
+		return core.ObjectInfo{}, fmt.Errorf("s3 did not return a checksum for object %s/%s", physicalBucket, data.Ref.Key)
 	}
 
 	if *res.ChecksumSHA256 != checksumS3 {
 		if _, err := s.client.DeleteObject(ctx, &s3.DeleteObjectInput{
-			Bucket: aws.String(ref.Bucket.String()),
-			Key:    aws.String(ref.Key),
+			Bucket: aws.String(physicalBucket),
+			Key:    aws.String(data.Ref.Key),
 		}); err != nil {
 			s.logger.Error("failed to delete object after checksum mismatch",
 				zap.Error(err),
-				zap.String("bucket", ref.Bucket.String()),
-				zap.String("key", ref.Key))
+				zap.String("bucket", physicalBucket),
+				zap.String("key", data.Ref.Key))
 		}
 		s.logger.Error("checksum mismatch after upload",
-			zap.String("bucket", ref.Bucket.String()),
-			zap.String("key", ref.Key),
+			zap.String("bucket", physicalBucket),
+			zap.String("key", data.Ref.Key),
 			zap.String("expected_checksum", checksumS3),
 			zap.String("actual_checksum", *res.ChecksumSHA256))
 		return core.ObjectInfo{}, fmt.Errorf(
 			"checksum mismatch after upload for object %s/%s: expected %s, got %s",
-			ref.Bucket, ref.Key, checksumS3, *res.ChecksumSHA256,
+			physicalBucket, data.Ref.Key, checksumS3, *res.ChecksumSHA256,
 		)
 	}
 
 	return core.ObjectInfo{
-		Ref:       ref,
-		SizeBytes: int64(n),
-		Checksum:  checksumString,
+		Ref:       data.Ref,
+		SizeBytes: data.SizeBytes,
+		Checksum:  data.ChecksumSHA256Hex,
 	}, nil
 }
 
 func (s *ObjectStore) Delete(ctx context.Context, ref core.ObjectRef) error {
-	_, err := s.client.DeleteObject(ctx, &s3.DeleteObjectInput{
-		Bucket: aws.String(ref.Bucket.String()),
+	physicalBucket, err := s.resolveBucket(ref)
+	if err != nil {
+		return fmt.Errorf("failed to resolve bucket: %w", err)
+	}
+
+	_, err = s.client.DeleteObject(ctx, &s3.DeleteObjectInput{
+		Bucket: aws.String(physicalBucket),
 		Key:    aws.String(ref.Key),
 	})
 	if err != nil {
-		s.logger.Error("failed to delete object from S3", zap.Error(err), zap.String("bucket", ref.Bucket.String()), zap.String("key", ref.Key))
+		s.logger.Error("failed to delete object from S3", zap.Error(err), zap.String("bucket", physicalBucket), zap.String("key", ref.Key))
 		return fmt.Errorf("failed to delete object from S3: %w", err)
 	}
 	return nil
+}
+
+func (s *ObjectStore) Kind() core.Provider {
+	return core.ProviderS3
+}
+
+func (s *ObjectStore) resolveBucket(ref core.ObjectRef) (string, error) {
+	if ref.Bucket == "" {
+		return "", fmt.Errorf("bucket cannot be empty")
+	}
+	if ref.Key == "" {
+		return "", fmt.Errorf("key cannot be empty")
+	}
+	switch ref.Bucket {
+	case core.BucketTemp:
+		return s.cfg.TempBucket, nil
+	case core.BucketArtifacts:
+		return s.cfg.ArtifactsBucket, nil
+	case core.BucketCryptoMaterials:
+		return s.cfg.CryptoMaterialsBucket, nil
+	default:
+		return "", fmt.Errorf("unsupported bucket type: %s", ref.Bucket)
+	}
 }

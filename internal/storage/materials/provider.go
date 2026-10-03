@@ -26,15 +26,16 @@ import (
 
 	validation "github.com/go-ozzo/ozzo-validation/v4"
 	"github.com/google/uuid"
+	"github.com/mikhail5545/wasmforge/internal/database"
 	entryrepo "github.com/mikhail5545/wasmforge/internal/database/storage/crypto/entry"
 	materialrepo "github.com/mikhail5545/wasmforge/internal/database/storage/crypto/material"
+	"github.com/mikhail5545/wasmforge/internal/database/uow"
 	entrymodel "github.com/mikhail5545/wasmforge/internal/models/storage/crypto/entry"
 	materialmodel "github.com/mikhail5545/wasmforge/internal/models/storage/crypto/material"
 	"github.com/mikhail5545/wasmforge/internal/security/encryption"
 	"github.com/mikhail5545/wasmforge/internal/storage/core"
 	validationutil "github.com/mikhail5545/wasmforge/internal/util/validation"
 	"go.uber.org/zap"
-	"gorm.io/gorm"
 )
 
 type (
@@ -65,11 +66,9 @@ type (
 	}
 
 	ProviderParams struct {
-		DataRoot          string
-		EntryRepo         entryrepo.Repository
-		MaterialRepo      materialrepo.Repository
+		Uow               uow.UnitOfWork
+		Transactor        uow.Transactor
 		EncryptionService encryption.Service
-		RefBuilder        *RefBuilder
 		ObjectStore       core.ObjectStore
 	}
 )
@@ -81,24 +80,20 @@ type Provider interface {
 }
 
 type provider struct {
-	dataRoot          string
 	objectStore       core.ObjectStore
-	refBuilder        *RefBuilder
-	entryRepo         entryrepo.Repository
-	materialRepo      materialrepo.Repository
+	uow               uow.UnitOfWork
+	transactor        uow.Transactor
 	encryptionService encryption.Service
 	logger            *zap.Logger
 }
 
 func NewProvider(params ProviderParams, logger *zap.Logger) Provider {
 	return &provider{
-		dataRoot:          params.DataRoot,
 		objectStore:       params.ObjectStore,
-		refBuilder:        params.RefBuilder,
-		entryRepo:         params.EntryRepo,
-		materialRepo:      params.MaterialRepo,
+		uow:               params.Uow,
+		transactor:        params.Transactor,
 		encryptionService: params.EncryptionService,
-		logger:            logger.With(zap.String("domain", "storage"), zap.String("component", "material_provider")),
+		logger:            logger.Named("materials-provider"),
 	}
 }
 
@@ -112,16 +107,16 @@ func (p *provider) LoadMaterial(ctx context.Context, params LoadMaterialParams) 
 		return LoadedMaterial{}, err
 	}
 
-	material, err := p.materialRepo.Get(ctx, id)
+	material, err := p.uow.CryptoMaterials().Get(ctx, id)
 	if err != nil {
-		if errors.Is(err, gorm.ErrRecordNotFound) {
+		if errors.Is(err, database.ErrNotFound) {
 			return LoadedMaterial{}, core.NewObjectNotFoundError("material not found")
 		}
 		p.logger.Error("failed to get material", zap.Error(err))
 		return LoadedMaterial{}, fmt.Errorf("failed to load material: %w", err)
 	}
 
-	entries, err := p.entryRepo.UnpaginatedList(ctx, entryrepo.WithMaterialIDs(material.ID))
+	entries, err := p.uow.CryptoEntries().UnpaginatedList(ctx, entryrepo.WithMaterialIDs(material.ID))
 	if err != nil {
 		p.logger.Error("failed to list entries", zap.String("material_id", material.ID.String()), zap.Error(err))
 		return LoadedMaterial{}, fmt.Errorf("failed to list entries: %w", err)
@@ -139,13 +134,14 @@ func (p *provider) LoadMaterial(ctx context.Context, params LoadMaterialParams) 
 			ProjectID:          material.ProjectID,
 			HasPrivateMaterial: material.HasPrivateMaterial,
 			Encrypted:          material.Encrypted,
+			StorageProvider:    material.StorageProvider,
 		},
 		Entries: make([]MaterialEntry, 0, len(entries)),
 	}
 
 	for _, entry := range entries {
 		ref := core.ObjectRef{
-			Bucket: core.BucketType(entry.Bucket),
+			Bucket: core.BucketCryptoMaterials,
 			Key:    entry.Key,
 		}
 		entryRaw, info, err := p.objectStore.Get(ctx, ref)
@@ -174,7 +170,7 @@ func (p *provider) LoadMaterial(ctx context.Context, params LoadMaterialParams) 
 }
 
 func (p *provider) LoadMaterials(ctx context.Context, projectID uuid.UUID) (LoadedMaterials, error) {
-	materials, err := p.materialRepo.UnpaginatedList(ctx, materialrepo.WithProjectIDs(projectID))
+	materials, err := p.uow.CryptoMaterials().UnpaginatedList(ctx, materialrepo.WithProjectIDs(projectID))
 	if err != nil {
 		p.logger.Error("failed to list materials", zap.Error(err))
 		return LoadedMaterials{}, fmt.Errorf("failed to list materials: %w", err)
@@ -186,7 +182,7 @@ func (p *provider) LoadMaterials(ctx context.Context, projectID uuid.UUID) (Load
 	for _, material := range materials {
 		materialIDs = append(materialIDs, material.ID)
 	}
-	entries, err := p.entryRepo.UnpaginatedList(ctx, entryrepo.WithMaterialIDs(materialIDs...))
+	entries, err := p.uow.CryptoEntries().UnpaginatedList(ctx, entryrepo.WithMaterialIDs(materialIDs...))
 	if err != nil {
 		p.logger.Error("failed to list entries for materials", zap.Error(err))
 		return LoadedMaterials{}, fmt.Errorf("failed to list entries for materials: %w", err)
@@ -219,13 +215,14 @@ func (p *provider) LoadMaterials(ctx context.Context, projectID uuid.UUID) (Load
 				ProjectID:          material.ProjectID,
 				HasPrivateMaterial: material.HasPrivateMaterial,
 				Encrypted:          material.Encrypted,
+				StorageProvider:    material.StorageProvider,
 			},
 			Entries: make([]MaterialEntry, 0, len(entries)),
 		}
 
 		for _, entry := range entries {
 			ref := core.ObjectRef{
-				Bucket: core.BucketType(entry.Bucket),
+				Bucket: core.BucketCryptoMaterials,
 				Key:    entry.Key,
 			}
 			entryRaw, info, err := p.objectStore.Get(ctx, ref)

@@ -20,7 +20,6 @@ import (
 
 	"github.com/google/uuid"
 	objectmodel "github.com/mikhail5545/wasmforge/internal/models/storage/object"
-	"github.com/mikhail5545/wasmforge/internal/storage/core"
 	stringsutil "github.com/mikhail5545/wasmforge/internal/util/strings"
 	uuidutil "github.com/mikhail5545/wasmforge/internal/util/uuid"
 )
@@ -29,8 +28,7 @@ type filter struct {
 	IDs          uuid.UUIDs
 	ProjectIDs   uuid.UUIDs
 	ProjectSlugs []string
-
-	ObjectRef *core.ObjectRef
+	Keys         []string
 
 	Statuses []objectmodel.Status
 
@@ -61,9 +59,9 @@ func WithProjectSlugs(slugs ...string) FilterOption {
 	}
 }
 
-func WithObjectRef(ref core.ObjectRef) FilterOption {
+func WithKeys(keys ...string) FilterOption {
 	return func(filter *filter) {
-		filter.ObjectRef = &ref
+		filter.Keys = stringsutil.OmitEmpty(keys)
 	}
 }
 
@@ -96,9 +94,9 @@ func newFilter(opts ...FilterOption) *filter {
 }
 
 func (f *filter) hasSingleID() bool {
-	return len(f.IDs) == 1 || f.ObjectRef != nil
+	return len(f.IDs) == 1 || len(f.Keys) == 1
 }
 
 func (f *filter) hasAnyID() bool {
-	return len(f.IDs) > 0 || f.ObjectRef != nil || len(f.ProjectIDs) > 0
+	return len(f.IDs) > 0 || len(f.Keys) > 0 || len(f.ProjectIDs) > 0
 }

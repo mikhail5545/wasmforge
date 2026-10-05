@@ -17,6 +17,7 @@ package s3
 
 import (
 	"context"
+	"crypto/sha256"
 	"encoding/base64"
 	"encoding/hex"
 	"errors"
@@ -94,12 +95,19 @@ func (s *ObjectStore) Get(ctx context.Context, ref core.ObjectRef) (io.ReadClose
 		return nil, core.ObjectInfo{}, fmt.Errorf("failed to get object from S3: %w", err)
 	}
 
-	checksum := ""
-	if res.ChecksumSHA256 != nil {
-		if decoded, err := base64.StdEncoding.DecodeString(*res.ChecksumSHA256); err == nil {
-			checksum = hex.EncodeToString(decoded)
-		}
+	if res.ChecksumSHA256 == nil {
+		_ = res.Body.Close()
+		return nil, core.ObjectInfo{}, fmt.Errorf("s3 did not return a SHA-256 checksum for object %s/%s", physicalBucket, ref.Key)
 	}
+	decodedChecksum, err := base64.StdEncoding.DecodeString(*res.ChecksumSHA256)
+	if err != nil || len(decodedChecksum) != sha256.Size {
+		_ = res.Body.Close()
+		if err != nil {
+			return nil, core.ObjectInfo{}, fmt.Errorf("s3 returned an invalid SHA-256 checksum for object %s/%s: %w", physicalBucket, ref.Key, err)
+		}
+		return nil, core.ObjectInfo{}, fmt.Errorf("s3 returned an invalid SHA-256 checksum length for object %s/%s: got %d bytes, want %d", physicalBucket, ref.Key, len(decodedChecksum), sha256.Size)
+	}
+	checksum := hex.EncodeToString(decodedChecksum)
 
 	return res.Body, core.ObjectInfo{
 		Ref:       ref,
@@ -146,6 +154,9 @@ func (s *ObjectStore) Put(ctx context.Context, data core.PutObjectData) (core.Ob
 	if err != nil {
 		return core.ObjectInfo{}, fmt.Errorf("failed to decode checksum hex string: %w", err)
 	}
+	if len(checksumBytes) != sha256.Size {
+		return core.ObjectInfo{}, fmt.Errorf("invalid SHA-256 checksum length: got %d bytes, want %d", len(checksumBytes), sha256.Size)
+	}
 	checksumS3 := base64.StdEncoding.EncodeToString(checksumBytes)
 
 	res, err := s.client.PutObject(ctx, &s3.PutObjectInput{
@@ -188,7 +199,7 @@ func (s *ObjectStore) Put(ctx context.Context, data core.PutObjectData) (core.Ob
 	return core.ObjectInfo{
 		Ref:       data.Ref,
 		SizeBytes: data.SizeBytes,
-		Checksum:  data.ChecksumSHA256Hex,
+		Checksum:  hex.EncodeToString(checksumBytes),
 	}, nil
 }
 

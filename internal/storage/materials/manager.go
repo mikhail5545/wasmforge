@@ -19,6 +19,8 @@ package materials
 import (
 	"bytes"
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -274,7 +276,7 @@ func (m *manager) UploadFromPath(ctx context.Context, params UploadFromPathParam
 // For multiple input files, the caller should provide a list of files with metadata in the [UploadParams.Parts].
 // Each file will be saved as a temp file and validated by the [Validator].
 //
-// Upload cycle: temporary file(s) -> validation -> move file(s) to permanent location -> determinicstic processing (db entries)
+// Upload cycle: temporary file(s) -> validation -> move file(s) to permanent location -> deterministic processing (db entries)
 func (m *manager) Upload(ctx context.Context, params UploadParams) (MaterialInfo, error) {
 	var cleanupFunctions []func()
 	defer func() {
@@ -286,53 +288,82 @@ func (m *manager) Upload(ctx context.Context, params UploadParams) (MaterialInfo
 	m.logger.Debug("starting certificate upload", zap.String("upload_name", params.UploadName), zap.Int("to_upload_parts", len(params.Parts)))
 
 	var validationParts []ValidationPart
-	metadata := make(map[string]string)
+	metadata := make(map[core.ObjectRef]string)
 
 	for i, part := range params.Parts {
 		if part.SizeBytes > m.cfg.MaxUploadSizeBytes {
 			return MaterialInfo{}, core.NewSizeLimitExceededError(m.cfg.MaxUploadSizeBytes)
 		}
 
-		tempKey, err := core.BuildTempKey()
+		// save the part to a temp file and calculate its checksum
+		tempData, err := os.CreateTemp("", "crypto-material-upload-*")
 		if err != nil {
-			return MaterialInfo{}, err
-		}
-		metadata[tempKey] = part.Name
-
-		dest, err := os.Create(tempKey)
-		if err != nil {
-			m.logger.Error("failed to create temp file", zap.Error(err))
 			return MaterialInfo{}, fmt.Errorf("failed to create temp file: %w", err)
 		}
-
+		tempPath := tempData.Name()
 		cleanupFunctions = append(cleanupFunctions, func() {
-			if err := os.Remove(tempKey); err != nil {
+			if err := tempData.Close(); err != nil {
+				m.logger.Error("failed to close temp file", zap.Error(err))
+			}
+			if err := os.Remove(tempPath); err != nil {
 				m.logger.Error("failed to remove temp file", zap.Error(err))
 			}
 		})
 
-		_, err = io.Copy(dest, part.Reader)
-		if err != nil {
-			if err := dest.Close(); err != nil {
-				m.logger.Error("failed to close temp file", zap.Error(err))
-			}
-			return MaterialInfo{}, fmt.Errorf("failed to write part to temp file: %w", err)
+		hasher := sha256.New()
+		copyLimit := m.cfg.MaxUploadSizeBytes
+		if copyLimit < 1<<63-1 {
+			copyLimit++
 		}
-		m.logger.Debug("saved file to temporary storage", zap.String("key", tempKey))
-		if err := dest.Close(); err != nil {
-			m.logger.Error("failed to close temp file", zap.Error(err))
-			return MaterialInfo{}, fmt.Errorf("failed to close temp file: %w", err)
+		n, err := io.Copy(io.MultiWriter(tempData, hasher), io.LimitReader(part.Reader, copyLimit))
+		if err != nil {
+			m.logger.Error("failed to copy part to temp file", zap.Error(err))
+			return MaterialInfo{}, fmt.Errorf("failed to copy part to temp file: %w", err)
+		}
+		if n > m.cfg.MaxUploadSizeBytes {
+			return MaterialInfo{}, core.NewSizeLimitExceededError(m.cfg.MaxUploadSizeBytes)
+		}
+		checksumBytes := hasher.Sum(nil)
+		checksumString := hex.EncodeToString(checksumBytes)
+		if _, err := tempData.Seek(0, io.SeekStart); err != nil {
+			return MaterialInfo{}, fmt.Errorf("failed to rewind temporary material: %w", err)
+		}
+
+		tempKey, err := core.BuildTempKey()
+		if err != nil {
+			return MaterialInfo{}, err
+		}
+		tempRef := core.ObjectRef{
+			Bucket: core.BucketTemp,
+			Key:    tempKey,
+		}
+		metadata[tempRef] = part.Name
+
+		_, err = m.objectStore.Put(ctx, core.PutObjectData{
+			Ref:               tempRef,
+			SizeBytes:         n,
+			ChecksumSHA256Hex: checksumString,
+			R:                 tempData,
+		})
+		if err != nil {
+			return MaterialInfo{}, fmt.Errorf("failed to put object to S3: %w", err)
 		}
 
 		// Re-open for reading
-		readDest, err := os.Open(tempKey)
+		data, info, err := m.objectStore.Get(ctx, tempRef)
 		if err != nil {
-			return MaterialInfo{}, fmt.Errorf("failed to re-open temp file for validation: %w", err)
+			return MaterialInfo{}, fmt.Errorf("failed to get object from S3: %w", err)
 		}
-
+		if info.Checksum != "" && info.Checksum != checksumString {
+			_ = data.Close()
+			return MaterialInfo{}, fmt.Errorf("temporary material checksum changed: expected %s, got %s", checksumString, info.Checksum)
+		}
 		cleanupFunctions = append(cleanupFunctions, func() {
-			if err := readDest.Close(); err != nil {
-				m.logger.Error("failed to close temp file", zap.Error(err))
+			if err := data.Close(); err != nil {
+				m.logger.Error("failed to close object data",
+					zap.String("bucket", info.Ref.Bucket.String()),
+					zap.String("key", info.Ref.Key),
+					zap.Error(err))
 			}
 		})
 
@@ -348,7 +379,7 @@ func (m *manager) Upload(ctx context.Context, params UploadParams) (MaterialInfo
 		}
 		validationParts = append(validationParts, ValidationPart{
 			Name:     partName,
-			Reader:   readDest,
+			Reader:   data,
 			SizeHint: part.SizeBytes,
 			ObjectRef: core.ObjectRef{
 				Bucket: core.BucketTemp,
@@ -706,13 +737,16 @@ func (m *manager) saveEntry(
 		return nil, fmt.Errorf("failed to generate entry ID: %w", err)
 	}
 
-	file, err := os.Open(tempRef.Key)
+	data, tempInfo, err := m.objectStore.Get(ctx, tempRef)
 	if err != nil {
-		return nil, fmt.Errorf("failed to open temp file: %w", err)
+		return nil, fmt.Errorf("failed to get object from S3: %w", err)
 	}
 	defer func() {
-		if err := file.Close(); err != nil {
-			m.logger.Error("failed to close temp file", zap.Error(err))
+		if err := data.Close(); err != nil {
+			m.logger.Error("failed to close object data",
+				zap.String("bucket", tempRef.Bucket.String()),
+				zap.String("key", tempRef.Key),
+				zap.Error(err))
 		}
 	}()
 
@@ -780,11 +814,7 @@ func (m *manager) saveEntry(
 		if m.encryptionService == nil {
 			return nil, fmt.Errorf("encryption service is required for private material")
 		}
-		data, err := io.ReadAll(file)
-		if err != nil {
-			return nil, fmt.Errorf("failed to read temp file: %w", err)
-		}
-		env, err := m.encryptionService.Encrypt(ctx, data)
+		env, err := m.encryptionService.EncryptReader(ctx, data)
 		if err != nil {
 			return nil, fmt.Errorf("failed to encrypt data: %w", err)
 		}
@@ -799,15 +829,11 @@ func (m *manager) saveEntry(
 			return nil, fmt.Errorf("failed to save encrypted object: %w", err)
 		}
 	} else {
-		stat, err := file.Stat()
-		if err != nil {
-			return nil, fmt.Errorf("failed to stat temp file: %w", err)
-		}
 		objectInfo, err = m.objectStore.Put(ctx, core.PutObjectData{
-			SizeBytes:         stat.Size(),
+			SizeBytes:         tempInfo.SizeBytes,
 			ChecksumSHA256Hex: checksum,
 			Ref:               ref,
-			R:                 file,
+			R:                 data,
 		})
 		if err != nil {
 			return nil, fmt.Errorf("failed to save object: %w", err)
@@ -831,6 +857,8 @@ func (m *manager) saveEntry(
 			entry.EncryptionProviderMetadata = metaBytes
 		}
 	}
+	entry.Checksum = objectInfo.Checksum
+	entry.SizeBytes = objectInfo.SizeBytes
 
 	return entry, nil
 }

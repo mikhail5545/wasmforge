@@ -86,6 +86,15 @@ func (s *ObjectStore) Put(_ context.Context, data core.PutObjectData) (core.Obje
 	}
 
 	hash := hex.EncodeToString(hasher.Sum(nil))
+	if data.ChecksumSHA256Hex != "" {
+		expected, err := hex.DecodeString(data.ChecksumSHA256Hex)
+		if err != nil || len(expected) != sha256.Size || hex.EncodeToString(expected) != hash {
+			if removeErr := os.Remove(data.Ref.Key); removeErr != nil {
+				s.logger.Error("failed to remove object after checksum mismatch", zap.Error(removeErr))
+			}
+			return core.ObjectInfo{}, fmt.Errorf("checksum mismatch after upload for object %s: expected %s, got %s", data.Ref.Key, data.ChecksumSHA256Hex, hash)
+		}
+	}
 	s.logger.Debug("object saved successfully", zap.Int64("bytes_written", written), zap.String("key", data.Ref.Key))
 	return core.ObjectInfo{
 		Ref:       data.Ref,
@@ -110,11 +119,23 @@ func (s *ObjectStore) Get(_ context.Context, ref core.ObjectRef) (io.ReadCloser,
 	}
 	stat, err := file.Stat()
 	if err != nil {
+		_ = file.Close()
 		s.logger.Error("failed to stat file", zap.Error(err))
+		return nil, core.ObjectInfo{}, fmt.Errorf("failed to stat file: %w", err)
+	}
+	hasher := sha256.New()
+	if _, err := io.Copy(hasher, file); err != nil {
+		_ = file.Close()
+		return nil, core.ObjectInfo{}, fmt.Errorf("failed to calculate object checksum: %w", err)
+	}
+	if _, err := file.Seek(0, io.SeekStart); err != nil {
+		_ = file.Close()
+		return nil, core.ObjectInfo{}, fmt.Errorf("failed to rewind object after calculating checksum: %w", err)
 	}
 	return file, core.ObjectInfo{
 		Ref:       ref,
 		SizeBytes: stat.Size(),
+		Checksum:  hex.EncodeToString(hasher.Sum(nil)),
 	}, nil
 }
 

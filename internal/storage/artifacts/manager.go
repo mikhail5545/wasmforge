@@ -19,13 +19,14 @@ package artifacts
 import (
 	"bytes"
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
 	"mime/multipart"
 	"os"
-	"path/filepath"
 
 	"github.com/google/uuid"
 	"github.com/mikhail5545/wasmforge/internal/database"
@@ -180,64 +181,85 @@ func (m *manager) Upload(ctx context.Context, params UploadParams) (ObjectInfo, 
 	m.logger.Debug("uploading artifact", zap.String("name", params.UploadName))
 
 	if params.SizeBytes > m.cfg.MaxUploadSizeBytes {
-		return ObjectInfo{}, core.NewSizeLimitExceededError(fmt.Sprintf("file size %d exceeds the maximum allowed size of %d bytes", params.SizeBytes, m.cfg.MaxUploadSizeBytes))
+		return ObjectInfo{}, core.NewSizeLimitExceededError(fmt.Sprintf(
+			"file size %d exceeds the maximum allowed size of %d bytes",
+			params.SizeBytes, m.cfg.MaxUploadSizeBytes,
+		))
+	}
+
+	tempData, err := os.CreateTemp("", "artifact-upload-*")
+	if err != nil {
+		m.logger.Error("failed to create temporary file for upload", zap.Error(err))
+		return ObjectInfo{}, fmt.Errorf("failed to create temporary file for upload: %w", err)
+	}
+	defer func() {
+		if err := tempData.Close(); err != nil {
+			m.logger.Error("failed to close temporary file", zap.Error(err))
+		}
+		if err := os.Remove(tempData.Name()); err != nil && !errors.Is(err, os.ErrNotExist) {
+			m.logger.Warn("failed to remove temporary file", zap.String("path", tempData.Name()), zap.Error(err))
+		}
+	}()
+
+	hasher := sha256.New()
+	copyLimit := m.cfg.MaxUploadSizeBytes
+	if copyLimit < 1<<63-1 {
+		copyLimit++
+	}
+	n, err := io.Copy(io.MultiWriter(tempData, hasher), io.LimitReader(params.R, copyLimit))
+	if err != nil {
+		m.logger.Error("failed to copy data to temporary file", zap.Error(err))
+		return ObjectInfo{}, fmt.Errorf("failed to copy data to temporary file: %w", err)
+	}
+	if n > m.cfg.MaxUploadSizeBytes {
+		return ObjectInfo{}, core.NewSizeLimitExceededError(fmt.Sprintf(
+			"file exceeds maximum size of %d bytes", m.cfg.MaxUploadSizeBytes,
+		))
+	}
+	checksumBytes := hasher.Sum(nil)
+	checksumString := hex.EncodeToString(checksumBytes)
+	if _, err := tempData.Seek(0, io.SeekStart); err != nil {
+		return ObjectInfo{}, fmt.Errorf("failed to rewind temporary artifact: %w", err)
 	}
 
 	tempKey, err := core.BuildTempKey()
 	if err != nil {
 		return ObjectInfo{}, err
 	}
-	defer func() {
-		if err := os.Remove(tempKey); err != nil && !errors.Is(err, os.ErrNotExist) {
-			m.logger.Warn("failed to remove temporary artifact", zap.String("key", tempKey), zap.Error(err))
-		}
-	}()
-	if err := os.MkdirAll(filepath.Dir(tempKey), 0755); err != nil {
-		return ObjectInfo{}, fmt.Errorf("create temporary artifact directory: %w", err)
+	tempRef := core.ObjectRef{
+		Bucket: core.BucketTemp,
+		Key:    tempKey,
 	}
 
-	dest, err := os.Create(tempKey)
+	_, err = m.objectStore.Put(ctx, core.PutObjectData{
+		ChecksumSHA256Hex: checksumString,
+		SizeBytes:         n,
+		Ref:               tempRef,
+		R:                 tempData,
+	})
 	if err != nil {
-		m.logger.Error("failed to create temp file", zap.Error(err))
-		return ObjectInfo{}, fmt.Errorf("failed to create temp file: %w", err)
-	}
-	defer func() {
-		if err := dest.Close(); err != nil {
-			m.logger.Error("failed to close temp file", zap.Error(err))
-		}
-	}()
-
-	written, err := io.Copy(dest, io.LimitReader(params.R, m.cfg.MaxUploadSizeBytes+1))
-	if err != nil {
-		if err := dest.Close(); err != nil {
-			m.logger.Error("failed to close temp file", zap.Error(err))
-		}
-		return ObjectInfo{}, fmt.Errorf("failed to write to temp file: %w", err)
-	}
-	if written > m.cfg.MaxUploadSizeBytes {
-		return ObjectInfo{}, core.NewSizeLimitExceededError(fmt.Sprintf("file exceeds maximum size of %d bytes", m.cfg.MaxUploadSizeBytes))
-	}
-	m.logger.Debug("saved file to temporary storage", zap.String("key", tempKey))
-	if err := dest.Close(); err != nil {
-		m.logger.Error("failed to close temp file", zap.Error(err))
-		return ObjectInfo{}, fmt.Errorf("failed to close temp file: %w", err)
+		m.logger.Error("failed to save temporary artifact", zap.Error(err))
+		return ObjectInfo{}, fmt.Errorf("failed to save temporary artifact: %w", err)
 	}
 
-	// Reopen for reading
-	readDest, err := os.Open(tempKey)
+	// re-open the temporary file for reading
+	data, _, err := m.objectStore.Get(ctx, tempRef)
 	if err != nil {
-		m.logger.Error("failed to open temp file", zap.Error(err))
-		return ObjectInfo{}, fmt.Errorf("failed to open temp file: %w", err)
+		m.logger.Error("failed to read temporary artifact", zap.Error(err))
+		return ObjectInfo{}, fmt.Errorf("failed to read temporary artifact: %w", err)
 	}
 	defer func() {
-		if err := readDest.Close(); err != nil {
-			m.logger.Error("failed to close temp file", zap.Error(err))
+		if err := data.Close(); err != nil {
+			m.logger.Error("failed to close temporary artifact reader",
+				zap.String("bucket", tempRef.Bucket.String()),
+				zap.String("key", tempRef.Key),
+				zap.Error(err))
 		}
 	}()
 
 	validationInput := ValidationInput{
 		Name:     params.UploadName,
-		R:        readDest,
+		R:        data,
 		SizeHint: params.SizeBytes,
 	}
 	validationRes, err := m.validator.Validate(ctx, validationInput)
@@ -248,10 +270,10 @@ func (m *manager) Upload(ctx context.Context, params UploadParams) (ObjectInfo, 
 
 	m.logger.Debug("validation successful, proceeding to moving file to final location")
 
-	return m.saveArtifact(ctx, validationRes, params, tempKey)
+	return m.saveArtifact(ctx, validationRes, params, tempRef)
 }
 
-func (m *manager) saveArtifact(ctx context.Context, validationRes ValidationResult, params UploadParams, tempKey string) (ObjectInfo, error) {
+func (m *manager) saveArtifact(ctx context.Context, validationRes ValidationResult, params UploadParams, tempRef core.ObjectRef) (ObjectInfo, error) {
 	artifactID, err := uuid.NewV7()
 	if err != nil {
 		m.logger.Error("failed to generate artifact ID", zap.Error(err))
@@ -275,22 +297,28 @@ func (m *manager) saveArtifact(ctx context.Context, validationRes ValidationResu
 	}
 
 	// Reopen for reading
-	file, err := os.Open(tempKey)
+	data, tempInfo, err := m.objectStore.Get(ctx, tempRef)
 	if err != nil {
-		m.logger.Error("failed to open temp file", zap.Error(err))
-		return ObjectInfo{}, fmt.Errorf("failed to open temp file: %w", err)
+		m.logger.Error("failed to read temporary artifact", zap.Error(err))
+		return ObjectInfo{}, fmt.Errorf("failed to read temporary artifact: %w", err)
 	}
 	defer func() {
-		if err := file.Close(); err != nil {
-			m.logger.Error("failed to close temp file", zap.Error(err))
+		if err := data.Close(); err != nil {
+			m.logger.Error("failed to close temporary artifact reader",
+				zap.String("bucket", tempRef.Bucket.String()),
+				zap.String("key", tempRef.Key),
+				zap.Error(err))
 		}
 	}()
+	if tempInfo.Checksum != "" && tempInfo.Checksum != validationRes.ChecksumSHA256Hex {
+		return ObjectInfo{}, fmt.Errorf("temporary artifact checksum changed: expected %s, got %s", validationRes.ChecksumSHA256Hex, tempInfo.Checksum)
+	}
 
 	info, err := m.objectStore.Put(ctx, core.PutObjectData{
 		ChecksumSHA256Hex: validationRes.ChecksumSHA256Hex,
-		SizeBytes:         params.SizeBytes,
+		SizeBytes:         tempInfo.SizeBytes,
 		Ref:               savedRef,
-		R:                 file,
+		R:                 data,
 	})
 	if err != nil {
 		m.logger.Error("failed to save artifact", zap.Error(err))

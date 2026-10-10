@@ -29,6 +29,7 @@ import (
 	"github.com/mikhail5545/wasmforge/internal/runtime/core"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"github.com/tetratelabs/wazero"
 )
 
 type compilerRuntime struct {
@@ -75,6 +76,10 @@ func resolvedDeployment(kind appmodel.Type, phase deploymentmodel.ExecutionPhase
 			ExecutionPhase: phase, Order: order, FailurePolicy: deploymentmodel.FailurePolicyClosed, Enabled: true,
 		},
 	}
+}
+
+func (*compilerRuntime) CompileModule(context.Context, []byte) (wazero.CompiledModule, error) {
+	return nil, nil
 }
 
 func TestCompilerBuildsOrderedPluginPlanWithUpstream(t *testing.T) {

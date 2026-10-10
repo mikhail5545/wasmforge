@@ -26,6 +26,7 @@ import (
 	"github.com/mikhail5545/wasmforge/internal/runtime/core"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"github.com/tetratelabs/wazero"
 	"gorm.io/datatypes"
 )
 
@@ -39,6 +40,9 @@ func (r runtimeStub) Invoke(_ context.Context, req core.InvocationRequest) (core
 func (runtimeStub) Preload(context.Context, core.ModuleRef) error { return nil }
 func (runtimeStub) Evict(context.Context, core.ModuleRef) error   { return nil }
 func (runtimeStub) Close(context.Context) error                   { return nil }
+func (runtimeStub) CompileModule(context.Context, []byte) (wazero.CompiledModule, error) {
+	return nil, nil
+}
 
 type terminalFunc func(context.Context, *Exchange) error
 

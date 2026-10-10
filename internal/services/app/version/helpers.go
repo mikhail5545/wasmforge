@@ -77,16 +77,3 @@ func (s *Service) refetchVersion(ctx context.Context, txUow uow.UnitOfWork, id u
 	}
 	return version, nil
 }
-
-func disambiguateIdentifier(cmd GetCommand) ([]versionrepo.FilterOption, error) {
-	if cmd.ID != nil {
-		return []versionrepo.FilterOption{versionrepo.WithIDs(*cmd.ID)}, nil
-	}
-	if cmd.AppID != nil && cmd.Version != nil {
-		return []versionrepo.FilterOption{
-			versionrepo.WithAppIDs(*cmd.AppID),
-			versionrepo.WithVersions(*cmd.Version),
-		}, nil
-	}
-	return nil, fmt.Errorf("either ID or (AppID and Version) must be provided")
-}

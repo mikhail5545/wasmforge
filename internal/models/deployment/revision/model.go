@@ -64,8 +64,8 @@ type DeploymentRevision struct {
 	Order          int                       `gorm:"not null;default:0" json:"order"`
 	FailurePolicy  deployment.FailurePolicy  `gorm:"type:varchar(32);not null;default:'fail_closed'" json:"failurePolicy"`
 
-	ExecutionLimits *ExecutionLimits `gorm:"foreignKey:DeploymentRevisionID,references:ID;constraint:OnDelete:CASCADE" json:"executionLimits"`
-	FailureResponse *FailureResponse `gorm:"foreignKey:DeploymentRevisionID,references:ID;constraint:OnDelete:CASCADE" json:"failureResponse"`
+	ExecutionLimits *ExecutionLimits `gorm:"foreignKey:DeploymentRevisionID;references:ID;constraint:OnDelete:CASCADE" json:"executionLimits"`
+	FailureResponse *FailureResponse `gorm:"foreignKey:DeploymentRevisionID;references:ID;constraint:OnDelete:CASCADE" json:"failureResponse"`
 
 	Config  datatypes.JSON `gorm:"type:jsonb;default:'{}'" json:"config,omitempty"`
 	Enabled bool           `gorm:"not null;default:false" json:"enabled"`

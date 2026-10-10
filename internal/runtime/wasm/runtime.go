@@ -33,8 +33,6 @@ import (
 	"go.uber.org/zap"
 )
 
-type HostServices struct{}
-
 type Config struct {
 	EnableLegacyEnv bool
 }
@@ -210,7 +208,7 @@ func (r *Runtime) loadCompiled(ctx context.Context, ref core.ModuleRef) (artifac
 func (r *Runtime) loadArtifact(ctx context.Context, ref core.ModuleRef) (artifacts.LoadedArtifactObject, error) {
 	return r.provider.LoadArtifact(ctx, artifacts.LoadOptions{
 		ID:  ref.ID,
-		Ref: ref.Ref,
+		Key: ref.Key,
 	})
 }
 

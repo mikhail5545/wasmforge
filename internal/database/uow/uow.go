@@ -18,6 +18,7 @@ package uow
 import (
 	apprepo "github.com/mikhail5545/wasmforge/internal/database/app"
 	versionrepo "github.com/mikhail5545/wasmforge/internal/database/app/version"
+	auditrepo "github.com/mikhail5545/wasmforge/internal/database/auth/audit"
 	deploymentrepo "github.com/mikhail5545/wasmforge/internal/database/deployment"
 	revisionrepo "github.com/mikhail5545/wasmforge/internal/database/deployment/revision"
 	projectrepo "github.com/mikhail5545/wasmforge/internal/database/project"
@@ -47,6 +48,7 @@ func New(db *gorm.DB) UnitOfWork {
 		objects:             objectrepo.New(db),
 		config:              configrepo.New(db),
 		stats:               statsrepo.New(db),
+		audit:               auditrepo.New(db),
 	}
 }
 
@@ -64,6 +66,7 @@ type UnitOfWork interface {
 	Objects() objectrepo.Repository
 	Config() configrepo.Repository
 	Stats() statsrepo.Repository
+	Audit() auditrepo.Repository
 }
 
 type unitOfWork struct {
@@ -80,6 +83,11 @@ type unitOfWork struct {
 	objects             objectrepo.Repository
 	config              configrepo.Repository
 	stats               statsrepo.Repository
+	audit               auditrepo.Repository
+}
+
+func (u *unitOfWork) Audit() auditrepo.Repository {
+	return u.audit
 }
 
 func (u *unitOfWork) Routes() routerepo.Repository {

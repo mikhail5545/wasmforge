@@ -27,9 +27,6 @@ func applyFilters(db *gorm.DB, f *filter) *gorm.DB {
 	if len(f.ProjectIDs) > 0 {
 		db = db.Where("project_id IN ?", f.ProjectIDs)
 	}
-	if f.ObjectRef != nil {
-		db = db.Where("bucket = ? AND key = ?", f.ObjectRef.Bucket, f.ObjectRef.Key)
-	}
 	if len(f.Statuses) > 0 {
 		db = db.Where("status IN ?", f.Statuses)
 	}

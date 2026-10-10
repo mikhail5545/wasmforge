@@ -39,6 +39,9 @@ type ResolveParams struct {
 	Algorithm      string // JWT algorithm, for example RS256 or ES256.
 }
 
+// Signer is an interface for signing JWTs.
+// New signer should be created for each signing operation, as the underlying signer
+// depends on the provided algorithm and key identifier.
 type Signer interface {
 	// Sign accepts unhashed JWT signing input and returns an unencoded JOSE signature.
 	Sign(ctx context.Context, input []byte) ([]byte, error)

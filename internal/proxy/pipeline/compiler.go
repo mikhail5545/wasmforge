@@ -188,8 +188,8 @@ func concurrencyLimiter(l *deploymentmodel.ExecutionLimits) chan struct{} {
 }
 
 func validateModuleRef(ref core.ModuleRef) error {
-	if ref.ID == nil && ref.Ref == nil {
-		return errors.New("module reference must specify either id or ref")
+	if ref.ID == nil && ref.Key == nil {
+		return errors.New("module reference must specify either id or key")
 	}
 	return nil
 }

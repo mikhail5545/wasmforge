@@ -24,8 +24,8 @@ import (
 	"io"
 
 	"github.com/mikhail5545/wasmforge/internal/runtime/abi"
+	runtimecore "github.com/mikhail5545/wasmforge/internal/runtime/core"
 	"github.com/mikhail5545/wasmforge/internal/storage/core"
-	"github.com/tetratelabs/wazero"
 	"go.uber.org/zap"
 )
 
@@ -57,15 +57,11 @@ type (
 )
 
 type Validator struct {
-	compiler ModuleCompiler
+	compiler runtimecore.Runtime
 	logger   *zap.Logger
 }
 
-type ModuleCompiler interface {
-	CompileModule(context.Context, []byte) (wazero.CompiledModule, error)
-}
-
-func NewValidator(compiler ModuleCompiler, logger *zap.Logger) *Validator {
+func NewValidator(compiler runtimecore.Runtime, logger *zap.Logger) *Validator {
 	return &Validator{
 		compiler: compiler,
 		logger:   logger.Named("storage-artefact-validator"),

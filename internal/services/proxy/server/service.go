@@ -40,13 +40,25 @@ type Service struct {
 	logger           *zap.Logger
 }
 
-func New(server *server.Server, materialProvider materials.Provider, uow uow.UnitOfWork, logger *zap.Logger) *Service {
+func (s *Service) SetServer(srv *server.Server) {
+	s.server = srv
+}
+
+func New(materialProvider materials.Provider, uow uow.UnitOfWork, logger *zap.Logger) (*Service, error) {
+	if materialProvider == nil {
+		return nil, fmt.Errorf("material provider is required")
+	}
+	if uow == nil {
+		return nil, fmt.Errorf("unit of work is required")
+	}
+	if logger == nil {
+		return nil, fmt.Errorf("logger is required")
+	}
 	return &Service{
-		server:           server,
 		materialProvider: materialProvider,
 		uow:              uow,
 		logger:           logger.With(zap.String("component", "proxy_server_service")),
-	}
+	}, nil
 }
 
 func (s *Service) StartServer(ctx context.Context) error {

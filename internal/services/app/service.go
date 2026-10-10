@@ -28,12 +28,18 @@ type ServiceParams struct {
 	Transactor uow.Transactor
 }
 
-func New(params ServiceParams, logger *zap.Logger) *Service {
+func New(params ServiceParams, logger *zap.Logger) (*Service, error) {
+	if params.Uow == nil {
+		return nil, fmt.Errorf("unit of work is required")
+	}
+	if params.Transactor == nil {
+		return nil, fmt.Errorf("transactor is required")
+	}
 	return &Service{
 		uow:        params.Uow,
 		transactor: params.Transactor,
 		logger:     logger.Named("app-service"),
-	}
+	}, nil
 }
 
 func (s *Service) Get(ctx context.Context, cmd GetCommand) (*appmodel.App, error) {

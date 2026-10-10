@@ -69,7 +69,7 @@ func New(ctx context.Context, secretReference string, serviceAccountToken string
 	}
 
 	return &Provider{
-		Provider:  local.New(masterKey, logger),
+		Provider:  local.NewFrom1Password(masterKey, logger),
 		reference: secretReference,
 	}, nil
 }

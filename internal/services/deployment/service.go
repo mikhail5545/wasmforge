@@ -36,21 +36,32 @@ type Service struct {
 	logger     *zap.Logger
 }
 
-func (s *Service) ConfigureRebuilder(rebuilder proxy.Rebuilder) { s.rebuilder = rebuilder }
-
 type ServiceParams struct {
 	Runtime    core.Runtime
 	Uow        uow.UnitOfWork
 	Transactor uow.Transactor
 }
 
-func New(params ServiceParams, logger *zap.Logger) *Service {
+func (s *Service) SetRebuilder(rebuilder proxy.Rebuilder) {
+	s.rebuilder = rebuilder
+}
+
+func New(params ServiceParams, logger *zap.Logger) (*Service, error) {
+	if params.Runtime == nil {
+		return nil, fmt.Errorf("runtime is required")
+	}
+	if params.Uow == nil {
+		return nil, fmt.Errorf("unit of work is required")
+	}
+	if params.Transactor == nil {
+		return nil, fmt.Errorf("transactor is required")
+	}
 	return &Service{
 		uow:        params.Uow,
 		transactor: params.Transactor,
 		compiler:   pipeline.Compiler{Runtime: params.Runtime},
 		logger:     logger.Named("deployment-service"),
-	}
+	}, nil
 }
 
 type BuildParams struct {
@@ -70,12 +81,11 @@ func (s *Service) BuildPlan(ctx context.Context, params BuildParams) (*pipeline.
 	}
 	resolved := make([]pipeline.ResolvedDeployment, 0, len(items))
 	for _, item := range items {
-		ref := item.ObjectRef
 		resolved = append(resolved, pipeline.ResolvedDeployment{
 			Deployment: *item.Deployment,
 			AppType:    item.App.Type,
 			ProjectID:  item.App.ProjectID,
-			Module:     core.ModuleRef{Ref: &ref},
+			Module:     core.ModuleRef{ID: &item.ArtifactObject.ID},
 		})
 	}
 	return s.compiler.Build(ctx, pipeline.CompileSpec{

@@ -31,16 +31,6 @@ import (
 	"go.uber.org/zap"
 )
 
-func disambiguateIdentifier(cmd GetCommand) ([]methodrepo.FilterOption, error) {
-	if cmd.ID != nil {
-		return []methodrepo.FilterOption{methodrepo.WithIDs(*cmd.ID)}, nil
-	}
-	if cmd.RouteID != nil && cmd.Method != nil {
-		return []methodrepo.FilterOption{methodrepo.WithRouteIDs(*cmd.RouteID), methodrepo.WithMethods(*cmd.Method)}, nil
-	}
-	return nil, serviceerrors.NewInvalidArgumentError("Either ID or both RouteID and Method must be provided.")
-}
-
 func (s *Service) getRoute(ctx context.Context, txUow uow.UnitOfWork, id uuid.UUID) (*routemodel.Route, error) {
 	route, err := txUow.Routes().Get(ctx, routerepo.WithIDs(id))
 	if err != nil {

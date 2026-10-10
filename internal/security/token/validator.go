@@ -56,6 +56,9 @@ func NewValidator(keys key.Manager, jwks *key.JWKSCache, logger *zap.Logger) (Va
 	if keys == nil {
 		return nil, fmt.Errorf("key manager is required")
 	}
+	if jwks == nil {
+		return nil, fmt.Errorf("JWKS cache is required")
+	}
 	return &validator{
 		keys:   keys,
 		jwks:   jwks,

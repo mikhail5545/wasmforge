@@ -25,38 +25,39 @@ import (
 	"syscall"
 
 	"github.com/mikhail5545/wasmforge/internal/admin"
-	"github.com/mikhail5545/wasmforge/internal/database"
 	routerepo "github.com/mikhail5545/wasmforge/internal/database/route"
-	objectrepo "github.com/mikhail5545/wasmforge/internal/database/storage/object"
-	routemodel "github.com/mikhail5545/wasmforge/internal/models/route"
+	"github.com/mikhail5545/wasmforge/internal/proxy"
 	"github.com/mikhail5545/wasmforge/internal/proxy/server"
 	"github.com/mikhail5545/wasmforge/internal/runtime/core"
-	runtimewasm "github.com/mikhail5545/wasmforge/internal/runtime/wasm"
+	"github.com/mikhail5545/wasmforge/internal/runtime/wasm"
+	"github.com/mikhail5545/wasmforge/internal/security/encryption"
 	statsservice "github.com/mikhail5545/wasmforge/internal/services/proxy/stats"
-	"github.com/mikhail5545/wasmforge/internal/storage/artifacts"
-	"github.com/mikhail5545/wasmforge/internal/storage/fs"
-	"github.com/mikhail5545/wasmforge/internal/storage/materials"
 	"go.uber.org/zap"
-	"gorm.io/gorm"
 )
 
 type App struct {
-	adminServer      *admin.Server
-	proxyServer      *server.Server
-	db               *gorm.DB
-	logger           *zap.Logger
-	repos            *Repositories
-	services         *Services
-	statsCollector   *statsservice.Collector
-	runtime          core.Runtime
-	artifactManager  artifacts.Manager
-	materialProvider materials.Provider
-	statsCancel      context.CancelFunc
-	cleanup          func()
-	cfg              *Config
+	adminServer    *admin.Server
+	proxyServer    *server.Server
+	logger         *zap.Logger
+	rebuilder      proxy.Rebuilder
+	statsCollector *statsservice.Collector
+	runtime        core.Runtime
+	encryption     encryption.Service
+
+	storage  storageComponents
+	services serviceComponents
+	database databaseComponents
+	tokens   tokenComponents
+
+	statsCancel context.CancelFunc
+	cleanup     func()
+	cfg         Config
 }
 
-func New(cfg *Config, runtimes ...core.Runtime) (*App, error) {
+func New(cfg Config) (*App, error) {
+	if err := cfg.Validate(); err != nil {
+		return nil, err
+	}
 	logger, cleanup, err := newLogger(cfg.LogConfig)
 	if err != nil {
 		return nil, err
@@ -66,99 +67,139 @@ func New(cfg *Config, runtimes ...core.Runtime) (*App, error) {
 		cleanup: cleanup,
 		cfg:     cfg,
 	}
-	if len(runtimes) > 0 {
-		app.runtime = runtimes[0]
-	}
 	return app, nil
 }
 
 func (a *App) Init(ctx context.Context) error {
-	db, err := database.New()
-	if err != nil {
-		a.logger.Error("failed to connect to database", zap.Error(err))
-		return err
-	}
-	a.db = db
-	objectStore := fs.New(fs.Config{DataRoot: a.cfg.UploadsConfig.PluginsDirectory, MaxSizeBytes: 100 << 20}, a.logger)
-	if a.runtime == nil {
-		provider := artifacts.NewProvider(artifacts.ProviderParams{
-			DataRoot: a.cfg.UploadsConfig.PluginsDirectory, ObjectRepo: objectrepo.New(a.db), ObjectStore: objectStore,
-		}, a.logger)
-		a.runtime, err = runtimewasm.New(ctx, provider, runtimewasm.Config{EnableLegacyEnv: true}, a.logger)
+	return a.cleanupWrapper(ctx, func(ctx context.Context) error {
+		db, err := a.setupDatabase()
 		if err != nil {
-			return fmt.Errorf("initialize WASM runtime: %w", err)
+			return fmt.Errorf("failed to set up database: %w", err)
 		}
-	}
-	if compiler, ok := a.runtime.(artifacts.ModuleCompiler); ok {
-		a.artifactManager = artifacts.NewManager(artifacts.Config{
-			DataRoot: a.cfg.UploadsConfig.PluginsDirectory, MaxUploadSizeBytes: 100 << 20,
-		}, artifacts.ManagerParams{ObjectRepo: objectrepo.New(a.db), ObjectStore: objectStore}, compiler, a.logger)
-	}
+		a.database = db
 
-	a.setupRepositories()
-	materialEncryption, err := a.buildMaterialEncryption(ctx)
-	if err != nil {
-		return fmt.Errorf("initialize crypto material encryption: %w", err)
-	}
-	a.materialProvider = materials.NewProvider(materials.ProviderParams{
-		DataRoot:          a.cfg.UploadsConfig.PluginsDirectory,
-		EntryRepo:         a.repos.CryptoEntryRepo,
-		MaterialRepo:      a.repos.CryptoMaterialRepo,
-		EncryptionService: materialEncryption,
-		RefBuilder:        materials.NewRefBuilder(a.cfg.UploadsConfig.PluginsDirectory),
-		ObjectStore:       objectStore,
-	}, a.logger)
-
-	a.statsCollector = statsservice.NewCollector(a.repos.ProxyStatsRepo, statsservice.DefaultCollectorConfig(), a.logger)
-	collectorCtx, collectorCancel := context.WithCancel(context.Background())
-	a.statsCancel = collectorCancel
-	a.statsCollector.Start(collectorCtx)
-
-	proxyServer, err := server.New(ctx, a.runtime, a.statsCollector, a.logger)
-	if err != nil {
-		if a.statsCancel != nil {
-			a.statsCancel()
+		encryptionService, err := a.setupEncryption(ctx, a.cfg)
+		if err != nil {
+			a.logger.Error("failed to setup encryption", zap.Error(err))
+			return fmt.Errorf("failed to setup encryption: %w", err)
 		}
-		_ = a.statsCollector.Shutdown(context.Background())
-		a.logger.Error("failed to create proxy server", zap.Error(err))
-		return err
-	}
-	a.proxyServer = proxyServer
+		a.encryption = encryptionService
 
-	if err := a.setupServices(ctx); err != nil {
-		a.logger.Error("failed to initialize auth services", zap.Error(err))
-		return err
-	}
-	a.proxyServer.ConfigureDeployments(a.services.DeploymentSvc, 0)
-	a.proxyServer.ConfigureAuth(a.repos.AuthConfigRepo, a.services.TokenValidator, a.services.TokenIssuer, a.repos.AuthAuditRepo)
-	rebuilder := a.configureRebuilder()
-	if err := a.restoreEnabledRoutes(ctx, rebuilder); err != nil {
-		return fmt.Errorf("restore enabled routes: %w", err)
-	}
+		objectStore, err := a.setupObjectStore(ctx, a.cfg)
+		if err != nil {
+			a.logger.Error("failed to setup object store", zap.Error(err))
+			return fmt.Errorf("failed to setup object store: %w", err)
+		}
+		a.storage.objectStore = objectStore
+		artifactsProvider, artifactsManager, err := a.setupArtifacts(a.cfg)
+		if err != nil {
+			a.logger.Error("failed to setup artifacts", zap.Error(err))
+			return fmt.Errorf("failed to setup artifacts: %w", err)
+		}
+		a.storage.artifactProvider = artifactsProvider
+		a.storage.artifactManager = artifactsManager
 
-	if err := a.services.ProxyConfigSvc.Init(ctx); err != nil {
-		a.logger.Error("failed to initialize proxy config", zap.Error(err))
-		return err
-	}
+		runtime, err := wasm.New(ctx, a.storage.artifactProvider, wasm.Config{EnableLegacyEnv: false}, a.logger)
+		if err != nil {
+			a.logger.Error("failed to setup runtime", zap.Error(err))
+			return fmt.Errorf("failed to setup runtime: %w", err)
+		}
+		a.runtime = runtime
 
-	a.adminServer = admin.New(&admin.Dependencies{
-		AppSvc:         a.services.AppSvc,
-		DeploymentSvc:  a.services.DeploymentSvc,
-		RouteMethodSvc: a.services.RouteMethodSvc,
-		RouteSvc:       a.services.RouteSvc,
-		ProxyServer:    a.proxyServer,
-		ServerSvc:      a.services.ProxyServerSvc,
-		ConfigSvc:      a.services.ProxyConfigSvc,
-		ProxyStatsSvc:  a.services.ProxyStatsSvc,
-	}, a.logger)
-	return nil
+		// materials depend on the runtime
+		materialsProvider, materialsManager, err := a.setupMaterials(a.cfg)
+		if err != nil {
+			a.logger.Error("failed to setup materials", zap.Error(err))
+			return fmt.Errorf("failed to setup materials: %w", err)
+		}
+		a.storage.materialProvider = materialsProvider
+		a.storage.materialManager = materialsManager
+
+		services, err := a.setupServices()
+		if err != nil {
+			a.logger.Error("failed to setup services", zap.Error(err))
+			return fmt.Errorf("failed to setup services: %w", err)
+		}
+		a.services = services
+
+		statsCollector, err := a.setupStatsCollector(a.cfg.StatsCollectionConfig)
+		if err != nil {
+			a.logger.Error("failed to setup stats collector", zap.Error(err))
+			return fmt.Errorf("failed to setup stats collector: %w", err)
+		}
+		collectorCtx, collectorCancel := context.WithCancel(context.Background())
+		a.statsCancel = collectorCancel
+		a.statsCollector = statsCollector
+		a.statsCollector.Start(collectorCtx)
+
+		tokens, err := a.setupTokenComponents(ctx, a.cfg)
+		if err != nil {
+			a.logger.Error("failed to setup token components", zap.Error(err))
+			return fmt.Errorf("failed to setup token components: %w", err)
+		}
+		a.tokens = tokens
+
+		proxyServer, err := server.New(ctx, server.Params{
+			Uow:       a.database.uow,
+			Validator: a.tokens.validator,
+			Issuer:    a.tokens.issuer,
+			Observer:  a.statsCollector,
+			Runtime:   a.runtime,
+		}, a.logger)
+		if err != nil {
+			a.logger.Error("failed to create proxy server", zap.Error(err))
+			return fmt.Errorf("failed to create proxy server: %w", err)
+		}
+		a.proxyServer = proxyServer
+		a.services.proxyServerSvc.SetServer(proxyServer)
+		a.services.proxyStatSvc.SetCollector(a.statsCollector)
+		a.services.proxyConfigSvc.SetServer(proxyServer)
+
+		a.proxyServer.ConfigureDeployments(a.services.deploymentSvc, 0, a.logger)
+
+		rebuilder, err := a.configureRebuilder()
+		if err != nil {
+			a.logger.Error("failed to configure rebuilder", zap.Error(err))
+			return fmt.Errorf("configure rebuilder: %w", err)
+		}
+		a.rebuilder = rebuilder
+
+		if err := a.restoreEnabledRoutes(ctx, rebuilder); err != nil {
+			a.logger.Error("failed to restore enabled routes", zap.Error(err))
+			return fmt.Errorf("restore enabled routes: %w", err)
+		}
+
+		if err := a.services.proxyConfigSvc.Init(ctx); err != nil {
+			a.logger.Error("failed to initialize proxy config", zap.Error(err))
+			return fmt.Errorf("initialize proxy config: %w", err)
+		}
+
+		a.adminServer = admin.New(
+			&admin.Dependencies{
+				RouteSvc:              a.services.routeSvc,
+				ProxyServer:           a.proxyServer,
+				ConfigSvc:             a.services.proxyConfigSvc,
+				ServerSvc:             a.services.proxyServerSvc,
+				ProxyStatsSvc:         a.services.proxyStatSvc,
+				RouteMethodSvc:        a.services.routeMethodSvc,
+				RouteAuthSvc:          a.services.routeAuthSvc,
+				AppSvc:                a.services.appSvc,
+				AppVersionSvc:         a.services.appVersionSvc,
+				DeploymentSvc:         a.services.deploymentSvc,
+				DeploymentRevisionSvc: a.services.deploymentRevisionSvc,
+				ProjectSvc:            a.services.projectSvc,
+				MaterialSvc:           a.services.cryptoMaterialSvc,
+				ObjectService:         a.services.artifactObjectSvc,
+			},
+			a.logger,
+		)
+		return nil
+	})
 }
 
-func (a *App) restoreEnabledRoutes(ctx context.Context, rebuilder interface {
-	AssembleRoute(context.Context, *routemodel.Route) error
-}) error {
+func (a *App) restoreEnabledRoutes(ctx context.Context, rebuilder proxy.Rebuilder) error {
 	enabled := true
-	routes, err := a.repos.RouteRepo.UnpaginatedList(ctx,
+	routes, err := a.database.uow.Routes().UnpaginatedList(ctx,
 		routerepo.WithEnabled(&enabled), routerepo.WithPreloads(routerepo.PreloadMethods),
 	)
 	if err != nil {
@@ -214,8 +255,51 @@ func (a *App) Cleanup(ctx context.Context) error {
 			}
 		}
 	}
+	if a.tokens.gcpKeyManagementClient != nil {
+		if err := a.tokens.gcpKeyManagementClient.Close(); err != nil {
+			a.logger.Error("failed to close GCP KMS client", zap.Error(err))
+			if cleanupErr == nil {
+				cleanupErr = err
+			}
+		}
+	}
+	if a.runtime != nil {
+		if err := a.runtime.Close(ctx); err != nil {
+			a.logger.Error("failed to close runtime", zap.Error(err))
+			if cleanupErr == nil {
+				cleanupErr = err
+			}
+		}
+	}
+	if a.database.db != nil {
+		sqlDB, err := a.database.db.DB()
+		if err != nil {
+			a.logger.Error("failed to get underlying sql.DB", zap.Error(err))
+			if cleanupErr == nil {
+				cleanupErr = err
+			}
+		} else {
+			if err := sqlDB.Close(); err != nil {
+				a.logger.Error("failed to close database connection", zap.Error(err))
+				if cleanupErr == nil {
+					cleanupErr = err
+				}
+			}
+		}
+	}
 	if a.cleanup != nil {
 		a.cleanup()
 	}
 	return cleanupErr
+}
+
+func (a *App) cleanupWrapper(ctx context.Context, fn func(ctx context.Context) error) error {
+	if err := fn(ctx); err != nil {
+		a.logger.Error("an error occurred, cleaning up resources", zap.Error(err))
+		if err := a.Cleanup(ctx); err != nil {
+			a.logger.Error("failed to cleanup resources after an error", zap.Error(err))
+		}
+		return fmt.Errorf("an error occurred: %w", err)
+	}
+	return nil
 }

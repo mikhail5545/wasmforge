@@ -29,7 +29,7 @@ import (
 	"time"
 
 	"github.com/google/uuid"
-	statsrepo "github.com/mikhail5545/wasmforge/internal/database/proxy/stats"
+	"github.com/mikhail5545/wasmforge/internal/database/uow"
 	statsmodel "github.com/mikhail5545/wasmforge/internal/models/proxy/stats"
 	"github.com/mikhail5545/wasmforge/internal/proxy"
 	"go.uber.org/zap"
@@ -86,7 +86,7 @@ type aggregateValue struct {
 }
 
 type Collector struct {
-	repo   statsrepo.Repository
+	uow    uow.UnitOfWork
 	logger *zap.Logger
 	cfg    CollectorConfig
 
@@ -100,7 +100,14 @@ type Collector struct {
 	wg      sync.WaitGroup
 }
 
-func NewCollector(repo statsrepo.Repository, cfg CollectorConfig, logger *zap.Logger) *Collector {
+func NewCollector(uow uow.UnitOfWork, cfg CollectorConfig, logger *zap.Logger) (*Collector, error) {
+	if uow == nil {
+		return nil, fmt.Errorf("unit of work is required")
+	}
+	if logger == nil {
+		return nil, fmt.Errorf("logger is required")
+	}
+
 	defaults := DefaultCollectorConfig()
 	if cfg.QueueSize <= 0 {
 		cfg.QueueSize = defaults.QueueSize
@@ -119,11 +126,11 @@ func NewCollector(repo statsrepo.Repository, cfg CollectorConfig, logger *zap.Lo
 	}
 
 	return &Collector{
-		repo:   repo,
-		logger: logger.With(zap.String("component", "proxy_stats_collector")),
+		uow:    uow,
+		logger: logger.Named("proxy-stats-collector"),
 		cfg:    cfg,
 		events: make(chan Event, cfg.QueueSize),
-	}
+	}, nil
 }
 
 func (c *Collector) Start(ctx context.Context) {
@@ -408,7 +415,7 @@ func (c *Collector) flushAggregates(ctx context.Context, aggregates map[aggregat
 		})
 	}
 
-	if err := c.repo.UpsertBatch(ctx, rows); err != nil {
+	if err := c.uow.Stats().UpsertBatch(ctx, rows); err != nil {
 		c.logger.Error("failed to flush proxy stats aggregates", zap.Int("rows", len(rows)), zap.Error(err))
 		return
 	}
@@ -438,7 +445,7 @@ func (c *Collector) pruneOldRows(ctx context.Context) {
 	}
 
 	cutoff := time.Now().UTC().Add(-c.cfg.Retention)
-	deleted, err := c.repo.PruneOlderThan(ctx, cutoff)
+	deleted, err := c.uow.Stats().PruneOlderThan(ctx, cutoff)
 	if err != nil {
 		c.logger.Error("failed to prune old proxy stats rows", zap.Time("cutoff", cutoff), zap.Error(err))
 		return

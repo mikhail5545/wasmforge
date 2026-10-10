@@ -21,6 +21,7 @@ import (
 
 	"github.com/google/uuid"
 	routerepo "github.com/mikhail5545/wasmforge/internal/database/route"
+	"github.com/mikhail5545/wasmforge/internal/database/uow"
 	routemodel "github.com/mikhail5545/wasmforge/internal/models/route"
 	"github.com/mikhail5545/wasmforge/internal/proxy/pipeline"
 )
@@ -32,21 +33,30 @@ type Rebuilder interface {
 }
 
 type rebuilder struct {
-	routeRepo routerepo.Repository
-	factory   *PipelineFactory
-	auth      pipeline.Authenticator
+	uow     uow.UnitOfWork
+	factory *PipelineFactory
+	auth    pipeline.Authenticator
 }
 
-func New(routeRepo routerepo.Repository, factory *PipelineFactory, auth pipeline.Authenticator) Rebuilder {
-	return &rebuilder{
-		routeRepo: routeRepo,
-		factory:   factory,
-		auth:      auth,
+func NewRebuilder(uow uow.UnitOfWork, factory *PipelineFactory, auth pipeline.Authenticator) (Rebuilder, error) {
+	if uow == nil {
+		return nil, fmt.Errorf("unit of work is required")
 	}
+	if factory == nil {
+		return nil, fmt.Errorf("pipeline factory is required")
+	}
+	if auth == nil {
+		return nil, fmt.Errorf("authenticator is required")
+	}
+	return &rebuilder{
+		uow:     uow,
+		factory: factory,
+		auth:    auth,
+	}, nil
 }
 
 func (r *rebuilder) RebuildRoute(ctx context.Context, routeID uuid.UUID) error {
-	route, err := r.routeRepo.Get(ctx, routerepo.WithIDs(routeID), routerepo.WithPreloads(routerepo.PreloadMethods))
+	route, err := r.uow.Routes().Get(ctx, routerepo.WithIDs(routeID), routerepo.WithPreloads(routerepo.PreloadMethods))
 	if err != nil {
 		return fmt.Errorf("failed to get route: %w", err)
 	}

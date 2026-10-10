@@ -30,7 +30,6 @@ import (
 	versionmodel "github.com/mikhail5545/wasmforge/internal/models/app/version"
 	deploymentmodel "github.com/mikhail5545/wasmforge/internal/models/deployment"
 	objectmodel "github.com/mikhail5545/wasmforge/internal/models/storage/object"
-	storagecore "github.com/mikhail5545/wasmforge/internal/storage/core"
 	"go.uber.org/zap"
 )
 
@@ -40,7 +39,6 @@ type ResolvedDeployment struct {
 	Version         *versionmodel.AppVersion
 	ArtifactObject  *objectmodel.ArtifactObject
 	VersionArtifact *versionmodel.AppVersionArtifact
-	ObjectRef       storagecore.ObjectRef
 }
 
 func (s *Service) listResolvedByRoute(ctx context.Context, routeID uuid.UUID) ([]ResolvedDeployment, error) {
@@ -195,16 +193,8 @@ func (s *Service) listResolvedByRoute(ctx context.Context, routeID uuid.UUID) ([
 				r.Version.Artifact.ArtifactObjectID, r.Version.ID,
 			))
 		}
-		objRef := storagecore.ObjectRef{
-			Bucket: storagecore.BucketType(obj.Bucket),
-			Key:    obj.Key,
-		}
-		if objRef.Bucket == "" || objRef.Key == "" {
-			return nil, fmt.Errorf("artifact %s object reference is incomplete", obj.ID)
-		}
 
 		r.ArtifactObject = obj
-		r.ObjectRef = objRef
 		r.VersionArtifact = versionArtifact
 		r.ArtifactObject = obj
 	}

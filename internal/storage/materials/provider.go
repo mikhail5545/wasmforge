@@ -87,14 +87,23 @@ type provider struct {
 	logger            *zap.Logger
 }
 
-func NewProvider(params ProviderParams, logger *zap.Logger) Provider {
+func NewProvider(params ProviderParams, logger *zap.Logger) (Provider, error) {
+	if params.ObjectStore == nil {
+		return nil, fmt.Errorf("object store is required")
+	}
+	if params.Uow == nil {
+		return nil, fmt.Errorf("unit of work is required")
+	}
+	if params.Transactor == nil {
+		return nil, fmt.Errorf("transactor is required")
+	}
 	return &provider{
 		objectStore:       params.ObjectStore,
 		uow:               params.Uow,
 		transactor:        params.Transactor,
 		encryptionService: params.EncryptionService,
 		logger:            logger.Named("materials-provider"),
-	}
+	}, nil
 }
 
 func (p *provider) LoadMaterial(ctx context.Context, params LoadMaterialParams) (LoadedMaterial, error) {

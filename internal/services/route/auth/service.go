@@ -31,27 +31,75 @@ import (
 )
 
 type Service struct {
-	uow        uow.UnitOfWork
-	transactor uow.Transactor
-	rebuilder  proxy.Rebuilder
-	logger     *zap.Logger
+	uow                              uow.UnitOfWork
+	transactor                       uow.Transactor
+	rebuilder                        proxy.Rebuilder
+	configuredAuthIssuanceBackends   map[routemodel.AuthIssuanceBackend]struct{}
+	configuredAuthValidationBackends map[routemodel.AuthValidationBackend]struct{}
+	logger                           *zap.Logger
 }
 
 type ServiceParams struct {
-	UOW        uow.UnitOfWork
-	Transactor uow.Transactor
-	Rebuilder  proxy.Rebuilder
+	Uow                              uow.UnitOfWork
+	Transactor                       uow.Transactor
+	Rebuilder                        proxy.Rebuilder
+	ConfiguredAuthIssuanceBackends   map[routemodel.AuthIssuanceBackend]struct{}
+	ConfiguredAuthValidationBackends map[routemodel.AuthValidationBackend]struct{}
 }
 
-func (s *Service) ConfigureRebuilder(rebuilder proxy.Rebuilder) { s.rebuilder = rebuilder }
+func (s *Service) SetRebuilder(rebuilder proxy.Rebuilder) {
+	s.rebuilder = rebuilder
+}
 
-func New(params ServiceParams, logger *zap.Logger) *Service {
-	return &Service{
-		uow:        params.UOW,
-		transactor: params.Transactor,
-		rebuilder:  params.Rebuilder,
-		logger:     logger.Named("route-auth-service"),
+func (s *Service) SetConfiguredAuthIssuanceBackends(backends map[string]struct{}) error {
+	s.configuredAuthIssuanceBackends = make(map[routemodel.AuthIssuanceBackend]struct{})
+	for backend := range backends {
+		switch backend {
+		case routemodel.AuthIssuanceBackendDatabase.String():
+			s.configuredAuthIssuanceBackends[routemodel.AuthIssuanceBackendDatabase] = struct{}{}
+		case routemodel.AuthIssuanceBackendAWSKMS.String():
+			s.configuredAuthIssuanceBackends[routemodel.AuthIssuanceBackendAWSKMS] = struct{}{}
+		case routemodel.AuthIssuanceBackendGCPKMS.String():
+			s.configuredAuthIssuanceBackends[routemodel.AuthIssuanceBackendGCPKMS] = struct{}{}
+		default:
+			s.logger.Warn("Unknown auth issuance backend configured", zap.String("backend", backend))
+			return fmt.Errorf("unknown auth issuance backend: %s", backend)
+		}
 	}
+	return nil
+}
+
+func (s *Service) SetConfiguredAuthValidationBackends(backends map[string]struct{}) error {
+	s.configuredAuthValidationBackends = make(map[routemodel.AuthValidationBackend]struct{})
+	for backend := range backends {
+		switch backend {
+		case routemodel.AuthValidationBackendJWKS.String():
+			s.configuredAuthValidationBackends[routemodel.AuthValidationBackendJWKS] = struct{}{}
+		case routemodel.AuthValidationBackendDatabase.String():
+			s.configuredAuthValidationBackends[routemodel.AuthValidationBackendDatabase] = struct{}{}
+		default:
+			s.logger.Warn("Unknown auth validation backend configured", zap.String("backend", backend))
+			return fmt.Errorf("unknown auth validation backend: %s", backend)
+		}
+	}
+	return nil
+}
+
+func New(params ServiceParams, logger *zap.Logger) (*Service, error) {
+	if params.Uow == nil {
+		return nil, fmt.Errorf("unit of work is required")
+	}
+	if params.Transactor == nil {
+		return nil, fmt.Errorf("transactor is required")
+	}
+	if logger == nil {
+		return nil, fmt.Errorf("logger is required")
+	}
+	return &Service{
+		uow:        params.Uow,
+		transactor: params.Transactor,
+		logger:     logger.Named("route-auth-service"),
+	}, nil
 }
 
 func (s *Service) Get(ctx context.Context, cmd GetCommand) (*routemodel.AuthConfig, error) {
@@ -133,6 +181,18 @@ func (s *Service) Update(ctx context.Context, cmd UpdateCommand) (*routemodel.Au
 			}
 			s.logger.Error("Failed to get auth config", zap.String("route_id", cmd.RouteID.String()), zap.Error(err))
 			return fmt.Errorf("failed to get auth config: %w", err)
+		}
+
+		if cmd.Issuance != nil {
+			if _, configured := s.configuredAuthIssuanceBackends[cmd.Issuance.Backend]; !configured {
+				return inerrors.NewConflictError(fmt.Sprintf("Auth issuance backend %s is not configured.", cmd.Issuance.Backend))
+			}
+		}
+
+		if cmd.Validation != nil {
+			if _, configured := s.configuredAuthValidationBackends[cmd.Validation.Backend]; !configured {
+				return inerrors.NewConflictError(fmt.Sprintf("Auth validation backend %s is not configured.", cmd.Validation.Backend))
+			}
 		}
 
 		spec := cmd.toRepoSpec(config.Enabled)
@@ -330,6 +390,10 @@ func (s *Service) createIssuance(ctx context.Context, uow uow.UnitOfWork, cmd Cr
 		return nil
 	}
 
+	if _, configured := s.configuredAuthIssuanceBackends[cmd.Issuance.Backend]; !configured {
+		return inerrors.NewConflictError(fmt.Sprintf("Auth issuance backend %s is not configured.", cmd.Issuance.Backend))
+	}
+
 	issuance := buildIssuance(cmd)
 	if err := uow.AuthConfig().CreateAuthIssuance(ctx, issuance); err != nil {
 		if errors.Is(err, database.ErrDuplicatedKey) {
@@ -344,6 +408,10 @@ func (s *Service) createIssuance(ctx context.Context, uow uow.UnitOfWork, cmd Cr
 func (s *Service) createValidation(ctx context.Context, uow uow.UnitOfWork, cmd CreateCommand) error {
 	if cmd.Validation == nil {
 		return nil
+	}
+
+	if _, configured := s.configuredAuthValidationBackends[cmd.Validation.Backend]; !configured {
+		return inerrors.NewConflictError(fmt.Sprintf("Auth validation backend %s is not configured.", cmd.Validation.Backend))
 	}
 
 	validation := buildValidation(cmd)

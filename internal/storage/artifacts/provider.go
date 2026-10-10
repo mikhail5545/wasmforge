@@ -73,13 +73,22 @@ type provider struct {
 	logger      *zap.Logger
 }
 
-func NewProvider(params ProviderParams, logger *zap.Logger) Provider {
+func NewProvider(params ProviderParams, logger *zap.Logger) (Provider, error) {
+	if params.Uow == nil {
+		return nil, fmt.Errorf("unit of work is required")
+	}
+	if params.Transactor == nil {
+		return nil, fmt.Errorf("transactor is required")
+	}
+	if params.ObjectStore == nil {
+		return nil, fmt.Errorf("object store is required")
+	}
 	return &provider{
 		uow:         params.Uow,
 		transactor:  params.Transactor,
 		objectStore: params.ObjectStore,
 		logger:      logger.Named("storage-artefact-provider"),
-	}
+	}, nil
 }
 
 func (p *provider) LoadArtifact(ctx context.Context, options LoadOptions) (LoadedArtifactObject, error) {

@@ -162,7 +162,19 @@ type manager struct {
 	logger            *zap.Logger
 }
 
-func NewManager(cfg Config, params ManagerParams, logger *zap.Logger) Manager {
+func NewManager(cfg Config, params ManagerParams, logger *zap.Logger) (Manager, error) {
+	if params.ObjectStore == nil {
+		return nil, fmt.Errorf("object store is required")
+	}
+	if params.Uow == nil {
+		return nil, fmt.Errorf("unit of work is required")
+	}
+	if params.Transactor == nil {
+		return nil, fmt.Errorf("transactor is required")
+	}
+	if params.EncryptionService == nil {
+		return nil, fmt.Errorf("encryption service is required")
+	}
 	return &manager{
 		objectStore:       params.ObjectStore,
 		uow:               params.Uow,
@@ -171,7 +183,7 @@ func NewManager(cfg Config, params ManagerParams, logger *zap.Logger) Manager {
 		validator:         NewValidator(logger),
 		logger:            logger.Named("crypto-material-manager"),
 		cfg:               cfg,
-	}
+	}, nil
 }
 
 // UploadFromMultipart wraps Upload and creates readers from provided [UploadFromMultipartPart.File] entries.

@@ -21,7 +21,7 @@ import (
 	"time"
 
 	"github.com/google/uuid"
-	"github.com/mikhail5545/wasmforge/internal/storage/core"
+	"github.com/tetratelabs/wazero"
 )
 
 type (
@@ -96,10 +96,10 @@ type (
 	// Must specify on of:
 	//
 	// 	- ID
-	// 	- Ref
+	// 	- Key
 	ModuleRef struct {
 		ID  *uuid.UUID
-		Ref *core.ObjectRef
+		Key *string
 	}
 )
 
@@ -139,6 +139,7 @@ const (
 )
 
 type Runtime interface {
+	CompileModule(ctx context.Context, wasm []byte) (wazero.CompiledModule, error)
 	Invoke(ctx context.Context, req InvocationRequest) (InvocationResult, error)
 	Preload(ctx context.Context, ref ModuleRef) error
 	Evict(ctx context.Context, ref ModuleRef) error

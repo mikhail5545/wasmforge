@@ -26,7 +26,7 @@ import (
 
 	"github.com/google/uuid"
 	"github.com/mikhail5545/wasmforge/internal/database"
-	auditrepo "github.com/mikhail5545/wasmforge/internal/database/auth/audit"
+	"github.com/mikhail5545/wasmforge/internal/database/uow"
 	auditmodel "github.com/mikhail5545/wasmforge/internal/models/auth/audit"
 	routemodel "github.com/mikhail5545/wasmforge/internal/models/route"
 	"github.com/mikhail5545/wasmforge/internal/runtime/core"
@@ -37,25 +37,16 @@ import (
 // RouteAuthenticator implements authentication logic for
 // token validation and issuance according to the route AuthConfig.
 type RouteAuthenticator struct {
-	configRepo AuthConfigRepository
-	validator  token.Validator
-	issuer     token.Issuer
-	auditRepo  auditrepo.Repository
-	logger     *zap.Logger
-}
-
-// AuthConfigRepository is the narrow read dependency required by request
-// authentication. Keeping this interface here prevents the pipeline from
-// depending on the route write repository or any legacy middleware package.
-type AuthConfigRepository interface {
-	GetAuthConfig(context.Context, uuid.UUID) (*routemodel.AuthConfig, error)
+	uow       uow.UnitOfWork
+	validator token.Validator
+	issuer    token.Issuer
+	logger    *zap.Logger
 }
 
 type AuthenticatorParams struct {
-	ConfigRepo AuthConfigRepository
-	Validator  token.Validator
-	Issuer     token.Issuer
-	AuditRepo  auditrepo.Repository
+	Uow       uow.UnitOfWork
+	Validator token.Validator
+	Issuer    token.Issuer
 }
 
 func NewAuthenticator(params AuthenticatorParams, logger *zap.Logger) *RouteAuthenticator {
@@ -63,11 +54,10 @@ func NewAuthenticator(params AuthenticatorParams, logger *zap.Logger) *RouteAuth
 		logger = zap.NewNop()
 	}
 	return &RouteAuthenticator{
-		configRepo: params.ConfigRepo,
-		validator:  params.Validator,
-		issuer:     params.Issuer,
-		auditRepo:  params.AuditRepo,
-		logger:     logger.Named("route-authenticator"),
+		uow:       params.Uow,
+		validator: params.Validator,
+		issuer:    params.Issuer,
+		logger:    logger.Named("route-authenticator"),
 	}
 }
 
@@ -75,11 +65,10 @@ func (a RouteAuthenticator) Authenticate(ctx context.Context, exchange *Exchange
 	if exchange == nil {
 		return "", errors.New("authentication exchange is required")
 	}
+
 	exchange.Auth = &core.AuthContext{IsAuthenticated: false}
-	if a.configRepo == nil {
-		return "", errors.New("authentication config repository is required")
-	}
-	authConfig, err := a.configRepo.GetAuthConfig(ctx, exchange.RouteID)
+
+	authConfig, err := a.uow.Routes().GetAuthConfig(ctx, exchange.RouteID)
 	if err != nil {
 		if errors.Is(err, database.ErrNotFound) {
 			// Auth configuration is optional. A route without a row is an
@@ -249,10 +238,7 @@ func (a RouteAuthenticator) handleValidationError(ctx context.Context, routeID u
 }
 
 func (a RouteAuthenticator) logAudit(ctx context.Context, audit *auditmodel.AuthAudit) {
-	if a.auditRepo == nil {
-		return
-	}
-	if err := a.auditRepo.Create(ctx, audit); err != nil {
+	if err := a.uow.Audit().Create(ctx, audit); err != nil {
 		a.logger.Error("failed to create audit log entry", zap.Error(err))
 	}
 }

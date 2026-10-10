@@ -44,12 +44,21 @@ type Service struct {
 	logger    *zap.Logger
 }
 
-func New(uow uow.UnitOfWork, collector *Collector, logger *zap.Logger) *Service {
-	return &Service{
-		uow:       uow,
-		collector: collector,
-		logger:    logger.With(zap.String("component", "proxy_stats_service")),
+func (s *Service) SetCollector(collector *Collector) {
+	s.collector = collector
+}
+
+func New(uow uow.UnitOfWork, logger *zap.Logger) (*Service, error) {
+	if uow == nil {
+		return nil, fmt.Errorf("unit of work is required")
 	}
+	if logger == nil {
+		return nil, fmt.Errorf("logger is required")
+	}
+	return &Service{
+		uow:    uow,
+		logger: logger.Named("proxy-stats-service"),
+	}, nil
 }
 
 func (s *Service) Overview(ctx context.Context, cmd OverviewCommand) (*statsmodel.OverviewResponse, error) {

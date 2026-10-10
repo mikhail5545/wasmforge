@@ -24,8 +24,20 @@ import (
 	"github.com/mikhail5545/wasmforge/internal/security/key"
 )
 
+var supportedAlgorithms = []string{
+	"RS256", "RS384", "RS512", "PS256", "PS384", "PS512", "ES256", "ES384", "ES512", "Ed25519", "EdDSA",
+}
+
 type DatabaseSignerProvider struct {
 	keys key.Manager
+}
+
+func (p *DatabaseSignerProvider) Name() string {
+	return "database"
+}
+
+func (p *DatabaseSignerProvider) SupportedAlgorithms() []string {
+	return supportedAlgorithms
 }
 
 func NewDatabaseProvider(keys key.Manager) (*DatabaseSignerProvider, error) {

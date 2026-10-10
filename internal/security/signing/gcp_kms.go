@@ -30,6 +30,7 @@ import (
 type GCPClient interface {
 	AsymmetricSign(context.Context, *kmspb.AsymmetricSignRequest, ...gax.CallOption) (*kmspb.AsymmetricSignResponse, error)
 	GetPublicKey(context.Context, *kmspb.GetPublicKeyRequest, ...gax.CallOption) (*kmspb.PublicKey, error)
+	Close() error
 }
 
 // GcpAlgorithmSpec defines the specification for a supported GCP KMS signing algorithm.
@@ -167,7 +168,7 @@ type GcpProvider struct {
 
 func NewGCPProvider(client GCPClient) (*GcpProvider, error) {
 	if client == nil {
-		return nil, fmt.Errorf("google cloud KMS client is required")
+		return nil, fmt.Errorf("gcp client is required")
 	}
 	return &GcpProvider{client: client}, nil
 }

@@ -38,7 +38,14 @@ type Provider struct {
 func New(masterKey []byte, logger *zap.Logger) *Provider {
 	return &Provider{
 		masterKey: masterKey,
-		logger:    logger.With(zap.String("domain", "encryption"), zap.String("provider", "local")),
+		logger:    logger.Named("encryption-provider-local"),
+	}
+}
+
+func NewFrom1Password(masterKey []byte, logger *zap.Logger) *Provider {
+	return &Provider{
+		masterKey: masterKey,
+		logger:    logger.Named("encryption-provider-1password"),
 	}
 }
 
@@ -56,7 +63,7 @@ func NewProviderFromEnv(envName string, logger *zap.Logger) (encryption.KeyProvi
 	}
 	return &Provider{
 		masterKey: masterKey,
-		logger:    logger,
+		logger:    logger.Named("encryption-provider-local"),
 	}, nil
 }
 

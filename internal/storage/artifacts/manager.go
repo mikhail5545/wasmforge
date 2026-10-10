@@ -33,6 +33,7 @@ import (
 	objectrepo "github.com/mikhail5545/wasmforge/internal/database/storage/object"
 	"github.com/mikhail5545/wasmforge/internal/database/uow"
 	objectmodel "github.com/mikhail5545/wasmforge/internal/models/storage/object"
+	runtimecore "github.com/mikhail5545/wasmforge/internal/runtime/core"
 	"github.com/mikhail5545/wasmforge/internal/storage/core"
 	"go.uber.org/zap"
 )
@@ -89,6 +90,7 @@ type (
 		Uow         uow.UnitOfWork
 		Transactor  uow.Transactor
 		ObjectStore core.ObjectStore
+		Compiler    runtimecore.Runtime
 	}
 )
 
@@ -109,15 +111,27 @@ type manager struct {
 	logger      *zap.Logger
 }
 
-func NewManager(cfg Config, params ManagerParams, compiler ModuleCompiler, logger *zap.Logger) Manager {
+func NewManager(cfg Config, params ManagerParams, logger *zap.Logger) (Manager, error) {
+	if params.Uow == nil {
+		return nil, errors.New("unit of work is required")
+	}
+	if params.Transactor == nil {
+		return nil, errors.New("transactor is required")
+	}
+	if params.ObjectStore == nil {
+		return nil, errors.New("object store is required")
+	}
+	if params.Compiler == nil {
+		return nil, errors.New("module compiler is required")
+	}
 	return &manager{
 		cfg:         cfg,
-		validator:   NewValidator(compiler, logger),
+		validator:   NewValidator(params.Compiler, logger),
 		uow:         params.Uow,
 		transactor:  params.Transactor,
 		objectStore: params.ObjectStore,
 		logger:      logger.Named("storage-artefacts-manager"),
-	}
+	}, nil
 }
 
 func (m *manager) UploadFromMultipart(ctx context.Context, params UploadFromMultipartParams) (ObjectInfo, error) {

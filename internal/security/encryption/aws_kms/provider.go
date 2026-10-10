@@ -48,7 +48,7 @@ func New(ctx context.Context, region, keyID string, logger *zap.Logger) (*Provid
 	return &Provider{
 		client: kms.NewFromConfig(cfg),
 		keyID:  keyID,
-		logger: logger.With(zap.String("domain", "encryption"), zap.String("provider", awsKmsProviderType)),
+		logger: logger.Named("encryption-provider-aws-kms"),
 	}, nil
 }
 

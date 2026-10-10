@@ -38,8 +38,8 @@ type AuthConfig struct {
 	ValidateTokens bool  `gorm:"default:false" json:"validateTokens"`
 	Version        int64 `gorm:"default:0" json:"version"`
 
-	Validation *AuthValidation `gorm:"foreignKey:RouteID,references:RouteID;constraint:OnDelete:CASCADE" json:"validation,omitempty"`
-	Issuance   *AuthIssuance   `gorm:"foreignKey:RouteID,references:RouteID;constraint:OnDelete:CASCADE" json:"issuance,omitempty"`
+	Validation *AuthValidation `gorm:"foreignKey:RouteID;references:RouteID;constraint:OnDelete:CASCADE" json:"validation,omitempty"`
+	Issuance   *AuthIssuance   `gorm:"foreignKey:RouteID;references:RouteID;constraint:OnDelete:CASCADE" json:"issuance,omitempty"`
 }
 
 func (*AuthConfig) TableName() string {

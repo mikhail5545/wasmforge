@@ -33,11 +33,11 @@ type Issuer interface {
 	IssueToken(ctx context.Context, claims map[string]any, config *routemodel.AuthIssuance) (string, error)
 }
 type issuer struct {
-	providers map[routemodel.AuthIssuanceBackend]signing.SignerProvider
+	providers map[string]signing.SignerProvider
 	logger    *zap.Logger
 }
 
-func NewIssuer(providers map[routemodel.AuthIssuanceBackend]signing.SignerProvider, logger *zap.Logger) (Issuer, error) {
+func NewIssuer(providers map[string]signing.SignerProvider, logger *zap.Logger) (Issuer, error) {
 	if len(providers) == 0 {
 		return nil, fmt.Errorf("signer providers are not configured")
 	}
@@ -48,7 +48,7 @@ func NewIssuer(providers map[routemodel.AuthIssuanceBackend]signing.SignerProvid
 	}, nil
 }
 
-func (i *issuer) getSignerProvider(backend routemodel.AuthIssuanceBackend) (signing.SignerProvider, error) {
+func (i *issuer) getSignerProvider(backend string) (signing.SignerProvider, error) {
 	if len(i.providers) == 0 {
 		return nil, fmt.Errorf("signer providers are not configured")
 	}
@@ -100,7 +100,7 @@ func (i *issuer) IssueToken(ctx context.Context, claims map[string]any, config *
 		}
 	}
 
-	signerProvider, err := i.getSignerProvider(config.Backend)
+	signerProvider, err := i.getSignerProvider(config.Backend.String())
 	if err != nil {
 		return "", fmt.Errorf("failed to get signer provider: %w", err)
 	}

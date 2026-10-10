@@ -1,73 +1,149 @@
 package app
 
 import (
-	"context"
+	"fmt"
 
-	"github.com/mikhail5545/wasmforge/internal/database/uow"
-	"github.com/mikhail5545/wasmforge/internal/proxy"
-	"github.com/mikhail5545/wasmforge/internal/security/token"
 	appservice "github.com/mikhail5545/wasmforge/internal/services/app"
+	versionservice "github.com/mikhail5545/wasmforge/internal/services/app/version"
 	deploymentservice "github.com/mikhail5545/wasmforge/internal/services/deployment"
+	revisionservice "github.com/mikhail5545/wasmforge/internal/services/deployment/revision"
+	materialservice "github.com/mikhail5545/wasmforge/internal/services/material"
 	objectservice "github.com/mikhail5545/wasmforge/internal/services/object"
+	projectservice "github.com/mikhail5545/wasmforge/internal/services/project"
 	configservice "github.com/mikhail5545/wasmforge/internal/services/proxy/config"
-	serverservice "github.com/mikhail5545/wasmforge/internal/services/proxy/server"
+	"github.com/mikhail5545/wasmforge/internal/services/proxy/server"
 	statsservice "github.com/mikhail5545/wasmforge/internal/services/proxy/stats"
 	routeservice "github.com/mikhail5545/wasmforge/internal/services/route"
-	routeauthservice "github.com/mikhail5545/wasmforge/internal/services/route/auth"
-	routemethodservice "github.com/mikhail5545/wasmforge/internal/services/route/method"
+	authservice "github.com/mikhail5545/wasmforge/internal/services/route/auth"
+	methodservice "github.com/mikhail5545/wasmforge/internal/services/route/method"
 	"go.uber.org/zap"
 )
 
-type Services struct {
-	RouteSvc       *routeservice.Service
-	RouteMethodSvc *routemethodservice.Service
-	RouteAuthSvc   *routeauthservice.Service
-	DeploymentSvc  *deploymentservice.Service
-	AppSvc         *appservice.Service
-	ObjectSvc      *objectservice.Service
-	ProxyConfigSvc *configservice.Service
-	ProxyServerSvc *serverservice.Service
-	ProxyStatsSvc  *statsservice.Service
-	TokenValidator token.Validator
-	TokenIssuer    token.Issuer
+type serviceComponents struct {
+	appSvc                *appservice.Service
+	appVersionSvc         *versionservice.Service
+	deploymentSvc         *deploymentservice.Service
+	deploymentRevisionSvc *revisionservice.Service
+	cryptoMaterialSvc     *materialservice.Service
+	artifactObjectSvc     *objectservice.Service
+	projectSvc            *projectservice.Service
+	proxyConfigSvc        *configservice.Service
+	proxyServerSvc        *server.Service
+	proxyStatSvc          *statsservice.Service
+	routeSvc              *routeservice.Service
+	routeAuthSvc          *authservice.Service
+	routeMethodSvc        *methodservice.Service
 }
 
-func (a *App) setupServices(_ context.Context) error {
-	a.services = &Services{}
-	a.services.RouteSvc = routeservice.New(routeservice.ServiceParams{
-		RouteRepo: a.repos.RouteRepo, MethodRepo: a.repos.RouteMethodRepo,
-		DeploymentRepo: a.repos.DeploymentRepo,
-	}, a.logger)
-	a.services.RouteMethodSvc = routemethodservice.New(routemethodservice.ServiceParams{
-		RouteRepo: a.repos.RouteRepo, MethodRepo: a.repos.RouteMethodRepo,
-	}, a.logger)
-	a.services.RouteAuthSvc = routeauthservice.New(routeauthservice.ServiceParams{
-		UOW: uow.New(a.db), Transactor: uow.NewTransactor(a.db),
-	}, a.logger)
-	a.services.AppSvc = appservice.New(appservice.ServiceParams{
-		AppRepo: a.repos.AppRepo, AppVersionRepo: a.repos.AppVersionRepo,
-		ProjectRepo: a.repos.ProjectRepo, DeploymentRepo: a.repos.DeploymentRepo,
-	}, a.logger)
-	a.services.ObjectSvc = objectservice.New(objectservice.ServiceParams{
-		Manager: a.artifactManager, ObjectRepo: a.repos.ObjectRepo,
-		AppVersionRepo: a.repos.AppVersionRepo,
-	}, a.logger)
-	a.services.DeploymentSvc = deploymentservice.New(deploymentservice.ServiceParams{
-		DeploymentRepo: a.repos.DeploymentRepo, AppRepo: a.repos.AppRepo,
-		RevisionRepo: a.repos.RevisionRepo, ObjectRepo: a.repos.ObjectRepo,
-		AppVersionRepo: a.repos.AppVersionRepo, Runtime: a.runtime,
-	}, a.logger)
-	a.services.ProxyConfigSvc = configservice.New(a.proxyServer, a.repos.ProxyConfigRepo, a.logger)
-	a.services.ProxyStatsSvc = statsservice.New(a.repos.ProxyStatsRepo, a.statsCollector, a.logger)
-	a.services.ProxyServerSvc = serverservice.New(a.proxyServer, a.materialProvider, a.repos.ProxyConfigRepo, a.logger)
-	return nil
-}
+func (a *App) setupServices() (serviceComponents, error) {
+	components := serviceComponents{}
+	var err error
 
-func (a *App) configureRebuilder() proxy.Rebuilder {
-	rebuilder := proxy.NewRebuilder(a.repos.RouteRepo, a.proxyServer.PipelineFactory(), a.proxyServer.PipelineAuthenticator())
-	a.services.RouteSvc.ConfigureRebuilder(rebuilder)
-	a.services.RouteMethodSvc.ConfigureRebuilder(rebuilder)
-	a.services.RouteAuthSvc.ConfigureRebuilder(rebuilder)
-	a.services.DeploymentSvc.ConfigureRebuilder(rebuilder)
-	return rebuilder
+	components.appSvc, err = appservice.New(appservice.ServiceParams{
+		Uow:        a.database.uow,
+		Transactor: a.database.transactor,
+	}, a.logger)
+	if err != nil {
+		a.logger.Error("failed to create app service", zap.Error(err))
+		return serviceComponents{}, fmt.Errorf("failed to create app service: %w", err)
+	}
+
+	components.appVersionSvc, err = versionservice.New(versionservice.ServiceParams{
+		Uow:        a.database.uow,
+		Transactor: a.database.transactor,
+	}, a.logger)
+	if err != nil {
+		a.logger.Error("failed to create app version service", zap.Error(err))
+		return serviceComponents{}, fmt.Errorf("failed to create app version service: %w", err)
+	}
+
+	components.deploymentSvc, err = deploymentservice.New(deploymentservice.ServiceParams{
+		Runtime:    a.runtime,
+		Uow:        a.database.uow,
+		Transactor: a.database.transactor,
+	}, a.logger)
+	if err != nil {
+		a.logger.Error("failed to create deployment service", zap.Error(err))
+		return serviceComponents{}, fmt.Errorf("failed to create deployment service: %w", err)
+	}
+
+	components.deploymentRevisionSvc, err = revisionservice.New(a.database.uow, a.logger)
+	if err != nil {
+		a.logger.Error("failed to create deployment revision service", zap.Error(err))
+		return serviceComponents{}, fmt.Errorf("failed to create deployment revision service: %w", err)
+	}
+
+	components.cryptoMaterialSvc, err = materialservice.New(a.database.uow, a.storage.materialManager, a.logger)
+	if err != nil {
+		a.logger.Error("failed to create crypto material service", zap.Error(err))
+		return serviceComponents{}, fmt.Errorf("failed to create crypto material service: %w", err)
+	}
+
+	components.artifactObjectSvc, err = objectservice.New(objectservice.ServiceParams{
+		Uow:        a.database.uow,
+		Transactor: a.database.transactor,
+		Manager:    a.storage.artifactManager,
+	}, a.logger)
+	if err != nil {
+		a.logger.Error("failed to create artifact object service", zap.Error(err))
+		return serviceComponents{}, fmt.Errorf("failed to create artifact object service: %w", err)
+	}
+
+	components.projectSvc, err = projectservice.New(projectservice.ServiceParams{
+		Uow:        a.database.uow,
+		Transactor: a.database.transactor,
+	}, a.logger)
+	if err != nil {
+		a.logger.Error("failed to create project service", zap.Error(err))
+		return serviceComponents{}, fmt.Errorf("failed to create project service: %w", err)
+	}
+
+	components.proxyConfigSvc, err = configservice.New(configservice.ServiceParams{
+		Uow:        a.database.uow,
+		Transactor: a.database.transactor,
+	}, a.logger)
+	if err != nil {
+		a.logger.Error("failed to create proxy config service", zap.Error(err))
+		return serviceComponents{}, fmt.Errorf("failed to create proxy config service: %w", err)
+	}
+
+	components.proxyServerSvc, err = server.New(a.storage.materialProvider, a.database.uow, a.logger)
+	if err != nil {
+		a.logger.Error("failed to create proxy server service", zap.Error(err))
+		return serviceComponents{}, fmt.Errorf("failed to create proxy server service: %w", err)
+	}
+
+	components.proxyStatSvc, err = statsservice.New(a.database.uow, a.logger)
+	if err != nil {
+		a.logger.Error("failed to create proxy stats service", zap.Error(err))
+		return serviceComponents{}, fmt.Errorf("failed to create proxy stats service: %w", err)
+	}
+
+	components.routeSvc, err = routeservice.New(routeservice.ServiceParams{
+		Uow:        a.database.uow,
+		Transactor: a.database.transactor,
+	}, a.logger)
+	if err != nil {
+		a.logger.Error("failed to create route service", zap.Error(err))
+		return serviceComponents{}, fmt.Errorf("failed to create route service: %w", err)
+	}
+
+	components.routeAuthSvc, err = authservice.New(authservice.ServiceParams{
+		Uow:        a.database.uow,
+		Transactor: a.database.transactor,
+	}, a.logger)
+	if err != nil {
+		a.logger.Error("failed to create route auth service", zap.Error(err))
+		return serviceComponents{}, fmt.Errorf("failed to create route auth service: %w", err)
+	}
+
+	components.routeMethodSvc, err = methodservice.New(methodservice.ServiceParams{
+		Uow:        a.database.uow,
+		Transactor: a.database.transactor,
+	}, a.logger)
+	if err != nil {
+		a.logger.Error("failed to create route method service", zap.Error(err))
+		return serviceComponents{}, fmt.Errorf("failed to create route method service: %w", err)
+	}
+	return components, nil
 }

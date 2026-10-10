@@ -25,7 +25,7 @@ import (
 	"sync"
 	"time"
 
-	auditrepo "github.com/mikhail5545/wasmforge/internal/database/auth/audit"
+	"github.com/mikhail5545/wasmforge/internal/database/uow"
 	configmodel "github.com/mikhail5545/wasmforge/internal/models/proxy/config"
 	"github.com/mikhail5545/wasmforge/internal/proxy"
 	"github.com/mikhail5545/wasmforge/internal/proxy/pipeline"
@@ -46,6 +46,14 @@ type Server struct {
 	lastAddr        string
 }
 
+type Params struct {
+	Runtime   core.Runtime
+	Observer  proxy.RequestObserver
+	Uow       uow.UnitOfWork
+	Validator token.Validator
+	Issuer    token.Issuer
+}
+
 func (s *Server) HTTPServerInstance() *http.Server {
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -64,31 +72,25 @@ func (s *Server) ConfigureDeployments(plans proxy.RoutePlanBuilder, bodyLimit in
 	s.pipelineFactory = proxy.NewPipelineFactory(s.director, plans, bodyLimit, logger, s.observer)
 }
 
-func New(_ context.Context, runtime core.Runtime, observer proxy.RequestObserver, logger *zap.Logger) (*Server, error) {
+func New(_ context.Context, params Params, logger *zap.Logger) (*Server, error) {
 	if logger == nil {
 		logger = zap.NewNop()
 	}
 	director := proxy.NewDirector()
-	return &Server{
-		rt:       runtime,
-		director: director,
-		observer: observer,
-		logger:   logger.With(zap.String("component", "proxy_server")),
-	}, nil
-}
 
-func (s *Server) ConfigureAuth(
-	configRepo pipeline.AuthConfigRepository,
-	validator token.Validator,
-	issuer token.Issuer,
-	auditRepo auditrepo.Repository,
-) {
-	s.pipelineAuth = pipeline.NewAuthenticator(pipeline.AuthenticatorParams{
-		ConfigRepo: configRepo,
-		Validator:  validator,
-		Issuer:     issuer,
-		AuditRepo:  auditRepo,
-	}, s.logger)
+	pipelineAuth := pipeline.NewAuthenticator(pipeline.AuthenticatorParams{
+		Validator: params.Validator,
+		Issuer:    params.Issuer,
+		Uow:       params.Uow,
+	}, logger)
+
+	return &Server{
+		rt:           params.Runtime,
+		director:     director,
+		observer:     params.Observer,
+		logger:       logger.With(zap.String("component", "proxy_server")),
+		pipelineAuth: pipelineAuth,
+	}, nil
 }
 
 func (s *Server) Start(cfg *configmodel.Config, tlsCfg *tls.Config, ready chan<- error) {

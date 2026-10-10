@@ -60,7 +60,7 @@ func (s *ObjectStore) Put(_ context.Context, data core.PutObjectData) (core.Obje
 	if err := os.MkdirAll(filepath.Dir(path), 0755); err != nil {
 		return core.ObjectInfo{}, fmt.Errorf("failed to create object directory: %w", err)
 	}
-	dest, err := os.Create(data.Ref.Key)
+	dest, err := os.Create(path)
 	if err != nil {
 		return core.ObjectInfo{}, err
 	}

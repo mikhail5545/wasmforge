@@ -42,18 +42,29 @@ type Service struct {
 }
 
 type ServiceParams struct {
-	Server     *server.Server
 	Uow        uow.UnitOfWork
 	Transactor uow.Transactor
 }
 
-func New(params ServiceParams, logger *zap.Logger) *Service {
+func (s *Service) SetServer(srv *server.Server) {
+	s.server = srv
+}
+
+func New(params ServiceParams, logger *zap.Logger) (*Service, error) {
+	if params.Uow == nil {
+		return nil, fmt.Errorf("unit of work is required")
+	}
+	if params.Transactor == nil {
+		return nil, fmt.Errorf("transactor is required")
+	}
+	if logger == nil {
+		return nil, fmt.Errorf("logger is required")
+	}
 	return &Service{
-		server:     params.Server,
 		uow:        params.Uow,
 		transactor: params.Transactor,
-		logger:     logger.With(zap.String("component", "proxy_config_service")),
-	}
+		logger:     logger.Named("proxy-config-service"),
+	}, nil
 }
 
 func (s *Service) Init(ctx context.Context) error {

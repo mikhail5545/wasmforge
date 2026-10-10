@@ -33,11 +33,17 @@ type Service struct {
 	logger *zap.Logger
 }
 
-func New(uow uow.UnitOfWork, logger *zap.Logger) *Service {
+func New(uow uow.UnitOfWork, logger *zap.Logger) (*Service, error) {
+	if uow == nil {
+		return nil, fmt.Errorf("unit of work is required")
+	}
+	if logger == nil {
+		return nil, fmt.Errorf("logger is required")
+	}
 	return &Service{
 		uow:    uow,
 		logger: logger.Named("deployment-revision-service"),
-	}
+	}, nil
 }
 
 func (s *Service) Get(ctx context.Context, cmd GetCommand) (*revisionmodel.DeploymentRevision, error) {

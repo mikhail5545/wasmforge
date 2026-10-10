@@ -94,11 +94,8 @@ func (r *repository) count(ctx context.Context, f *filter) (int64, error) {
 }
 
 func (r *repository) setStatus(ctx context.Context, f *filter, status objectmodel.Status) error {
-	if !f.ForceBatch && !f.hasSingleID() {
+	if !f.hasSingleID() {
 		return fmt.Errorf("exactly one identifying filter must be specified")
-	}
-	if f.ForceBatch && !f.hasAnyID() {
-		return fmt.Errorf("at least one identifying filter must be specified for batch operations")
 	}
 
 	db := r.db.WithContext(ctx).Model(&objectmodel.ArtifactObject{})
@@ -115,11 +112,8 @@ func (r *repository) setStatus(ctx context.Context, f *filter, status objectmode
 }
 
 func (r *repository) delete(ctx context.Context, f *filter) error {
-	if !f.ForceBatch && !f.hasSingleID() {
+	if !f.hasSingleID() {
 		return fmt.Errorf("exactly one identifying filter must be specified")
-	}
-	if f.ForceBatch && !f.hasAnyID() {
-		return fmt.Errorf("at least one identifying filter must be specified for batch operations")
 	}
 
 	db := r.db.WithContext(ctx).Model(&objectmodel.ArtifactObject{})

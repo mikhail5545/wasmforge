@@ -39,20 +39,26 @@ type Service struct {
 }
 
 type ServiceParams struct {
-	Rebuilder  proxy.Rebuilder
 	Uow        uow.UnitOfWork
 	Transactor uow.Transactor
 }
 
-func (s *Service) ConfigureRebuilder(rebuilder proxy.Rebuilder) { s.rebuilder = rebuilder }
+func (s *Service) SetRebuilder(rebuilder proxy.Rebuilder) {
+	s.rebuilder = rebuilder
+}
 
-func New(params ServiceParams, logger *zap.Logger) *Service {
+func New(params ServiceParams, logger *zap.Logger) (*Service, error) {
+	if params.Uow == nil {
+		return nil, fmt.Errorf("unit of work is required")
+	}
+	if params.Transactor == nil {
+		return nil, fmt.Errorf("transactor is required")
+	}
 	return &Service{
-		rebuilder:  params.Rebuilder,
 		uow:        params.Uow,
 		transactor: params.Transactor,
 		logger:     logger.Named("route-service"),
-	}
+	}, nil
 }
 
 func (s *Service) Get(ctx context.Context, cmd GetCommand) (*routemodel.Route, error) {

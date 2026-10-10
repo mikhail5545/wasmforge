@@ -38,12 +38,21 @@ type Service struct {
 	logger  *zap.Logger
 }
 
-func New(uow uow.UnitOfWork, manager materials.Manager, logger *zap.Logger) *Service {
+func New(uow uow.UnitOfWork, manager materials.Manager, logger *zap.Logger) (*Service, error) {
+	if uow == nil {
+		return nil, fmt.Errorf("unit of work is required")
+	}
+	if manager == nil {
+		return nil, fmt.Errorf("manager is required")
+	}
+	if logger == nil {
+		return nil, fmt.Errorf("logger is required")
+	}
 	return &Service{
 		uow:     uow,
 		manager: manager,
 		logger:  logger.Named("crypto-material-service"),
-	}
+	}, nil
 }
 
 func (s *Service) Get(ctx context.Context, cmd GetCommand) (*materialmodel.CryptoMaterial, error) {

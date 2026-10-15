@@ -84,7 +84,8 @@ func (r *router) register(e *echo.Group) {
 	r.registerProxy(e)
 	r.registerRouteRoutes(e)
 	r.registerAppVersionRoutes(e)
-	r.registerAppVersionRoutes(e)
+	r.registerDeploymentRoutes(e)
+	r.registerProjectRoutes(e)
 }
 
 func (r *router) registerAppVersionRoutes(e *echo.Group) {

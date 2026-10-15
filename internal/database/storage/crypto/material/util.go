@@ -32,19 +32,19 @@ func applyPreloads(db *gorm.DB, f *filter) *gorm.DB {
 
 func applyFilters(db *gorm.DB, filter *filter) *gorm.DB {
 	if len(filter.IDs) > 0 {
-		db = db.Where("id IN ?", filter.IDs)
+		db = db.Where("crypto_materials.id IN ?", filter.IDs)
 	}
 	if len(filter.KeyIDs) > 0 {
-		db = db.Where("key_id IS NOT NULL AND key_id IN ?", filter.KeyIDs)
+		db = db.Where("crypto_materials.key_id IS NOT NULL AND crypto_materials.key_id IN ?", filter.KeyIDs)
 	}
 	if len(filter.ProjectIDs) > 0 {
-		db = db.Where("project_id IN ?", filter.ProjectIDs)
+		db = db.Where("crypto_materials.project_id IN ?", filter.ProjectIDs)
 	}
 	if filter.Encrypted != nil {
-		db = db.Where("encrypted = ?", *filter.Encrypted)
+		db = db.Where("crypto_materials.encrypted = ?", *filter.Encrypted)
 	}
 	if filter.HasPrivateMaterial != nil {
-		db = db.Where("private_material = ?", *filter.HasPrivateMaterial)
+		db = db.Where("crypto_materials.has_private_material = ?", *filter.HasPrivateMaterial)
 	}
 	if len(filter.ProjectSlugs) > 0 {
 		db = db.Joins("JOIN projects ON projects.id = crypto_materials.project_id").Where("projects.slug IN ?", filter.ProjectSlugs)

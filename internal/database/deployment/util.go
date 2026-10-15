@@ -31,25 +31,25 @@ func applyPreloads(db *gorm.DB, f *filter) *gorm.DB {
 
 func applyFilters(db *gorm.DB, f *filter) *gorm.DB {
 	if len(f.IDs) > 0 {
-		db = db.Where("id IN ?", f.IDs)
+		db = db.Where("deployments.id IN ?", f.IDs)
 	}
 	if len(f.AppIDs) > 0 {
-		db = db.Where("app_id IN ?", f.AppIDs)
+		db = db.Where("deployments.app_id IN ?", f.AppIDs)
 	}
 	if len(f.RouteIDs) > 0 {
-		db = db.Where("route_id IN ?", f.RouteIDs)
+		db = db.Where("deployments.route_id IN ?", f.RouteIDs)
 	}
 	if len(f.AppVersionIDs) > 0 {
-		db = db.Where("app_version_id IN ?", f.AppVersionIDs)
+		db = db.Where("deployments.app_version_id IN ?", f.AppVersionIDs)
 	}
 	if len(f.ExecutionPhases) > 0 {
-		db = db.Where("execution_phase IN ?", f.ExecutionPhases)
+		db = db.Where("deployments.execution_phase IN ?", f.ExecutionPhases)
 	}
 	if len(f.FailurePolicies) > 0 {
-		db = db.Where("failure_policy IN ?", f.FailurePolicies)
+		db = db.Where("deployments.failure_policy IN ?", f.FailurePolicies)
 	}
 	if f.Enabled != nil {
-		db = db.Where("enabled = ?", *f.Enabled)
+		db = db.Where("deployments.enabled = ?", *f.Enabled)
 	}
 	if len(f.ProjectIDs) > 0 {
 		db = db.Joins("JOIN apps ON deployments.app_id = apps.id").Where("apps.project_id IN ?", f.ProjectIDs)

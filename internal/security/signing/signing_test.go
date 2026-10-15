@@ -46,6 +46,8 @@ func (m *gcpMock) AsymmetricSign(_ context.Context, r *kmspb.AsymmetricSignReque
 	return m.sign(r)
 }
 
+func (m *gcpMock) Close() error { return nil }
+
 func TestAWSRoundTrip(t *testing.T) {
 	rsaKey, err := rsa.GenerateKey(rand.Reader, 2048)
 	if err != nil {

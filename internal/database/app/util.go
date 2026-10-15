@@ -29,21 +29,21 @@ func applyStatuses(db *gorm.DB, f *filter) *gorm.DB {
 	if slices.Contains(f.Statuses, appmodel.StatusArchived) {
 		db = db.Unscoped()
 	}
-	return db.Where("status IN ?", f.Statuses)
+	return db.Where("apps.status IN ?", f.Statuses)
 }
 
 func applyFilters(db *gorm.DB, f *filter) *gorm.DB {
 	if len(f.IDs) > 0 {
-		db = db.Where("id IN ?", f.IDs)
+		db = db.Where("apps.id IN ?", f.IDs)
 	}
 	if len(f.Slugs) > 0 {
-		db = db.Where("slug IN ?", f.Slugs)
+		db = db.Where("apps.slug IN ?", f.Slugs)
 	}
 	if len(f.Types) > 0 {
-		db = db.Where("type IN ?", f.Types)
+		db = db.Where("apps.type IN ?", f.Types)
 	}
 	if len(f.ProjectIDs) > 0 {
-		db = db.Where("project_id IN ?", f.ProjectIDs)
+		db = db.Where("apps.project_id IN ?", f.ProjectIDs)
 	}
 	if len(f.ProjectSlugs) > 0 {
 		db = db.Joins("JOIN projects ON apps.project_id = projects.id").Where("projects.slug IN ?", f.ProjectSlugs)

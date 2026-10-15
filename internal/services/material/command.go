@@ -81,7 +81,7 @@ func (c ListCommand) Validate() error {
 		validation.Field(&c.ProjectID, validation.By(validationutil.ValidateUUIDv7), validation.When(
 			c.ProjectSlug == nil, validation.Required,
 		)),
-		validation.Field(&c.ProjectSlug, validation.Length(2, 150), validation.By(validationutil.ValidateUUIDv7), validation.When(
+		validation.Field(&c.ProjectSlug, validation.Length(2, 150), validation.By(validationutil.ValidateSlug), validation.When(
 			c.ProjectID == nil, validation.Required,
 		)),
 		validation.Field(&c.KeyIDs, validation.Each(validation.Length(3, 300))),

@@ -90,7 +90,6 @@ type (
 		Uow         uow.UnitOfWork
 		Transactor  uow.Transactor
 		ObjectStore core.ObjectStore
-		Compiler    runtimecore.Runtime
 	}
 )
 
@@ -100,6 +99,7 @@ type Manager interface {
 	UploadFromBytes(ctx context.Context, params UploadFromBytesParams) (ObjectInfo, error)
 	Upload(ctx context.Context, params UploadParams) (ObjectInfo, error)
 	Delete(ctx context.Context, id uuid.UUID) error
+	SetCompiler(compiler runtimecore.Runtime)
 }
 
 type manager struct {
@@ -111,6 +111,8 @@ type manager struct {
 	logger      *zap.Logger
 }
 
+// NewManager creates a new artifacts manager. After initialization, SetCompiler MUST be called to configure compileler, otherwise
+// validation of the incoming artifacts will fail.
 func NewManager(cfg Config, params ManagerParams, logger *zap.Logger) (Manager, error) {
 	if params.Uow == nil {
 		return nil, errors.New("unit of work is required")
@@ -121,17 +123,18 @@ func NewManager(cfg Config, params ManagerParams, logger *zap.Logger) (Manager, 
 	if params.ObjectStore == nil {
 		return nil, errors.New("object store is required")
 	}
-	if params.Compiler == nil {
-		return nil, errors.New("module compiler is required")
-	}
 	return &manager{
 		cfg:         cfg,
-		validator:   NewValidator(params.Compiler, logger),
+		validator:   NewValidator(logger),
 		uow:         params.Uow,
 		transactor:  params.Transactor,
 		objectStore: params.ObjectStore,
 		logger:      logger.Named("storage-artefacts-manager"),
 	}, nil
+}
+
+func (m *manager) SetCompiler(compiler runtimecore.Runtime) {
+	m.validator.compiler = compiler
 }
 
 func (m *manager) UploadFromMultipart(ctx context.Context, params UploadFromMultipartParams) (ObjectInfo, error) {

@@ -22,16 +22,16 @@ import (
 
 func applyFilters(db *gorm.DB, f *filter) *gorm.DB {
 	if len(f.IDs) > 0 {
-		db = db.Where("id IN ?", f.IDs)
+		db = db.Where("artifact_objects.id IN ?", f.IDs)
 	}
 	if len(f.ProjectIDs) > 0 {
-		db = db.Where("project_id IN ?", f.ProjectIDs)
+		db = db.Where("artifact_objects.project_id IN ?", f.ProjectIDs)
 	}
 	if len(f.Statuses) > 0 {
-		db = db.Where("status IN ?", f.Statuses)
+		db = db.Where("artifact_objects.status IN ?", f.Statuses)
 	}
 	if len(f.ProjectSlugs) > 0 {
-		db = db.Joins("JOIN projects ON projects.id = objects.project_id").
+		db = db.Joins("JOIN projects ON projects.id = artifact_objects.project_id").
 			Where("projects.slug IN ?", f.ProjectSlugs)
 	}
 	return db

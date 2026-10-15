@@ -85,19 +85,12 @@ func (a *App) Init(ctx context.Context) error {
 		}
 		a.encryption = encryptionService
 
-		objectStore, err := a.setupObjectStore(ctx, a.cfg)
+		storage, err := a.setupStorage(ctx, a.cfg)
 		if err != nil {
-			a.logger.Error("failed to setup object store", zap.Error(err))
-			return fmt.Errorf("failed to setup object store: %w", err)
+			a.logger.Error("failed ot setup storage", zap.Error(err))
+			return fmt.Errorf("failed to setup storage: %w", err)
 		}
-		a.storage.objectStore = objectStore
-		artifactsProvider, artifactsManager, err := a.setupArtifacts(a.cfg)
-		if err != nil {
-			a.logger.Error("failed to setup artifacts", zap.Error(err))
-			return fmt.Errorf("failed to setup artifacts: %w", err)
-		}
-		a.storage.artifactProvider = artifactsProvider
-		a.storage.artifactManager = artifactsManager
+		a.storage = storage
 
 		runtime, err := wasm.New(ctx, a.storage.artifactProvider, wasm.Config{EnableLegacyEnv: false}, a.logger)
 		if err != nil {
@@ -106,14 +99,7 @@ func (a *App) Init(ctx context.Context) error {
 		}
 		a.runtime = runtime
 
-		// materials depend on the runtime
-		materialsProvider, materialsManager, err := a.setupMaterials(a.cfg)
-		if err != nil {
-			a.logger.Error("failed to setup materials", zap.Error(err))
-			return fmt.Errorf("failed to setup materials: %w", err)
-		}
-		a.storage.materialProvider = materialsProvider
-		a.storage.materialManager = materialsManager
+		a.storage.artifactManager.SetCompiler(a.runtime)
 
 		services, err := a.setupServices()
 		if err != nil {

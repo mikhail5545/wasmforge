@@ -40,7 +40,7 @@ type Databased interface {
 }
 
 func New() (*gorm.DB, error) {
-	db, err := gorm.Open(sqlite.Open("wasmforge.db?_journal_mode=WAL&_busy_timeout=5000&_sync=NORMAL"), &gorm.Config{})
+	db, err := gorm.Open(sqlite.Open("wasmforge.sqlite?_journal_mode=WAL&_busy_timeout=5000&_sync=NORMAL"), &gorm.Config{})
 	if err != nil {
 		return nil, fmt.Errorf("failed to connect to database: %v", err)
 	}

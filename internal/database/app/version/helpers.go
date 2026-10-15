@@ -55,7 +55,7 @@ func (r *repository) list(ctx context.Context, f *filter) ([]*versionmodel.AppVe
 		PageToken:      f.PageToken,
 		OrderField:     f.OrderField.String(),
 		OrderDirection: f.OrderDirection,
-		TableName:      (&versionmodel.AppVersion{}).TableName(),
+		TableName:      (*versionmodel.AppVersion)(nil).TableName(),
 	})
 	if err != nil {
 		return nil, "", err

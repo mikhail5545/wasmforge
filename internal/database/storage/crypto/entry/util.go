@@ -22,19 +22,19 @@ import (
 
 func applyFilters(db *gorm.DB, filter *filter) *gorm.DB {
 	if len(filter.IDs) > 0 {
-		db = db.Where("id IN ?", filter.IDs)
+		db = db.Where("crypto_material_entries.id IN ?", filter.IDs)
 	}
 	if len(filter.MaterialIDs) > 0 {
-		db = db.Where("material_id IN ?", filter.MaterialIDs)
+		db = db.Where("crypto_material_entries.material_id IN ?", filter.MaterialIDs)
 	}
 	if len(filter.ProjectIDs) > 0 {
-		db = db.Where("project_id IN ?", filter.ProjectIDs)
+		db = db.Where("crypto_material_entries.project_id IN ?", filter.ProjectIDs)
 	}
 	if len(filter.Positions) > 0 {
-		db = db.Where("position IN ?", filter.Positions)
+		db = db.Where("crypto_material_entries.position IN ?", filter.Positions)
 	}
 	if filter.IsCA != nil {
-		db = db.Where("is_ca = ?", *filter.IsCA)
+		db = db.Where("crypto_material_entries.is_ca = ?", *filter.IsCA)
 	}
 	return db
 }

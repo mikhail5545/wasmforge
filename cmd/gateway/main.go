@@ -46,10 +46,12 @@ func main() {
 
 	if err := application.Init(ctx); err != nil {
 		fmt.Printf("failed to initialize app: %v", err)
+		os.Exit(1)
 	}
 
 	if err := application.Start(ctx); err != nil {
 		fmt.Printf("app stopped with error: %v", err)
+		os.Exit(1)
 	}
 }
 

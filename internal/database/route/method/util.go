@@ -19,13 +19,13 @@ import "gorm.io/gorm"
 
 func applyFilters(db *gorm.DB, filter *filter) *gorm.DB {
 	if len(filter.IDs) > 0 {
-		db = db.Where("id IN ?", filter.IDs)
+		db = db.Where("route_methods.id IN ?", filter.IDs)
 	}
 	if len(filter.RouteIDs) > 0 {
-		db = db.Where("route_id IN ?", filter.RouteIDs)
+		db = db.Where("route_methods.route_id IN ?", filter.RouteIDs)
 	}
 	if len(filter.Methods) > 0 {
-		db = db.Where("method IN ?", filter.Methods)
+		db = db.Where("route_methods.method IN ?", filter.Methods)
 	}
 	return db
 }

@@ -38,68 +38,63 @@ type storageComponents struct {
 	materialManager  materials.Manager
 }
 
-func (a *App) setupMaterials(cfg Config) (materials.Provider, materials.Manager, error) {
-	if a.storage.objectStore == nil {
-		return nil, nil, fmt.Errorf("object store is not initialized")
+func (a *App) setupStorage(ctx context.Context, cfg Config) (storageComponents, error) {
+	store, err := a.setupObjectStore(ctx, cfg)
+	if err != nil {
+		a.logger.Error("failed to initialize object store", zap.Error(err))
+		return storageComponents{}, fmt.Errorf("failed to initialize object store: %w", err)
+	}
+	components := storageComponents{
+		objectStore: store,
 	}
 
-	provider, err := materials.NewProvider(materials.ProviderParams{
+	components.materialProvider, err = materials.NewProvider(materials.ProviderParams{
 		Uow:               a.database.uow,
 		Transactor:        a.database.transactor,
-		ObjectStore:       a.storage.objectStore,
+		ObjectStore:       store,
 		EncryptionService: a.encryption,
 	}, a.logger)
 	if err != nil {
 		a.logger.Error("failed to initialize material provider", zap.Error(err))
-		return nil, nil, fmt.Errorf("initialize material provider: %w", err)
+		return storageComponents{}, fmt.Errorf("failed to initialize material provider: %w", err)
 	}
 
-	manager, err := materials.NewManager(materials.Config{
+	components.materialManager, err = materials.NewManager(materials.Config{
 		MaxUploadSizeBytes: cfg.StorageConfig.MaxCryptoMaterialSizeBytes,
 	}, materials.ManagerParams{
 		Uow:               a.database.uow,
 		Transactor:        a.database.transactor,
-		ObjectStore:       a.storage.objectStore,
+		ObjectStore:       store,
 		EncryptionService: a.encryption,
 	}, a.logger)
 	if err != nil {
 		a.logger.Error("failed to initialize material manager", zap.Error(err))
-		return nil, nil, fmt.Errorf("initialize material manager: %w", err)
-	}
-	return provider, manager, nil
-}
-
-func (a *App) setupArtifacts(cfg Config) (artifacts.Provider, artifacts.Manager, error) {
-	if a.storage.objectStore == nil {
-		return nil, nil, fmt.Errorf("object store is not initialized")
-	}
-	if a.runtime == nil {
-		return nil, nil, fmt.Errorf("runtime is not initialized")
+		return storageComponents{}, fmt.Errorf("initialize material manager: %w", err)
 	}
 
-	provider, err := artifacts.NewProvider(artifacts.ProviderParams{
+	components.artifactProvider, err = artifacts.NewProvider(artifacts.ProviderParams{
 		Uow:         a.database.uow,
 		Transactor:  a.database.transactor,
-		ObjectStore: a.storage.objectStore,
+		ObjectStore: store,
 	}, a.logger)
 	if err != nil {
 		a.logger.Error("failed to initialize artifact provider", zap.Error(err))
-		return nil, nil, fmt.Errorf("initialize artifact provider: %w", err)
+		return storageComponents{}, fmt.Errorf("initialize artifact provider: %w", err)
 	}
 
-	manager, err := artifacts.NewManager(artifacts.Config{
+	components.artifactManager, err = artifacts.NewManager(artifacts.Config{
 		MaxUploadSizeBytes: cfg.StorageConfig.MaxArtifactSizeBytes,
 	}, artifacts.ManagerParams{
 		Uow:         a.database.uow,
 		Transactor:  a.database.transactor,
-		ObjectStore: a.storage.objectStore,
-		Compiler:    a.runtime,
+		ObjectStore: store,
 	}, a.logger)
 	if err != nil {
 		a.logger.Error("failed to initialize artifact manager", zap.Error(err))
-		return nil, nil, fmt.Errorf("initialize artifact manager: %w", err)
+		return storageComponents{}, fmt.Errorf("initialize artifact manager: %w", err)
 	}
-	return provider, manager, nil
+
+	return components, nil
 }
 
 func (a *App) setupObjectStore(ctx context.Context, cfg Config) (store core.ObjectStore, err error) {

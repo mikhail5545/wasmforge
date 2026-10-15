@@ -32,16 +32,16 @@ func applyPreloads(db *gorm.DB, f *filter) *gorm.DB {
 
 func applyFilters(db *gorm.DB, filter *filter) *gorm.DB {
 	if len(filter.IDs) > 0 {
-		db = db.Where("id IN ?", filter.IDs)
+		db = db.Where("routes.id IN ?", filter.IDs)
 	}
 	if len(filter.Paths) > 0 {
-		db = db.Where("path IN ?", filter.Paths)
+		db = db.Where("routes.path IN ?", filter.Paths)
 	}
 	if len(filter.TargetURLs) > 0 {
-		db = db.Where("target_url IN ?", filter.TargetURLs)
+		db = db.Where("routes.target_url IN ?", filter.TargetURLs)
 	}
 	if filter.Enabled != nil {
-		db = db.Where("enabled = ?", *filter.Enabled)
+		db = db.Where("routes.enabled = ?", *filter.Enabled)
 	}
 	return db
 }

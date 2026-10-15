@@ -22,16 +22,16 @@ import (
 
 func applyFilters(db *gorm.DB, f *filter) *gorm.DB {
 	if len(f.IDs) > 0 {
-		db = db.Where("id IN ?", f.IDs)
+		db = db.Where("deployment_revisions.id IN ?", f.IDs)
 	}
 	if len(f.DeploymentIDs) > 0 {
-		db = db.Where("deployment_id IN ?", f.DeploymentIDs)
+		db = db.Where("deployment_revisions.deployment_id IN ?", f.DeploymentIDs)
 	}
 	if len(f.Actions) > 0 {
-		db = db.Where("action IN ?", f.Actions)
+		db = db.Where("deployment_revisions.action IN ?", f.Actions)
 	}
 	if len(f.Numbers) > 0 {
-		db = db.Where("number IN ?", f.Numbers)
+		db = db.Where("deployment_revisions.number IN ?", f.Numbers)
 	}
 	return db
 }

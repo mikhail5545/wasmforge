@@ -29,15 +29,15 @@ func applyStatusFilters(db *gorm.DB, f *filter) *gorm.DB {
 	if slices.Contains(f.Statuses, projectmodel.StatusArchived) {
 		db = db.Unscoped()
 	}
-	return db.Model(&projectmodel.Project{}).Where("status IN ?", f.Statuses)
+	return db.Model(&projectmodel.Project{}).Where("projects.status IN ?", f.Statuses)
 }
 
 func applyFilters(db *gorm.DB, f *filter) *gorm.DB {
 	if len(f.IDs) > 0 {
-		db = db.Where("id IN ?", f.IDs)
+		db = db.Where("projects.id IN ?", f.IDs)
 	}
 	if len(f.Slugs) > 0 {
-		db = db.Where("slug IN ?", f.Slugs)
+		db = db.Where("projects.slug IN ?", f.Slugs)
 	}
 	return db
 }

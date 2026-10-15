@@ -61,14 +61,17 @@ type Validator struct {
 	logger   *zap.Logger
 }
 
-func NewValidator(compiler runtimecore.Runtime, logger *zap.Logger) *Validator {
+func NewValidator(logger *zap.Logger) *Validator {
 	return &Validator{
-		compiler: compiler,
-		logger:   logger.Named("storage-artefact-validator"),
+		logger: logger.Named("storage-artefact-validator"),
 	}
 }
 
 func (v *Validator) Validate(ctx context.Context, input ValidationInput) (ValidationResult, error) {
+	if v.compiler == nil {
+		return ValidationResult{}, fmt.Errorf("compiler is not configured")
+	}
+
 	v.logger.Debug("validating artifact", zap.String("name", input.Name), zap.String("sizeHint", fmt.Sprint(input.SizeHint)))
 	bytes, err := io.ReadAll(input.R)
 	if err != nil {

@@ -31,7 +31,7 @@ func New(deps *Dependencies, logger *zap.Logger) *Server {
 			Browse:     false,
 		}),
 		middleware.CORSWithConfig(middleware.CORSConfig{
-			AllowOrigins:     []string{"http://localhost:3000", "http://localhost:8080", "http://localhost:3001"},
+			AllowOrigins:     []string{"http://localhost:3000", "http://localhost:8080", "http://localhost:3001", "http://localhost:5173"},
 			AllowMethods:     []string{http.MethodGet, http.MethodPost, http.MethodPut, http.MethodDelete, http.MethodOptions, http.MethodPatch, http.MethodHead},
 			AllowHeaders:     []string{"Origin", "Content-Type", "Accept", "Authorization"},
 			AllowCredentials: true,
@@ -84,7 +84,7 @@ func New(deps *Dependencies, logger *zap.Logger) *Server {
 
 	return &Server{
 		e:      e,
-		logger: logger.With(zap.String("component", "admin_server")),
+		logger: logger.Named("admin-server"),
 	}
 }
 

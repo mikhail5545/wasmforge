@@ -33,13 +33,13 @@ func applyPreloads(db *gorm.DB, f *filter) *gorm.DB {
 
 func applyFilters(db *gorm.DB, f *filter) *gorm.DB {
 	if len(f.IDs) > 0 {
-		db = db.Where("id IN ?", f.IDs)
+		db = db.Where("app_versions.id IN ?", f.IDs)
 	}
 	if len(f.AppIDs) > 0 {
-		db = db.Where("app_id IN ?", f.AppIDs)
+		db = db.Where("app_versions.app_id IN ?", f.AppIDs)
 	}
 	if len(f.Versions) > 0 {
-		db = db.Where("version IN ?", f.Versions)
+		db = db.Where("app_versions.version IN ?", f.Versions)
 	}
 	return db
 }

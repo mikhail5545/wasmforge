@@ -51,8 +51,24 @@ func applyFilters(db *gorm.DB, f *filter) *gorm.DB {
 	if f.Enabled != nil {
 		db = db.Where("deployments.enabled = ?", *f.Enabled)
 	}
+	return db
+}
+
+func applyRequiredJoins(db *gorm.DB, f *filter) *gorm.DB {
+	if len(f.ProjectSlugs) > 0 || len(f.ProjectIDs) > 0 {
+		db = db.
+			Joins("JOIN apps ON deployments.app_id = apps.id").
+			Joins("JOIN projects ON apps.project_id = projects.id")
+	}
+	return db
+}
+
+func applyJoinFilters(db *gorm.DB, f *filter) *gorm.DB {
+	if len(f.ProjectSlugs) > 0 {
+		db = db.Where("projects.slug IN ?", f.ProjectSlugs)
+	}
 	if len(f.ProjectIDs) > 0 {
-		db = db.Joins("JOIN apps ON deployments.app_id = apps.id").Where("apps.project_id IN ?", f.ProjectIDs)
+		db = db.Where("projects.id IN ?", f.ProjectIDs)
 	}
 	return db
 }

@@ -37,6 +37,7 @@ type (
 		AppIDs        []string `query:"appIds"`
 		RouteIDs      []string `query:"routeIds"`
 		AppVersionIDs []string `query:"appVersionIds"`
+		ProjectSlugs  []string `query:"projectSlugs"`
 
 		ExecutionPhases []deploymentmodel.ExecutionPhase `query:"executionPhases"`
 		FailurePolicies []deploymentmodel.FailurePolicy  `query:"failurePolicies"`
@@ -169,6 +170,7 @@ func (r ListRequest) ToCommand() (deploymentservice.ListCommand, error) {
 		AppIDs:          appIDs,
 		RouteIDs:        routeIDs,
 		AppVersionIDs:   appVersionIDs,
+		ProjectSlugs:    r.ProjectSlugs,
 		ExecutionPhases: r.ExecutionPhases,
 		FailurePolicies: r.FailurePolicies,
 		Enabled:         r.Enabled,

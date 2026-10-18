@@ -60,6 +60,7 @@ func (s *Service) List(ctx context.Context, cmd ListCommand) ([]*deploymentmodel
 		deploymentrepo.WithAppIDs(cmd.AppIDs...),
 		deploymentrepo.WithRouteIDs(cmd.RouteIDs...),
 		deploymentrepo.WithAppVersionIDs(cmd.AppVersionIDs...),
+		deploymentrepo.WithProjectSlugs(cmd.ProjectSlugs...),
 		deploymentrepo.WithExecutionPhases(cmd.ExecutionPhases...),
 		deploymentrepo.WithFailurePolicies(cmd.FailurePolicies...),
 		deploymentrepo.WithOrder(cmd.OrderField, cmd.OrderDirection),

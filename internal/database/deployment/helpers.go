@@ -34,6 +34,8 @@ func (r *repository) get(ctx context.Context, f *filter) (*deployment.Deployment
 	db := r.db.WithContext(ctx).Model(&deployment.Deployment{})
 	db = applyPreloads(db, f)
 	db = applyFilters(db, f)
+	db = applyRequiredJoins(db, f)
+	db = applyJoinFilters(db, f)
 
 	var d deployment.Deployment
 	if err := db.First(&d).Error; err != nil {
@@ -46,11 +48,13 @@ func (r *repository) list(ctx context.Context, f *filter) ([]*deployment.Deploym
 	db := r.db.WithContext(ctx).Model(&deployment.Deployment{})
 	db = applyPreloads(db, f)
 	db = applyFilters(db, f)
+	db = applyRequiredJoins(db, f)
+	db = applyJoinFilters(db, f)
 
 	db, err := pagination.ApplyCursor(db, pagination.ApplyCursorParams{
 		PageSize:       f.PageSize,
 		PageToken:      f.PageToken,
-		TableName:      (&deployment.Deployment{}).TableName(),
+		TableName:      (*deployment.Deployment)(nil).TableName(),
 		OrderField:     f.OrderField.String(),
 		OrderDirection: f.OrderDirection,
 	})
@@ -78,6 +82,8 @@ func (r *repository) unpaginatedList(ctx context.Context, f *filter) ([]*deploym
 	db := r.db.WithContext(ctx).Model(&deployment.Deployment{})
 	db = applyPreloads(db, f)
 	db = applyFilters(db, f)
+	db = applyRequiredJoins(db, f)
+	db = applyJoinFilters(db, f)
 
 	if f.OrderBy != "" {
 		db = db.Order(f.OrderBy)
@@ -95,6 +101,8 @@ func (r *repository) count(ctx context.Context, f *filter) (int64, error) {
 
 	db := r.db.WithContext(ctx).Model(&deployment.Deployment{})
 	db = applyFilters(db, f)
+	db = applyRequiredJoins(db, f)
+	db = applyJoinFilters(db, f)
 
 	if err := db.Count(&count).Error; err != nil {
 		return 0, database.MapGormError(err)

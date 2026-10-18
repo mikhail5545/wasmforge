@@ -30,6 +30,7 @@ type filter struct {
 	RouteIDs      uuid.UUIDs
 	AppVersionIDs uuid.UUIDs
 	ProjectIDs    uuid.UUIDs
+	ProjectSlugs  []string
 
 	ExecutionPhases []deployment.ExecutionPhase
 	FailurePolicies []deployment.FailurePolicy
@@ -72,6 +73,12 @@ func WithRouteIDs(routeIDs ...uuid.UUID) FilterOption {
 func WithProjectIDs(projectIDs ...uuid.UUID) FilterOption {
 	return func(f *filter) {
 		f.ProjectIDs = uuidutil.OmitEmpty(projectIDs)
+	}
+}
+
+func WithProjectSlugs(projectSlugs ...string) FilterOption {
+	return func(f *filter) {
+		f.ProjectSlugs = stringsutil.OmitEmpty(projectSlugs)
 	}
 }
 

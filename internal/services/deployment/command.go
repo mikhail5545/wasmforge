@@ -36,6 +36,7 @@ type (
 		AppIDs        uuid.UUIDs
 		RouteIDs      uuid.UUIDs
 		AppVersionIDs uuid.UUIDs
+		ProjectSlugs  []string
 
 		ExecutionPhases []deploymentmodel.ExecutionPhase
 		FailurePolicies []deploymentmodel.FailurePolicy
@@ -148,6 +149,7 @@ func (c ListCommand) Validate() error {
 		validation.Field(&c.AppIDs, validation.Each(validation.By(validationutil.ValidateUUIDv7))),
 		validation.Field(&c.RouteIDs, validation.Each(validation.By(validationutil.ValidateUUIDv7))),
 		validation.Field(&c.AppVersionIDs, validation.Each(validation.By(validationutil.ValidateUUIDv7))),
+		validation.Field(&c.ProjectSlugs, validation.Each(validationutil.SlugRule(false)...)),
 		validation.Field(&c.ExecutionPhases, validation.Each(validation.In(deploymentmodel.AllExecutionPhases))),
 		validation.Field(&c.FailurePolicies, validation.Each(validation.In(deploymentmodel.AllFailurePolicies))),
 		validation.Field(&c.OrderField, validation.Required, validation.In(

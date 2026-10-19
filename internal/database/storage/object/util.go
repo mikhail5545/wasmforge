@@ -16,7 +16,10 @@
 package object
 
 import (
+	"strings"
+
 	objectmodel "github.com/mikhail5545/wasmforge/internal/models/storage/object"
+	stringsutil "github.com/mikhail5545/wasmforge/internal/util/strings"
 	"gorm.io/gorm"
 )
 
@@ -35,6 +38,15 @@ func applyFilters(db *gorm.DB, f *filter) *gorm.DB {
 			Where("projects.slug IN ?", f.ProjectSlugs)
 	}
 	return db
+}
+
+func applySearch(db *gorm.DB, f *filter, escaper *strings.Replacer) *gorm.DB {
+	if f.Search == "" {
+		return db
+	}
+	pattern := stringsutil.ContainsPattern(f.Search, escaper)
+
+	return db.Where("artifact_objects.name LIKE ? ESCAPE '!'", pattern)
 }
 
 func getCursorValue(obj *objectmodel.ArtifactObject, field objectmodel.OrderField) any {

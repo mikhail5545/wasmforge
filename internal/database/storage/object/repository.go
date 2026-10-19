@@ -17,6 +17,7 @@ package object
 
 import (
 	"context"
+	"strings"
 
 	"github.com/google/uuid"
 	"github.com/mikhail5545/wasmforge/internal/database"
@@ -26,9 +27,6 @@ import (
 )
 
 type Repository interface {
-	DB() *gorm.DB
-	WithTx(databased database.Databased) Repository
-	Transaction(ctx context.Context, fn func(repository Repository) error) error
 	Get(ctx context.Context, opt ...FilterOption) (*objectmodel.ArtifactObject, error)
 	List(ctx context.Context, opt ...FilterOption) ([]*objectmodel.ArtifactObject, string, error)
 	Count(ctx context.Context, opt ...FilterOption) (int64, error)
@@ -40,25 +38,12 @@ type Repository interface {
 }
 
 type repository struct {
-	db *gorm.DB
+	db          *gorm.DB
+	likeEscaper *strings.Replacer
 }
 
-func New(db *gorm.DB) Repository {
-	return &repository{db: db}
-}
-
-func (r *repository) DB() *gorm.DB {
-	return r.db
-}
-
-func (r *repository) WithTx(databased database.Databased) Repository {
-	return &repository{db: databased.DB()}
-}
-
-func (r *repository) Transaction(ctx context.Context, fn func(repository Repository) error) error {
-	return r.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
-		return fn(New(tx))
-	})
+func New(db *gorm.DB, likeEscaper *strings.Replacer) Repository {
+	return &repository{db: db, likeEscaper: likeEscaper}
 }
 
 func (r *repository) Get(ctx context.Context, opt ...FilterOption) (*objectmodel.ArtifactObject, error) {

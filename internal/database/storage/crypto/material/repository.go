@@ -17,16 +17,13 @@ package material
 
 import (
 	"context"
+	"strings"
 
-	"github.com/mikhail5545/wasmforge/internal/database"
 	materialmodel "github.com/mikhail5545/wasmforge/internal/models/storage/crypto/material"
 	"gorm.io/gorm"
 )
 
 type Repository interface {
-	DB() *gorm.DB
-	WithTx(databased database.Databased) Repository
-	Transaction(ctx context.Context, fn func(Repository) error) error
 	Get(ctx context.Context, opts ...FilterOption) (*materialmodel.CryptoMaterial, error)
 	List(ctx context.Context, opts ...FilterOption) ([]*materialmodel.CryptoMaterial, string, error)
 	UnpaginatedList(ctx context.Context, opts ...FilterOption) ([]*materialmodel.CryptoMaterial, error)
@@ -42,25 +39,12 @@ const (
 )
 
 type repository struct {
-	db *gorm.DB
+	db          *gorm.DB
+	likeEscaper *strings.Replacer
 }
 
-func New(db *gorm.DB) Repository {
-	return &repository{db: db}
-}
-
-func (r *repository) DB() *gorm.DB {
-	return r.db
-}
-
-func (r *repository) WithTx(databased database.Databased) Repository {
-	return &repository{db: databased.DB()}
-}
-
-func (r *repository) Transaction(ctx context.Context, fn func(Repository) error) error {
-	return r.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
-		return fn(New(tx))
-	})
+func New(db *gorm.DB, likeEscaper *strings.Replacer) Repository {
+	return &repository{db: db, likeEscaper: likeEscaper}
 }
 
 func (r *repository) Get(ctx context.Context, opts ...FilterOption) (*materialmodel.CryptoMaterial, error) {

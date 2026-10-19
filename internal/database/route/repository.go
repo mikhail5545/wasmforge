@@ -17,6 +17,7 @@ package route
 
 import (
 	"context"
+	"strings"
 
 	"github.com/google/uuid"
 	"github.com/mikhail5545/wasmforge/internal/database"
@@ -29,9 +30,6 @@ import (
 
 type (
 	Repository interface {
-		DB() *gorm.DB
-		WithTx(databased database.Databased) Repository
-		Transaction(ctx context.Context, fn func(Repository) error) error
 		Get(ctx context.Context, opt ...FilterOption) (*routemodel.Route, error)
 		List(ctx context.Context, opt ...FilterOption) ([]*routemodel.Route, string, error)
 		UnpaginatedList(ctx context.Context, opt ...FilterOption) ([]*routemodel.Route, error)
@@ -48,7 +46,8 @@ type (
 	}
 
 	repository struct {
-		db *gorm.DB
+		db          *gorm.DB
+		likeEscaper *strings.Replacer
 	}
 )
 
@@ -59,22 +58,8 @@ const (
 	PreloadAuthConfig Preload = "AuthConfig"
 )
 
-func New(db *gorm.DB) Repository {
-	return &repository{db: db}
-}
-
-func (r *repository) DB() *gorm.DB {
-	return r.db
-}
-
-func (r *repository) Transaction(ctx context.Context, fn func(Repository) error) error {
-	return r.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
-		return fn(New(tx))
-	})
-}
-
-func (r *repository) WithTx(databased database.Databased) Repository {
-	return &repository{db: databased.DB()}
+func New(db *gorm.DB, likeEscpaer *strings.Replacer) Repository {
+	return &repository{db: db, likeEscaper: likeEscpaer}
 }
 
 func (r *repository) Get(ctx context.Context, opt ...FilterOption) (*routemodel.Route, error) {

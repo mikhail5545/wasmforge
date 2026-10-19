@@ -25,19 +25,16 @@ import (
 )
 
 type filter struct {
-	IDs        uuid.UUIDs
-	Paths      []string
-	TargetURLs []string
-
-	Enabled *bool
-
-	Preloads []Preload
-
+	IDs            uuid.UUIDs
+	Paths          []string
+	TargetURLs     []string
+	Enabled        *bool
+	Preloads       []Preload
+	Search         string
 	OrderField     route.OrderField
 	OrderDirection string
-
-	PageSize  int
-	PageToken string
+	PageSize       int
+	PageToken      string
 }
 
 type FilterOption func(*filter)
@@ -83,6 +80,14 @@ func WithPagination(pageSize int, pageToken string) FilterOption {
 	return func(f *filter) {
 		f.PageSize = pageSize
 		f.PageToken = pageToken
+	}
+}
+
+// WithSearch sets the search term for filtering routes based on their path or target URL.
+// Exclusive to list operations.
+func WithSearch(search string) FilterOption {
+	return func(f *filter) {
+		f.Search = strings.TrimSpace(search)
 	}
 }
 

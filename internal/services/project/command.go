@@ -30,10 +30,10 @@ type (
 	}
 
 	ListCommand struct {
-		IDs      uuid.UUIDs
-		Slugs    []string
-		Statuses []projectmodel.Status
-
+		IDs            uuid.UUIDs
+		Slugs          []string
+		Statuses       []projectmodel.Status
+		Search         *string
 		OrderField     projectmodel.OrderField
 		OrderDirection string
 
@@ -87,6 +87,7 @@ func (c ListCommand) Validate() error {
 	return validation.ValidateStruct(&c,
 		validation.Field(&c.IDs, validation.Each(validation.By(validationutil.ValidateUUIDv7))),
 		validation.Field(&c.Slugs, validation.Each(validationutil.SlugRule(false)...)),
+		validation.Field(&c.Search, validation.Length(0, 150)),
 		validation.Field(&c.Statuses, validation.Length(0, 2), validation.Each(validation.In(projectmodel.StatusActive, projectmodel.StatusArchived))),
 		validation.Field(&c.OrderField, validation.Required, validation.In(
 			projectmodel.OrderFieldCreatedAt,

@@ -80,6 +80,9 @@ func (s *Service) List(ctx context.Context, cmd ListCommand) ([]*appmodel.App, s
 		apprepo.WithPagination(cmd.PageSize, cmd.PageToken),
 		apprepo.WithOrder(cmd.OrderField, cmd.OrderDirection),
 	}
+	if cmd.Search != nil {
+		opt = append(opt, apprepo.WithSearch(*cmd.Search))
+	}
 
 	apps, nextPageToken, err := s.uow.Apps().List(ctx, opt...)
 	if err != nil {

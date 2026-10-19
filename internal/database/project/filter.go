@@ -25,18 +25,14 @@ import (
 )
 
 type filter struct {
-	IDs   uuid.UUIDs
-	Slugs []string
-
-	Statuses []projectmodel.Status
-
-	ForceBatch bool
-
+	IDs            uuid.UUIDs
+	Slugs          []string
+	Statuses       []projectmodel.Status
+	Search         string
 	OrderField     projectmodel.OrderField
 	OrderDirection string
-
-	PageSize  int
-	PageToken string
+	PageSize       int
+	PageToken      string
 }
 
 type FilterOption func(*filter)
@@ -59,12 +55,6 @@ func WithStatuses(statuses ...projectmodel.Status) FilterOption {
 	}
 }
 
-func WithForceBatch() FilterOption {
-	return func(f *filter) {
-		f.ForceBatch = true
-	}
-}
-
 func WithOrder(field projectmodel.OrderField, direction string) FilterOption {
 	return func(f *filter) {
 		f.OrderField = field
@@ -76,6 +66,14 @@ func WithPagination(pageSize int, pageToken string) FilterOption {
 	return func(f *filter) {
 		f.PageSize = pageSize
 		f.PageToken = pageToken
+	}
+}
+
+// WithSearch sets the search term for filtering projects by name or slug.
+// Exclusive to list operations.
+func WithSearch(search string) FilterOption {
+	return func(f *filter) {
+		f.Search = strings.TrimSpace(search)
 	}
 }
 

@@ -232,7 +232,7 @@ func UUIDRule(required bool) []validation.Rule {
 }
 
 func PathRule(required bool) []validation.Rule {
-	return composeRules(required, validation.By(ValidatePath))
+	return composeRules(required, validation.Length(2, 512), validation.By(ValidatePath))
 }
 
 func WasmFilenameRule(required bool) []validation.Rule {

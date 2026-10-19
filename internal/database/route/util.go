@@ -16,7 +16,10 @@
 package route
 
 import (
+	"strings"
+
 	routemodel "github.com/mikhail5545/wasmforge/internal/models/route"
+	stringsutil "github.com/mikhail5545/wasmforge/internal/util/strings"
 	"gorm.io/gorm"
 )
 
@@ -44,6 +47,19 @@ func applyFilters(db *gorm.DB, filter *filter) *gorm.DB {
 		db = db.Where("routes.enabled = ?", *filter.Enabled)
 	}
 	return db
+}
+
+func applySearch(db *gorm.DB, filter *filter, escaper *strings.Replacer) *gorm.DB {
+	if filter.Search == "" {
+		return db
+	}
+	pattern := stringsutil.ContainsPattern(filter.Search, escaper)
+
+	return db.Where(
+		"(routes.path LIKE ? ESCAPE '!' OR routes.target_url LIKE ? ESCAPE '!')",
+		pattern,
+		pattern,
+	)
 }
 
 func getCursorValue(route *routemodel.Route, field routemodel.OrderField) any {

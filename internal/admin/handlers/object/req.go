@@ -38,6 +38,7 @@ type (
 		ProjectRef     string                 `json:"-" param:"projectRef"`
 		IDs            []string               `query:"ids"`
 		OrderField     objectmodel.OrderField `query:"orderField"`
+		Search         *string                `query:"search"`
 		OrderDirection string                 `query:"orderDirection"`
 		PageSize       int                    `query:"pageSize"`
 		PageToken      string                 `query:"pageToken"`
@@ -94,6 +95,7 @@ func (r ListRequest) ToCommand() (objectservice.ListCommand, error) {
 	}
 	cmd := objectservice.ListCommand{
 		IDs:            ids,
+		Search:         r.Search,
 		OrderField:     r.OrderField,
 		OrderDirection: r.OrderDirection,
 		PageSize:       r.PageSize,

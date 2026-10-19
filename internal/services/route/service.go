@@ -84,14 +84,18 @@ func (s *Service) List(ctx context.Context, cmd ListCommand) ([]*routemodel.Rout
 	if err := cmd.Validate(); err != nil {
 		return nil, "", inerrors.NewValidationError("", err)
 	}
-	routes, token, err := s.uow.Routes().List(ctx,
+	opt := []routerepo.FilterOption{
 		routerepo.WithIDs(cmd.IDs...),
 		routerepo.WithPaths(cmd.Paths...),
 		routerepo.WithTargetURLs(cmd.TargetURLs...),
 		routerepo.WithEnabled(cmd.Enabled),
 		routerepo.WithOrder(cmd.OrderField, cmd.OrderDirection),
 		routerepo.WithPagination(cmd.PageSize, cmd.PageToken),
-	)
+	}
+	if cmd.Search != nil {
+		opt = append(opt, routerepo.WithSearch(*cmd.Search))
+	}
+	routes, token, err := s.uow.Routes().List(ctx, opt...)
 	if err != nil {
 		s.logger.Error("failed to list routes", zap.Error(err))
 		return nil, "", fmt.Errorf("failed to retrieve routes: %w", err)

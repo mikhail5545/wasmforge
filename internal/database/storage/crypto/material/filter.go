@@ -30,13 +30,13 @@ type filter struct {
 	ProjectSlugs []string
 	KeyIDs       []string
 
-	Preloads []Preload
-
+	Preloads           []Preload
+	Search             string
 	Encrypted          *bool
 	HasPrivateMaterial *bool
-
-	OrderField     materialmodel.OrderField
-	OrderDirection string
+	Kinds              []materialmodel.CryptoMaterialKind
+	OrderField         materialmodel.OrderField
+	OrderDirection     string
 
 	PageSize  int
 	PageToken string
@@ -97,6 +97,20 @@ func WithPagination(size int, token string) FilterOption {
 	return func(filter *filter) {
 		filter.PageSize = size
 		filter.PageToken = token
+	}
+}
+
+func WithKinds(kinds ...materialmodel.CryptoMaterialKind) FilterOption {
+	return func(filter *filter) {
+		filter.Kinds = stringsutil.OmitEmpty(kinds)
+	}
+}
+
+// WithSearch sets the search string for filtering crypto materials by name or key_id.
+// Exclusive to list operations.
+func WithSearch(search string) FilterOption {
+	return func(filter *filter) {
+		filter.Search = strings.TrimSpace(search)
 	}
 }
 

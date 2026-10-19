@@ -42,6 +42,7 @@ func (r *repository) get(ctx context.Context, f *filter) (*objectmodel.ArtifactO
 func (r *repository) list(ctx context.Context, f *filter) ([]*objectmodel.ArtifactObject, string, error) {
 	db := r.db.WithContext(ctx).Model(&objectmodel.ArtifactObject{})
 	db = applyFilters(db, f)
+	db = applySearch(db, f, r.likeEscaper)
 	db, err := pagination.ApplyCursor(db, pagination.ApplyCursorParams{
 		PageSize:       f.PageSize,
 		PageToken:      f.PageToken,
@@ -74,6 +75,7 @@ func (r *repository) unpaginatedList(ctx context.Context, f *filter) ([]*objectm
 
 	db := r.db.WithContext(ctx).Model(&objectmodel.ArtifactObject{})
 	db = applyFilters(db, f)
+	db = applySearch(db, f, r.likeEscaper)
 
 	var objects []*objectmodel.ArtifactObject
 	if err := db.Find(&objects).Error; err != nil {

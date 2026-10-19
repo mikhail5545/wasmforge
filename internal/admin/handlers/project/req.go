@@ -37,6 +37,7 @@ type (
 		IDs            []string                `query:"ids"`
 		Slugs          []string                `query:"slugs"`
 		Statuses       []projectmodel.Status   `query:"statuses"`
+		Search         *string                 `query:"search"`
 		OrderField     projectmodel.OrderField `query:"orderField"`
 		OrderDirection string                  `query:"orderDirection"`
 		PageSize       int                     `query:"pageSize"`
@@ -103,6 +104,7 @@ func (r ListRequest) ToCommand() (projectservice.ListCommand, error) {
 		IDs:            ids,
 		Slugs:          r.Slugs,
 		Statuses:       r.Statuses,
+		Search:         r.Search,
 		OrderField:     r.OrderField,
 		OrderDirection: r.OrderDirection,
 		PageSize:       r.PageSize,

@@ -25,22 +25,18 @@ import (
 )
 
 type filter struct {
-	IDs          uuid.UUIDs
-	Slugs        []string
-	ProjectIDs   uuid.UUIDs
-	ProjectSlugs []string
-
-	Statuses []appmodel.Status
-	Types    []appmodel.Type
-	Fields   []string
-
-	ForceBatch bool
-
+	IDs            uuid.UUIDs
+	Slugs          []string
+	ProjectIDs     uuid.UUIDs
+	ProjectSlugs   []string
+	Statuses       []appmodel.Status
+	Types          []appmodel.Type
+	Fields         []string
+	Search         string
 	OrderField     appmodel.OrderField
 	OrderDirection string
-
-	PageSize  int
-	PageToken string
+	PageSize       int
+	PageToken      string
 }
 
 type FilterOption func(*filter)
@@ -81,12 +77,6 @@ func WithTypes(types ...appmodel.Type) FilterOption {
 	}
 }
 
-func WithForceBatch() FilterOption {
-	return func(f *filter) {
-		f.ForceBatch = true
-	}
-}
-
 func WithFields(fields ...string) FilterOption {
 	return func(f *filter) {
 		f.Fields = stringsutil.OmitEmpty(fields)
@@ -104,6 +94,12 @@ func WithPagination(pageSize int, pageToken string) FilterOption {
 	return func(f *filter) {
 		f.PageSize = pageSize
 		f.PageToken = pageToken
+	}
+}
+
+func WithSearch(search string) FilterOption {
+	return func(f *filter) {
+		f.Search = strings.TrimSpace(search)
 	}
 }
 

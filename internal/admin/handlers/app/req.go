@@ -41,6 +41,7 @@ type (
 		Slugs          []string            `query:"slugs" json:"-"`
 		Statuses       []appmodel.Status   `query:"statuses" json:"-"`
 		Types          []appmodel.Type     `query:"types" json:"-"`
+		Search         *string             `query:"search" json:"-"`
 		OrderField     appmodel.OrderField `query:"orderField" json:"-"`
 		OrderDirection string              `query:"orderDirection" json:"-"`
 		PageSize       int                 `query:"pageSize" json:"-"`
@@ -136,6 +137,7 @@ func (r ListRequest) ToCommand() (appservice.ListCommand, error) {
 		Slugs:          r.Slugs,
 		Statuses:       r.Statuses,
 		Types:          r.Types,
+		Search:         r.Search,
 		OrderField:     r.OrderField,
 		OrderDirection: r.OrderDirection,
 		PageSize:       r.PageSize,

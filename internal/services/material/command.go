@@ -34,19 +34,18 @@ type (
 	}
 
 	ListCommand struct {
-		IDs         uuid.UUIDs
-		ProjectID   *uuid.UUID
-		ProjectSlug *string
-		KeyIDs      []string
-
+		IDs                uuid.UUIDs
+		ProjectID          *uuid.UUID
+		ProjectSlug        *string
+		KeyIDs             []string
 		Kinds              []materialmodel.CryptoMaterialKind
 		Encrypted          *bool
 		HasPrivateMaterial *bool
-
-		OrderField     materialmodel.OrderField
-		OrderDirection string
-		PageSize       int
-		PageToken      string
+		Search             *string
+		OrderField         materialmodel.OrderField
+		OrderDirection     string
+		PageSize           int
+		PageToken          string
 	}
 
 	UploadCommand struct {
@@ -84,6 +83,13 @@ func (c ListCommand) Validate() error {
 		validation.Field(&c.ProjectSlug, validation.Length(2, 150), validation.By(validationutil.ValidateSlug), validation.When(
 			c.ProjectID == nil, validation.Required,
 		)),
+		validation.Field(&c.Kinds, validation.Each(validation.In(
+			materialmodel.CryptoMaterialKindKeyPair,
+			materialmodel.CryptoMaterialKindCABundle,
+			materialmodel.CryptoMaterialKindPublicCert,
+			materialmodel.CryptoMaterialKindTrustBundle,
+		))),
+		validation.Field(&c.Search, validation.Length(0, 300)),
 		validation.Field(&c.KeyIDs, validation.Each(validation.Length(3, 300))),
 		validation.Field(&c.OrderField, validation.Required, validation.In(
 			materialmodel.OrderFieldCreatedAt,

@@ -88,6 +88,7 @@ func (s *Service) List(ctx context.Context, cmd ListCommand) ([]*materialmodel.C
 		materialrepo.WithIDs(cmd.IDs...),
 		projectIdOpt,
 		materialrepo.WithKeyIDs(cmd.KeyIDs...),
+		materialrepo.WithKinds(cmd.Kinds...),
 		materialrepo.WithOrder(cmd.OrderField, cmd.OrderDirection),
 		materialrepo.WithPagination(cmd.PageSize, cmd.PageToken),
 	}
@@ -96,6 +97,9 @@ func (s *Service) List(ctx context.Context, cmd ListCommand) ([]*materialmodel.C
 	}
 	if cmd.HasPrivateMaterial != nil {
 		opt = append(opt, materialrepo.WithHasPrivateMaterial(*cmd.HasPrivateMaterial))
+	}
+	if cmd.Search != nil {
+		opt = append(opt, materialrepo.WithSearch(*cmd.Search))
 	}
 
 	list, token, err := s.uow.CryptoMaterials().List(ctx, opt...)

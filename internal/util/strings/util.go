@@ -17,6 +17,8 @@
 
 package strings
 
+import "strings"
+
 func OmitEmpty[T ~string](s []T) []T {
 	res := make([]T, 0, len(s))
 	for _, str := range s {
@@ -25,4 +27,8 @@ func OmitEmpty[T ~string](s []T) []T {
 		}
 	}
 	return res
+}
+
+func ContainsPattern(search string, escaper *strings.Replacer) string {
+	return "%" + escaper.Replace(search) + "%"
 }

@@ -44,13 +44,14 @@ func (r *repository) list(ctx context.Context, filter *filter) ([]*materialmodel
 	db := r.db.WithContext(ctx).Model(&materialmodel.CryptoMaterial{})
 	db = applyPreloads(db, filter)
 	db = applyFilters(db, filter)
+	db = applySearch(db, filter, r.likeEscaper)
 
 	db, err := pagination.ApplyCursor(db, pagination.ApplyCursorParams{
 		PageSize:       filter.PageSize,
 		PageToken:      filter.PageToken,
 		OrderField:     filter.OrderField.String(),
 		OrderDirection: filter.OrderDirection,
-		TableName:      (&materialmodel.CryptoMaterial{}).TableName(),
+		TableName:      (*materialmodel.CryptoMaterial)(nil).TableName(),
 	})
 	if err != nil {
 		return nil, "", err
@@ -76,6 +77,7 @@ func (r *repository) unpaginatedList(ctx context.Context, filter *filter) ([]*ma
 	db := r.db.WithContext(ctx).Model(&materialmodel.CryptoMaterial{})
 	db = applyPreloads(db, filter)
 	db = applyFilters(db, filter)
+	db = applySearch(db, filter, r.likeEscaper)
 
 	var materials []*materialmodel.CryptoMaterial
 	if err := db.Find(&materials).Error; err != nil {

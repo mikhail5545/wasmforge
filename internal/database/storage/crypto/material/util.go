@@ -16,7 +16,10 @@
 package material
 
 import (
+	"strings"
+
 	materialmodel "github.com/mikhail5545/wasmforge/internal/models/storage/crypto/material"
+	stringsutil "github.com/mikhail5545/wasmforge/internal/util/strings"
 	"gorm.io/gorm"
 )
 
@@ -40,6 +43,9 @@ func applyFilters(db *gorm.DB, filter *filter) *gorm.DB {
 	if len(filter.ProjectIDs) > 0 {
 		db = db.Where("crypto_materials.project_id IN ?", filter.ProjectIDs)
 	}
+	if len(filter.Kinds) > 0 {
+		db = db.Where("crypto_materials.kind IN ?", filter.Kinds)
+	}
 	if filter.Encrypted != nil {
 		db = db.Where("crypto_materials.encrypted = ?", *filter.Encrypted)
 	}
@@ -50,6 +56,19 @@ func applyFilters(db *gorm.DB, filter *filter) *gorm.DB {
 		db = db.Joins("JOIN projects ON projects.id = crypto_materials.project_id").Where("projects.slug IN ?", filter.ProjectSlugs)
 	}
 	return db
+}
+
+func applySearch(db *gorm.DB, filter *filter, escaper *strings.Replacer) *gorm.DB {
+	if filter.Search == "" {
+		return db
+	}
+	pattern := stringsutil.ContainsPattern(filter.Search, escaper)
+
+	return db.Where(
+		"(crypto_materials.name LIKE ? ESCAPE '!' OR crypto_materials.key_id LIKE ? ESCAPE '!')",
+		pattern,
+		pattern,
+	)
 }
 
 func getCursorVal(material *materialmodel.CryptoMaterial, field materialmodel.OrderField) any {

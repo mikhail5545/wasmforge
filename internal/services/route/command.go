@@ -38,6 +38,7 @@ type (
 		Paths          []string
 		TargetURLs     []string
 		Enabled        *bool
+		Search         *string
 		OrderField     routemodel.OrderField
 		OrderDirection string
 		PageSize       int
@@ -108,6 +109,7 @@ func (c ListCommand) Validate() error {
 		validation.Field(&c.IDs, validation.Each(validation.By(validationutil.ValidateUUIDv7))),
 		validation.Field(&c.Paths, validation.Each(validation.By(validationutil.ValidatePath))),
 		validation.Field(&c.TargetURLs, validation.Each(is.URL)),
+		validation.Field(&c.Search, validation.Length(0, 512)),
 		validation.Field(&c.OrderField, validation.In(
 			routemodel.OrderFieldPath,
 			routemodel.OrderFieldTargetURL,
@@ -123,7 +125,7 @@ func (c ListCommand) Validate() error {
 func (c CreateCommand) Validate() error {
 	return validation.ValidateStruct(&c,
 		validation.Field(&c.Path, validationutil.PathRule(true)...),
-		validation.Field(&c.TargetURL, validation.Required, is.URL),
+		validation.Field(&c.TargetURL, validation.Length(2, 512), validation.Required, is.URL),
 		validation.Field(&c.IdleConnTimeout, validation.Min(0)),
 		validation.Field(&c.ExpectContinueTimeout, validation.Min(0)),
 		validation.Field(&c.TLSHandshakeTimeout, validation.Min(0)),
@@ -139,7 +141,7 @@ func (c UpdateCommand) Validate() error {
 	return validation.ValidateStruct(&c,
 		validation.Field(&c.ID, validation.Required, validation.By(validationutil.ValidateUUIDv7)),
 		validation.Field(&c.Path, validation.By(validationutil.ValidateOptional[string](validationutil.PathRule(false)...))),
-		validation.Field(&c.TargetURL, validation.By(validationutil.ValidateOptional[string](is.URL))),
+		validation.Field(&c.TargetURL, validation.By(validationutil.ValidateOptional[string](is.URL, validation.Length(2, 512)))),
 		validation.Field(&c.IdleConnTimeout, validation.By(validationutil.ValidateOptional[int](validation.Min(0)))),
 		validation.Field(&c.ExpectContinueTimeout, validation.By(validationutil.ValidateOptional[int](validation.Min(0)))),
 		validation.Field(&c.TLSHandshakeTimeout, validation.By(validationutil.ValidateOptional[int](validation.Min(0)))),

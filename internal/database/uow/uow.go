@@ -16,6 +16,8 @@
 package uow
 
 import (
+	"strings"
+
 	apprepo "github.com/mikhail5545/wasmforge/internal/database/app"
 	versionrepo "github.com/mikhail5545/wasmforge/internal/database/app/version"
 	auditrepo "github.com/mikhail5545/wasmforge/internal/database/auth/audit"
@@ -33,19 +35,19 @@ import (
 	"gorm.io/gorm"
 )
 
-func New(db *gorm.DB) UnitOfWork {
+func New(db *gorm.DB, likeEscaper *strings.Replacer) UnitOfWork {
 	return &unitOfWork{
-		routes:              routerepo.New(db),
+		routes:              routerepo.New(db, likeEscaper),
 		routeMethods:        methodrepo.New(db),
 		deployments:         deploymentrepo.New(db),
 		deploymentRevisions: revisionrepo.New(db),
 		authConfigs:         auth.New(db),
-		apps:                apprepo.New(db),
+		apps:                apprepo.New(db, likeEscaper),
 		appVersions:         versionrepo.New(db),
-		projects:            projectrepo.New(db),
-		cryptoMaterials:     materialrepo.New(db),
+		projects:            projectrepo.New(db, likeEscaper),
+		cryptoMaterials:     materialrepo.New(db, likeEscaper),
 		cryptoEntries:       entryrepo.New(db),
-		objects:             objectrepo.New(db),
+		objects:             objectrepo.New(db, likeEscaper),
 		config:              configrepo.New(db),
 		stats:               statsrepo.New(db),
 		audit:               auditrepo.New(db),

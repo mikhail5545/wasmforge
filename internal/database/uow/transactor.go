@@ -17,6 +17,7 @@ package uow
 
 import (
 	"context"
+	"strings"
 
 	"gorm.io/gorm"
 )
@@ -26,17 +27,19 @@ type Transactor interface {
 }
 
 type gormTransactor struct {
-	db *gorm.DB
+	db          *gorm.DB
+	likeEscaper *strings.Replacer
 }
 
-func NewTransactor(db *gorm.DB) Transactor {
+func NewTransactor(db *gorm.DB, likeEscaper *strings.Replacer) Transactor {
 	return &gormTransactor{
-		db: db,
+		db:          db,
+		likeEscaper: likeEscaper,
 	}
 }
 
 func (t *gormTransactor) WithinTransaction(ctx context.Context, fn func(uow UnitOfWork) error) error {
 	return t.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
-		return fn(New(tx))
+		return fn(New(tx, t.likeEscaper))
 	})
 }

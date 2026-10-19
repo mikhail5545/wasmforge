@@ -17,8 +17,10 @@ package project
 
 import (
 	"slices"
+	"strings"
 
 	projectmodel "github.com/mikhail5545/wasmforge/internal/models/project"
+	stringsutil "github.com/mikhail5545/wasmforge/internal/util/strings"
 	"gorm.io/gorm"
 )
 
@@ -40,6 +42,19 @@ func applyFilters(db *gorm.DB, f *filter) *gorm.DB {
 		db = db.Where("projects.slug IN ?", f.Slugs)
 	}
 	return db
+}
+
+func applySearch(db *gorm.DB, f *filter, escaper *strings.Replacer) *gorm.DB {
+	if f.Search == "" {
+		return db
+	}
+	pattern := stringsutil.ContainsPattern(f.Search, escaper)
+
+	return db.Where(
+		"(projects.name LIKE ? ESCAPE '!' OR projects.slug LIKE ? ESCAPE '!')",
+		pattern,
+		pattern,
+	)
 }
 
 func getCursorValue(project *projectmodel.Project, field projectmodel.OrderField) any {

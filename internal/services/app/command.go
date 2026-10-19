@@ -43,6 +43,7 @@ type (
 		Slugs    []string
 		Statuses []appmodel.Status
 		Types    []appmodel.Type
+		Search   *string
 
 		OrderField     appmodel.OrderField
 		OrderDirection string
@@ -158,6 +159,7 @@ func (c ListCommand) Validate() error {
 		validation.Field(&c.ProjectSlug, validation.Length(2, 150), validation.By(validationutil.ValidateSlug), validation.When(
 			c.ProjectID == nil, validation.Required,
 		)),
+		validation.Field(&c.Search, validation.Length(0, 150)),
 		validation.Field(&c.Slugs, validation.Each(validationutil.SlugRule(false)...)),
 		validation.Field(&c.Statuses, validation.Length(0, 2), validation.Each(validation.In(appmodel.StatusActive, appmodel.StatusArchived))),
 		validation.Field(&c.Types, validation.Each(validation.In(appmodel.TypeApp, appmodel.TypePlugin))),

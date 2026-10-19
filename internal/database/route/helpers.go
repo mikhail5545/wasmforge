@@ -46,6 +46,7 @@ func (r *repository) list(ctx context.Context, f *filter) ([]*routemodel.Route, 
 	db := r.db.WithContext(ctx).Model(&routemodel.Route{})
 	db = applyPreloads(db, f)
 	db = applyFilters(db, f)
+	db = applySearch(db, f, r.likeEscaper)
 
 	db, err := pagination.ApplyCursor(db, pagination.ApplyCursorParams{
 		PageSize:       f.PageSize,

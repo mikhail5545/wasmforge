@@ -34,10 +34,10 @@ type (
 	}
 
 	ListCommand struct {
-		ProjectID   *uuid.UUID
-		ProjectSlug *string
-		IDs         uuid.UUIDs
-
+		ProjectID      *uuid.UUID
+		ProjectSlug    *string
+		IDs            uuid.UUIDs
+		Search         *string
 		OrderField     objectmodel.OrderField
 		OrderDirection string
 		PageSize       int
@@ -65,7 +65,7 @@ func (c GetCommand) Validate() error {
 		validation.Field(&c.ProjectID, validation.By(validationutil.ValidateUUIDv7), validation.When(
 			c.ProjectSlug == nil, validation.Required,
 		)),
-		validation.Field(&c.ProjectSlug, validation.Length(2, 150), validation.By(validationutil.ValidateUUIDv7), validation.When(
+		validation.Field(&c.ProjectSlug, validation.Length(2, 150), validation.By(validationutil.ValidateSlug), validation.When(
 			c.ProjectID == nil, validation.Required,
 		)),
 	)
@@ -77,9 +77,10 @@ func (c ListCommand) Validate() error {
 		validation.Field(&c.ProjectID, validation.By(validationutil.ValidateUUIDv7), validation.When(
 			c.ProjectSlug == nil, validation.Required,
 		)),
-		validation.Field(&c.ProjectSlug, validation.Length(2, 150), validation.By(validationutil.ValidateUUIDv7), validation.When(
+		validation.Field(&c.ProjectSlug, validation.Length(2, 150), validation.By(validationutil.ValidateSlug), validation.When(
 			c.ProjectID == nil, validation.Required,
 		)),
+		validation.Field(&c.Search, validation.Length(0, 128)),
 		validation.Field(&c.OrderField, validation.Required, validation.In(
 			objectmodel.OrderFieldCreatedAt,
 			objectmodel.OrderFieldSizeBytes,

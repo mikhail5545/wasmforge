@@ -41,6 +41,7 @@ type (
 		Kinds              []materialmodel.CryptoMaterialKind `query:"kinds"`
 		Encrypted          *bool                              `query:"encrypted"`
 		HasPrivateMaterial *bool                              `query:"hasPrivateMaterial"`
+		Search             *string                            `query:"search"`
 		OrderField         materialmodel.OrderField           `query:"orderField"`
 		OrderDirection     string                             `query:"orderDirection"`
 		PageSize           int                                `query:"pageSize"`
@@ -102,6 +103,7 @@ func (r ListRequest) ToCommand() (materialservice.ListCommand, error) {
 		Kinds:              r.Kinds,
 		Encrypted:          r.Encrypted,
 		HasPrivateMaterial: r.HasPrivateMaterial,
+		Search:             r.Search,
 		OrderField:         r.OrderField,
 		OrderDirection:     r.OrderDirection,
 		PageSize:           r.PageSize,

@@ -92,6 +92,9 @@ func (s *Service) List(ctx context.Context, cmd ListCommand) ([]*projectmodel.Pr
 		projectrepo.WithOrder(cmd.OrderField, cmd.OrderDirection),
 		projectrepo.WithPagination(cmd.PageSize, cmd.PageToken),
 	}
+	if cmd.Search != nil {
+		opt = append(opt, projectrepo.WithSearch(*cmd.Search))
+	}
 
 	projects, nextPageToken, err := s.uow.Projects().List(ctx, opt...)
 	if err != nil {

@@ -44,6 +44,7 @@ func (r *repository) get(ctx context.Context, f *filter) (*projectmodel.Project,
 func (r *repository) list(ctx context.Context, f *filter) ([]*projectmodel.Project, string, error) {
 	db := applyStatusFilters(r.db.WithContext(ctx), f)
 	db = applyFilters(db, f)
+	db = applySearch(db, f, r.likeEscaper)
 
 	db, err := pagination.ApplyCursor(db, pagination.ApplyCursorParams{
 		PageSize:       f.PageSize,
@@ -77,6 +78,7 @@ func (r *repository) unpaginatedList(ctx context.Context, f *filter) ([]*project
 
 	db := applyStatusFilters(r.db.WithContext(ctx), f)
 	db = applyFilters(db, f)
+	db = applySearch(db, f, r.likeEscaper)
 
 	var projects []*projectmodel.Project
 	if err := db.Find(&projects).Error; err != nil {

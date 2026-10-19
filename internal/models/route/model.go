@@ -45,8 +45,8 @@ type Route struct {
 	// It is automatically incremented by GORM on each update.
 	Version int64 `gorm:"default:1" json:"-"`
 
-	Path      string `gorm:"uniqueIndex;not null" json:"path"`
-	TargetURL string `json:"targetUrl"`
+	Path      string `gorm:"type:varchar(512);uniqueIndex;not null" json:"path"`
+	TargetURL string `gorm:"type:varchar(512)" json:"targetUrl"`
 
 	Enabled               bool `gorm:"default:false" json:"enabled"`
 	IdleConnTimeout       int  `json:"idleConnTimeout"`

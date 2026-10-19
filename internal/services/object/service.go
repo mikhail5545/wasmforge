@@ -93,12 +93,16 @@ func (s *Service) List(ctx context.Context, cmd ListCommand) ([]*objectmodel.Art
 	if err != nil {
 		return nil, "", err
 	}
-	objects, token, err := s.uow.Objects().List(ctx,
+	opt := []objectrepo.FilterOption{
 		projectIdOpt,
 		objectrepo.WithIDs(cmd.IDs...),
 		objectrepo.WithOrder(cmd.OrderField, cmd.OrderDirection),
 		objectrepo.WithPagination(cmd.PageSize, cmd.PageToken),
-	)
+	}
+	if cmd.Search != nil {
+		opt = append(opt, objectrepo.WithSearch(*cmd.Search))
+	}
+	objects, token, err := s.uow.Objects().List(ctx, opt...)
 	if err != nil {
 		s.logger.Error("failed to list objects", zap.Error(err))
 		return nil, "", fmt.Errorf("failed to list objects: %w", err)

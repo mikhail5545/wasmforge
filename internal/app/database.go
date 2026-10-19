@@ -16,6 +16,8 @@
 package app
 
 import (
+	"strings"
+
 	"github.com/mikhail5545/wasmforge/internal/database"
 	"github.com/mikhail5545/wasmforge/internal/database/uow"
 	"go.uber.org/zap"
@@ -34,9 +36,14 @@ func (a *App) setupDatabase() (databaseComponents, error) {
 		a.logger.Error("failed to initialize database", zap.Error(err))
 		return databaseComponents{}, err
 	}
+	escaper := strings.NewReplacer(
+		"!", "!!",
+		"%", "!%",
+		"_", "!_",
+	)
 	return databaseComponents{
 		db:         db,
-		uow:        uow.New(db),
-		transactor: uow.NewTransactor(db),
+		uow:        uow.New(db, escaper),
+		transactor: uow.NewTransactor(db, escaper),
 	}, nil
 }

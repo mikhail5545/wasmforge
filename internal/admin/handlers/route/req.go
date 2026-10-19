@@ -40,6 +40,7 @@ type (
 		Paths          []string              `query:"paths"`
 		TargetURLs     []string              `query:"targetUrls"`
 		Enabled        *bool                 `query:"enabled"`
+		Search         *string               `query:"search"`
 		OrderField     routemodel.OrderField `query:"orderField"`
 		OrderDirection string                `query:"orderDirection"`
 		PageSize       int                   `query:"pageSize"`
@@ -129,6 +130,7 @@ func (r ListRequest) ToCommand() (routeservice.ListCommand, error) {
 		Paths:          r.Paths,
 		TargetURLs:     r.TargetURLs,
 		Enabled:        r.Enabled,
+		Search:         r.Search,
 		OrderField:     r.OrderField,
 		OrderDirection: r.OrderDirection,
 		PageSize:       r.PageSize,

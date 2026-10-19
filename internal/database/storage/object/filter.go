@@ -30,8 +30,8 @@ type filter struct {
 	ProjectSlugs []string
 	Keys         []string
 
-	Statuses []objectmodel.Status
-
+	Statuses       []objectmodel.Status
+	Search         string
 	OrderField     objectmodel.OrderField
 	OrderDirection string
 
@@ -82,6 +82,14 @@ func WithPagination(pageSize int, pageToken string) FilterOption {
 	return func(filter *filter) {
 		filter.PageSize = pageSize
 		filter.PageToken = pageToken
+	}
+}
+
+// WithSearch sets the search term for filtering artifact objects by name.
+// Exclusive to list operations.
+func WithSearch(search string) FilterOption {
+	return func(filter *filter) {
+		filter.Search = strings.TrimSpace(search)
 	}
 }
 

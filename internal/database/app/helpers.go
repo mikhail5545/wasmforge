@@ -27,7 +27,7 @@ import (
 )
 
 func (r *repository) get(ctx context.Context, f *filter) (*appmodel.App, error) {
-	if !f.hasSingleID() {
+	if !f.hasSingleID() && !f.hasSingleSlug() {
 		return nil, fmt.Errorf("exactly one identifier must be provided")
 	}
 
@@ -50,13 +50,14 @@ func (r *repository) list(ctx context.Context, f *filter) ([]*appmodel.App, stri
 	db := r.db.WithContext(ctx)
 	db = applyStatuses(db, f)
 	db = applyFilters(db, f)
+	db = applySearch(db, f, r.likeEscaper)
 
 	db, err := pagination.ApplyCursor(db, pagination.ApplyCursorParams{
 		PageSize:       f.PageSize,
 		PageToken:      f.PageToken,
 		OrderField:     f.OrderField.String(),
 		OrderDirection: f.OrderDirection,
-		TableName:      (&appmodel.App{}).TableName(),
+		TableName:      (*appmodel.App)(nil).TableName(),
 	})
 	if err != nil {
 		return nil, "", err
@@ -80,6 +81,7 @@ func (r *repository) unpaginatedList(ctx context.Context, f *filter) ([]*appmode
 	db := r.db.WithContext(ctx)
 	db = applyStatuses(db, f)
 	db = applyFilters(db, f)
+	db = applySearch(db, f, r.likeEscaper)
 
 	var apps []*appmodel.App
 	if err := db.Find(&apps).Error; err != nil {
